@@ -10,6 +10,7 @@ import { Button, Card, Descriptions, Drawer, Form, Input, InputNumber, Popconfir
 import { createGpuCredentialApi, deleteGpuCredentialApi, getGpuCredentialApi, listGpuCredentialsApi, updateGpuCredentialApi } from '#/api';
 
 defineOptions({ name: 'XibmcGpuList' });
+const props = defineProps<{ embedded?: boolean }>();
 
 const router = useRouter();
 const credentials = ref<any[]>([]);
@@ -98,10 +99,10 @@ onMounted(load);
 </script>
 
 <template>
-  <Page description="GPU 驱动安装连接配置列表，密码已加密保存且不在页面回显。" title="GPU 驱动 · 配置列表">
-    <template #extra>
+  <component :is="props.embedded ? 'div' : Page" description="GPU 驱动安装连接配置列表，密码已加密保存且不在页面回显。" title="GPU 驱动 · 配置列表">
+    <div class="mb-3">
       <Button type="primary" @click="openEdit()">新建主机</Button>
-    </template>
+    </div>
     <Card size="small">
       <Table
         :columns="columns"
@@ -118,7 +119,7 @@ onMounted(load);
           <template v-else-if="column.key === 'action'">
             <Button size="small" type="link" @click="openDetail(record)">详情</Button>
             <Button size="small" type="link" @click="openEdit(record)">编辑</Button>
-            <Button size="small" type="link" @click="router.push({ path: '/xibmc/gpu/config', query: { credential: record.id } })">安装</Button>
+            <Button size="small" type="link" @click="router.push({ path: '/xibmc/gpu', query: { tab: 'config', credential: record.id } })">安装</Button>
             <Popconfirm title="确认删除该配置？" @confirm="remove(record.id)">
               <Button danger size="small" type="link">删除</Button>
             </Popconfirm>
@@ -156,5 +157,5 @@ onMounted(load);
         <Button :loading="saving" type="primary" @click="save">保存配置</Button>
       </Form>
     </Drawer>
-  </Page>
+  </component>
 </template>

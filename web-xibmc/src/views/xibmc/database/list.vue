@@ -10,6 +10,7 @@ import { getOpenGaussMetaApi, getOpenGaussTaskApi, installOpenGaussApi, listGpuC
 import StatusTag from '../shared/StatusTag.vue';
 
 defineOptions({ name: 'XibmcDatabaseList' });
+const props = defineProps<{ embedded?: boolean }>();
 
 const tasks = ref<OpenGaussTask[]>([]);
 const loading = ref(false);
@@ -115,10 +116,10 @@ onMounted(load);
 </script>
 
 <template>
-  <Page description="openGauss 安装任务列表，可查看每次安装的参数、状态、进度与日志。" title="数据库安装 · 安装列表">
-    <template #extra>
+  <component :is="props.embedded ? 'div' : Page" description="openGauss 安装任务列表，可查看每次安装的参数、状态、进度与日志。" title="数据库安装 · 安装列表">
+    <div class="mb-3">
       <Button type="primary" @click="openEdit()">新建主机 / 新增安装</Button>
-    </template>
+    </div>
     <Card size="small">
       <Table
         :columns="columns"
@@ -172,5 +173,5 @@ onMounted(load);
         <Button :loading="saving" type="primary" @click="save">创建安装任务</Button>
       </Form>
     </Drawer>
-  </Page>
+  </component>
 </template>

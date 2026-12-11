@@ -130,21 +130,8 @@ const xibmcRoutes: RouteRecordRaw[] = [
     },
     name: 'XibmcGpu',
     path: '/xibmc/gpu',
-    redirect: '/xibmc/gpu/config',
-    children: [
-      {
-        meta: { title: '安装配置' },
-        name: 'XibmcGpuConfig',
-        path: '/xibmc/gpu/config',
-        component: () => import('#/views/xibmc/gpu/index.vue'),
-      },
-      {
-        meta: { title: '配置列表' },
-        name: 'XibmcGpuList',
-        path: '/xibmc/gpu/list',
-        component: () => import('#/views/xibmc/gpu/list.vue'),
-      },
-    ],
+    alias: ['/xibmc/gpu/config', '/xibmc/gpu/list'],
+    component: () => import('#/views/xibmc/gpu/index.vue'),
   },
   {
     meta: {
@@ -154,21 +141,8 @@ const xibmcRoutes: RouteRecordRaw[] = [
     },
     name: 'XibmcDatabase',
     path: '/xibmc/database',
-    redirect: '/xibmc/database/config',
-    children: [
-      {
-        meta: { title: '安装配置' },
-        name: 'XibmcDatabaseConfig',
-        path: '/xibmc/database/config',
-        component: () => import('#/views/xibmc/database/index.vue'),
-      },
-      {
-        meta: { title: '安装列表' },
-        name: 'XibmcDatabaseList',
-        path: '/xibmc/database/list',
-        component: () => import('#/views/xibmc/database/list.vue'),
-      },
-    ],
+    alias: ['/xibmc/database/config', '/xibmc/database/list'],
+    component: () => import('#/views/xibmc/database/index.vue'),
   },
   {
     meta: {
