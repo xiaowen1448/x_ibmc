@@ -77,6 +77,26 @@ export interface StressRuntimeRun extends StressRunSummary {
   elapsed_sec?: number;
 }
 
+export interface StressTask {
+  id: string;
+  name: string;
+  mode: StressMode;
+  host_id: string;
+  kinds: StressKind[];
+  duration_min: number;
+  percent: number;
+  workers: number;
+  cpu_method: string;
+  mem_mb: number;
+  gpu_index: number;
+  tool: string;
+  exe_path: string;
+  last_run_id?: string;
+  last_status?: string;
+  created_at: number;
+  updated_at: number;
+}
+
 export async function listStressHostsApi(): Promise<{ hosts: StressHost[] }> {
   return requestClient.get('/stress/hosts');
 }
@@ -115,6 +135,26 @@ export async function getStressRuntimeRunApi(runId: string): Promise<any> {
 
 export async function stopStressRuntimeRunApi(runId: string): Promise<any> {
   return requestClient.post(`/stress/v2/runs/${encodeURIComponent(runId)}/stop`);
+}
+
+export async function listStressTasksApi(): Promise<{ tasks: StressTask[] }> {
+  return requestClient.get('/stress/tasks');
+}
+
+export async function saveStressTaskApi(data: Partial<StressTask>): Promise<any> {
+  return requestClient.post('/stress/tasks', data);
+}
+
+export async function updateStressTaskApi(taskId: string, data: Partial<StressTask>): Promise<any> {
+  return requestClient.put(`/stress/tasks/${encodeURIComponent(taskId)}`, data);
+}
+
+export async function deleteStressTaskApi(taskId: string): Promise<any> {
+  return requestClient.delete(`/stress/tasks/${encodeURIComponent(taskId)}`);
+}
+
+export async function startStressTaskApi(taskId: string): Promise<{ ok: boolean; run_id: string }> {
+  return requestClient.post(`/stress/tasks/${encodeURIComponent(taskId)}/start`);
 }
 
 export async function previewStressRuntimeApi(payload: StressRuntimePayload): Promise<{

@@ -33,6 +33,42 @@ export interface CredentialItem {
   has_bios_password: boolean;
 }
 
+export interface AccountItem {
+  id: string;
+  username: string;
+  scope: 'ibmc' | 'os';
+  vendor: string;
+  note: string;
+  password_mask: string;
+  has_password: boolean;
+}
+
+export async function listAccountsApi(): Promise<AccountItem[]> {
+  const result = await requestClient.get<{ items: AccountItem[] }>('/settings/accounts');
+  return result?.items ?? [];
+}
+
+export async function createAccountApi(data: {
+  username: string;
+  password: string;
+  scope: 'ibmc' | 'os';
+  vendor?: string;
+  note?: string;
+}): Promise<AccountItem[]> {
+  const result = await requestClient.post<{ items: AccountItem[] }>('/settings/accounts', data);
+  return result?.items ?? [];
+}
+
+export async function deleteAccountApi(accountId: string): Promise<AccountItem[]> {
+  const result = await requestClient.delete<{ items: AccountItem[] }>(`/settings/accounts/${encodeURIComponent(accountId)}`);
+  return result?.items ?? [];
+}
+
+export async function resolveAccountApi(accountId: string): Promise<{ username: string; password: string; note: string }> {
+  const result = await requestClient.get<{ credential: { username: string; password: string; note: string } }>(`/settings/accounts/${encodeURIComponent(accountId)}/resolve`);
+  return result.credential;
+}
+
 // ---------------- 资产 ----------------
 
 export async function listAssetsApi(kind?: AssetKind): Promise<AssetItem[]> {

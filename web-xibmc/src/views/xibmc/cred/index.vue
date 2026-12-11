@@ -7,7 +7,9 @@ import {
   Alert,
   Button,
   Card,
+  Form,
   Input,
+  Modal,
   Space,
   Table,
   Tag,
@@ -16,10 +18,14 @@ import {
 
 import {
   applyCredentialsApi,
+  createAccountApi,
+  deleteAccountApi,
   getCredentialsApi,
+  listAccountsApi,
   resetCredentialsApi,
   saveCredentialsApi,
   type CredentialItem,
+  type AccountItem,
 } from '#/api';
 
 import { confirmDialog } from '../shared/confirm';
@@ -36,6 +42,17 @@ const loading = ref(false);
 const saving = ref(false);
 const applying = ref(false);
 const applyResult = ref<string[]>([]);
+const accounts = ref<AccountItem[]>([]);
+const accountModalOpen = ref(false);
+const accountSaving = ref(false);
+const accountForm = ref({ username: '', password: '', note: '' });
+const accountColumns = [
+  { dataIndex: 'username', title: '用户名', width: 180 },
+  { dataIndex: 'scope', title: '用途', width: 140 },
+  { dataIndex: 'note', title: '备注' },
+  { dataIndex: 'password_mask', title: '密码', width: 160 },
+  { dataIndex: 'action', title: '操作', width: 100 },
+];
 
 const columns = [
   { dataIndex: 'label', title: '厂商', width: 180 },
@@ -50,11 +67,35 @@ async function load() {
   try {
     const items = await getCredentialsApi();
     rows.value = items.map((item) => ({ ...item, password: '', bios: '' }));
+    accounts.value = await listAccountsApi();
   } catch {
     /* 拦截器已提示 */
   } finally {
     loading.value = false;
   }
+}
+
+async function saveAccount() {
+  if (!accountForm.value.username || !accountForm.value.password) {
+    message.warning('请填写用户名和密码');
+    return;
+  }
+  accountSaving.value = true;
+  try {
+    accounts.value = await createAccountApi({ ...accountForm.value, scope: 'os' });
+    accountModalOpen.value = false;
+    accountForm.value = { username: '', password: '', note: '' };
+    message.success('操作系统账户已加密保存');
+  } finally {
+    accountSaving.value = false;
+  }
+}
+
+async function removeAccount(id: string) {
+  const ok = await confirmDialog({ title: '删除操作系统账户', content: '确认删除该账户配置？', danger: true });
+  if (!ok) return;
+  accounts.value = await deleteAccountApi(id);
+  message.success('账户已删除');
 }
 
 async function save() {
@@ -176,6 +217,24 @@ onMounted(load);
       </Table>
     </Card>
 
+    <Card class="mt-4" size="small" title="操作系统账户 / 密码配置">
+      <template #extra>
+        <Button type="primary" @click="accountModalOpen = true">新增操作系统账户</Button>
+      </template>
+      <p class="mb-3 text-xs text-gray-500">
+        这里的账户可用于压力测试、GPU 驱动和数据库安装页面，通过下拉选择自动填充用户名与密码。
+      </p>
+      <Table :columns="accountColumns" :data-source="accounts" :pagination="false" row-key="id" size="small">
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.dataIndex === 'scope'"><Tag color="blue">操作系统</Tag></template>
+          <template v-else-if="column.dataIndex === 'password_mask'">{{ record.password_mask || '已设置' }}</template>
+          <template v-else-if="column.dataIndex === 'action'">
+            <Button danger size="small" type="link" @click="removeAccount(record.id)">删除</Button>
+          </template>
+        </template>
+      </Table>
+    </Card>
+
     <Card class="mt-4" size="small" title="回填到已入库服务器">
       <template #extra>
         <Button :loading="applying" type="primary" @click="apply">开始回填</Button>
@@ -192,4 +251,12 @@ onMounted(load);
       </div>
     </Card>
   </Page>
+
+  <Modal v-model:open="accountModalOpen" title="新增操作系统账户" :confirm-loading="accountSaving" @ok="saveAccount">
+    <Form layout="vertical">
+      <Form.Item label="用户名"><Input v-model:value="accountForm.username" placeholder="root 或管理员账户" /></Form.Item>
+      <Form.Item label="密码"><Input.Password v-model:value="accountForm.password" /></Form.Item>
+      <Form.Item label="备注"><Input v-model:value="accountForm.note" placeholder="例如：GPU 测试机 root" /></Form.Item>
+    </Form>
+  </Modal>
 </template>

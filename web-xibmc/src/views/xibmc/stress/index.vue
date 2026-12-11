@@ -23,21 +23,30 @@ import {
 } from 'ant-design-vue';
 
 import { usePolling } from '#/composables/usePolling';
+import { useRouter } from 'vue-router';
 
 import {
   deleteStressHostApi,
+  deleteStressTaskApi,
   disconnectStressHostApi,
   getStressRuntimeRunApi,
   listStressHostsApi,
+  listStressTasksApi,
   listStressRuntimeRunsApi,
   loginStressHostApi,
   previewStressRuntimeApi,
   saveStressHostApi,
-  startStressRuntimeApi,
+  saveStressTaskApi,
+  startStressTaskApi,
   stopStressRuntimeRunApi,
+  updateStressTaskApi,
+  listAccountsApi,
+  resolveAccountApi,
+  type AccountItem,
   type StressHost,
   type StressKind,
   type StressRuntimeRun,
+  type StressTask,
 } from '#/api';
 
 defineOptions({ name: 'XibmcStress' });
@@ -59,6 +68,10 @@ const LOCAL_HOST: StressHost = {
 
 const hosts = ref<StressHost[]>([LOCAL_HOST]);
 const records = ref<StressRuntimeRun[]>([]);
+const tasks = ref<StressTask[]>([]);
+const passwordAccounts = ref<AccountItem[]>([]);
+const taskName = ref('');
+const editingTaskId = ref('');
 const selectedHostId = ref('local');
 const activeTab = ref('workbench');
 const kinds = ref<StressKind[]>(['cpu', 'memory', 'gpu']);
@@ -79,6 +92,7 @@ const hostForm = ref<{
   port: number;
   username: string;
   password: string;
+  accountId: string;
   transport: 'ssh' | 'winrm';
   note: string;
 }>({
@@ -87,6 +101,7 @@ const hostForm = ref<{
   port: 22,
   username: 'root',
   password: '',
+  accountId: '',
   transport: 'ssh',
   note: '',
 });
@@ -101,6 +116,7 @@ const preview = ref<{ parameter_summary: Record<string, any>; commands: Record<s
 const paramsOpen = ref(false);
 const monitorOpen = ref(false);
 const logsOpen = ref(false);
+const router = useRouter();
 
 const selectedHost = computed(() => hosts.value.find((item) => item.id === selectedHostId.value) ?? LOCAL_HOST);
 const isLocal = computed(() => selectedHostId.value === 'local');
@@ -127,9 +143,9 @@ const runStatusMeta: Record<string, { label: string; color: string }> = {
 };
 const kindLabels: Record<string, string> = { cpu: 'CPU', memory: '内存', gpu: 'GPU' };
 const toolLabels: Record<string, string> = {
-  auto: '自动选择',
-  'stress-ng': 'stress-ng',
-  gpu_burn: 'gpu_burn',
+  auto: '自动选择（推荐）',
+  'stress-ng': 'stress-ng（CPU/内存主流）',
+  gpu_burn: 'gpu_burn（GPU 主流）',
   'cuda-driver': 'CUDA Driver API',
 };
 
@@ -151,6 +167,17 @@ const recordColumns = [
   { title: '工具', dataIndex: 'tool', key: 'tool', width: 130 },
   { title: '状态', dataIndex: 'status', key: 'status', width: 100 },
   { title: '操作', key: 'action', width: 140 },
+];
+
+const taskColumns = [
+  { title: '任务名称', dataIndex: 'name', key: 'name', width: 180 },
+  { title: '目标主机', dataIndex: 'host_id', key: 'host_id', width: 170 },
+  { title: '测试类型', dataIndex: 'kinds', key: 'kinds', width: 150 },
+  { title: '时长', dataIndex: 'duration_min', key: 'duration_min', width: 90 },
+  { title: '参数', dataIndex: 'percent', key: 'percent', width: 200 },
+  { title: '工具', dataIndex: 'tool', key: 'tool', width: 170 },
+  { title: '最近状态', dataIndex: 'last_status', key: 'last_status', width: 110 },
+  { title: '操作', key: 'action', width: 180 },
 ];
 
 function formatTime(value?: number) {
@@ -251,8 +278,38 @@ async function loadRecords() {
   }
 }
 
+async function loadTasks() {
+  try {
+    const result = await listStressTasksApi();
+    tasks.value = result.tasks ?? [];
+  } catch {
+    /* 请求拦截器已提示 */
+  }
+}
+
+async function loadPasswordAccounts() {
+  try {
+    const items = await listAccountsApi();
+    passwordAccounts.value = items.filter((item) => item.scope === 'os');
+  } catch {
+    /* 请求拦截器已提示 */
+  }
+}
+
+async function applyPasswordAccount(accountId: string) {
+  if (!accountId) return;
+  try {
+    const credential = await resolveAccountApi(accountId);
+    hostForm.value.username = credential.username;
+    hostForm.value.password = credential.password;
+    message.success('已自动填充账户密码');
+  } catch {
+    /* 拦截器已提示 */
+  }
+}
+
 function openHostModal() {
-  hostForm.value = { name: '', host: '', port: 22, username: 'root', password: '', transport: 'ssh', note: '' };
+  hostForm.value = { name: '', host: '', port: 22, username: 'root', password: '', accountId: '', transport: 'ssh', note: '' };
   hostModalOpen.value = true;
 }
 
@@ -302,27 +359,118 @@ async function removeHost(host: StressHost) {
   });
 }
 
-async function start() {
+function openNewTask() {
+  taskName.value = '';
+  editingTaskId.value = '';
+  paramsOpen.value = true;
+}
+
+function taskPayload() {
+  return {
+    name: taskName.value.trim(),
+    mode: isLocal.value ? ('local' as const) : ('remote' as const),
+    host_id: isLocal.value ? '' : selectedHostId.value,
+    kinds: kinds.value,
+    duration_min: durationMin.value,
+    percent: percent.value,
+    workers: workers.value,
+    cpu_method: cpuMethod.value,
+    mem_mb: memMb.value,
+    gpu_index: gpuIndex.value,
+    tool: tool.value,
+    exe_path: exePath.value,
+  };
+}
+
+async function saveTask(startImmediately = false) {
   if (!kinds.value.length) {
     message.warning('请至少选择一种测试类型');
     return;
   }
-  if (!isLocal.value && selectedHost.value.connection_status !== 'connected') {
+  if (!taskName.value.trim()) {
+    message.warning('请填写任务名称');
+    return;
+  }
+  if (startImmediately && !isLocal.value && selectedHost.value.connection_status !== 'connected') {
     message.warning('请先登录目标主机并完成工具安装');
     return;
   }
   starting.value = true;
   try {
-    const result = await startStressRuntimeApi(runtimePayload());
+    const result = editingTaskId.value
+      ? await updateStressTaskApi(editingTaskId.value, taskPayload())
+      : await saveStressTaskApi(taskPayload());
+    const taskId = result.task.id as string;
+    editingTaskId.value = taskId;
+    await loadTasks();
+    paramsOpen.value = false;
+    if (!startImmediately) {
+      message.success('任务已保存，可在任务列表启动');
+      return;
+    }
+    const run = await startStressTaskApi(taskId);
     logs.value = [];
     seenLogCount.value = 0;
     currentRun.value = null;
     activeTab.value = 'workbench';
-    message.success(`压力测试已启动：${result.run_id}`);
-    await refreshRun(result.run_id);
+    message.success(`压力测试已启动：${run.run_id}`);
+    await refreshRun(run.run_id);
   } finally {
     starting.value = false;
   }
+}
+
+async function startTask(task: StressTask) {
+  const host = hosts.value.find((item) => item.id === task.host_id);
+  if (task.mode === 'remote' && host?.connection_status !== 'connected') {
+    message.warning('请先登录目标主机并完成工具安装');
+    return;
+  }
+  starting.value = true;
+  try {
+    const result = await startStressTaskApi(task.id);
+    logs.value = [];
+    seenLogCount.value = 0;
+    currentRun.value = null;
+    activeTab.value = 'workbench';
+    message.success(`任务已启动：${result.run_id}`);
+    await refreshRun(result.run_id);
+    await loadTasks();
+  } finally {
+    starting.value = false;
+  }
+}
+
+function editTask(task: StressTask) {
+  taskName.value = task.name;
+  editingTaskId.value = task.id;
+  selectedHostId.value = task.mode === 'local' ? 'local' : task.host_id;
+  kinds.value = [...task.kinds];
+  durationMin.value = task.duration_min;
+  percent.value = task.percent;
+  workers.value = task.workers;
+  cpuMethod.value = task.cpu_method;
+  memMb.value = task.mem_mb;
+  gpuIndex.value = task.gpu_index;
+  tool.value = task.tool;
+  exePath.value = task.exe_path;
+  paramsOpen.value = true;
+}
+
+async function removeTask(task: StressTask) {
+  Modal.confirm({
+    title: `删除任务 ${task.name}？`,
+    content: '只删除任务配置，不删除历史运行记录。',
+    onOk: async () => {
+      await deleteStressTaskApi(task.id);
+      await loadTasks();
+    },
+  });
+}
+
+function taskHostName(task: StressTask) {
+  if (task.mode === 'local') return '客户端（本机）';
+  return hosts.value.find((item) => item.id === task.host_id)?.name || task.host_id || '-';
 }
 
 async function refreshRun(runId: string) {
@@ -359,6 +507,7 @@ usePolling(
   { interval: 2000, enabled: running },
 );
 usePolling(loadRecords, { interval: 5000 });
+usePolling(loadTasks, { interval: 5000 });
 watch(
   () => [selectedHostId.value, kinds.value, durationMin.value, percent.value, workers.value, cpuMethod.value, memMb.value, gpuIndex.value, exePath.value, tool.value],
   refreshPreview,
@@ -366,7 +515,7 @@ watch(
 );
 
 onMounted(async () => {
-  await Promise.all([loadHosts(), loadRecords()]);
+  await Promise.all([loadHosts(), loadRecords(), loadTasks(), loadPasswordAccounts()]);
 });
 </script>
 
@@ -374,13 +523,17 @@ onMounted(async () => {
   <Page description="统一管理客户端与远程主机，执行 CPU、内存、GPU 联合压力测试并实时查看资源与日志。" title="压力测试">
     <Tabs :active-key="activeTab" @update:active-key="activeTab = String($event)">
       <Tabs.TabPane key="workbench" tab="测试工作台" />
+      <Tabs.TabPane key="tasks" tab="测试任务" />
       <Tabs.TabPane key="records" tab="运行记录" />
     </Tabs>
 
     <template v-if="activeTab === 'workbench'">
       <Card class="mb-4" size="small" title="测试主机">
         <template #extra>
-          <Button size="small" type="primary" @click="openHostModal">新建主机</Button>
+          <Space>
+            <Button size="small" @click="openNewTask">新建任务</Button>
+            <Button size="small" type="primary" @click="openHostModal">新建主机</Button>
+          </Space>
         </template>
         <Table
           :columns="hostColumns"
@@ -425,6 +578,9 @@ onMounted(async () => {
         <Drawer v-model:open="paramsOpen" title="测试参数" width="760px">
           <Card size="small" title="测试参数">
           <Form layout="vertical">
+            <Form.Item label="任务名称">
+              <Input v-model:value="taskName" placeholder="例如：GPU 服务器 99% 十分钟压测" />
+            </Form.Item>
             <Form.Item label="测试类型（可多选，同时执行）">
               <Checkbox.Group v-model:value="kinds">
                 <Space>
@@ -465,7 +621,8 @@ onMounted(async () => {
               {{ durationMin }} 分钟 · {{ percent }}%
             </div>
             <Space>
-              <Button :disabled="running" :loading="starting" type="primary" @click="start">开始测试</Button>
+              <Button :loading="starting" @click="saveTask(false)">仅保存任务</Button>
+              <Button :disabled="running" :loading="starting" type="primary" @click="saveTask(true)">保存并启动</Button>
               <Button :disabled="!running" danger @click="stop">停止</Button>
             </Space>
           </Form>
@@ -536,7 +693,7 @@ onMounted(async () => {
       </div>
     </template>
 
-    <Card v-else size="small" title="运行记录">
+    <Card v-else-if="activeTab === 'records'" size="small" title="运行记录">
       <Table :columns="recordColumns" :data-source="records" :pagination="{ pageSize: 20 }" row-key="id" size="small">
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'started_at'">{{ formatTime(record.started_at) }}</template>
@@ -561,9 +718,49 @@ onMounted(async () => {
       </Table>
     </Card>
 
+    <Card v-else size="small" title="测试任务">
+      <template #extra>
+        <Button type="primary" @click="openNewTask">新建任务</Button>
+      </template>
+      <Table :columns="taskColumns" :data-source="tasks" :pagination="{ pageSize: 20 }" row-key="id" size="small">
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'host_id'">{{ taskHostName(record as StressTask) }}</template>
+          <template v-else-if="column.key === 'kinds'">
+            <Tag v-for="kind in record.kinds" :key="kind" color="blue">{{ kindLabels[kind] }}</Tag>
+          </template>
+          <template v-else-if="column.key === 'duration_min'">{{ record.duration_min }} 分钟</template>
+          <template v-else-if="column.key === 'percent'">
+            {{ record.kinds.includes('cpu') ? `CPU ${record.percent}%` : '' }}
+            {{ record.kinds.includes('memory') ? `内存 ${record.percent}%` : '' }}
+            {{ record.kinds.includes('gpu') ? `GPU ${record.percent}%` : '' }}
+          </template>
+          <template v-else-if="column.key === 'tool'">{{ toolLabels[record.tool] ?? record.tool }}</template>
+          <template v-else-if="column.key === 'last_status'">
+            <Tag :color="record.last_status === 'done' ? 'success' : record.last_status === 'running' ? 'processing' : record.last_status === 'failed' ? 'error' : 'default'">
+              {{ record.last_status || '未运行' }}
+            </Tag>
+          </template>
+          <template v-else-if="column.key === 'action'">
+            <Button :disabled="record.last_status === 'running'" size="small" type="link" @click="startTask(record as StressTask)">启动任务</Button>
+            <Button size="small" type="link" @click="editTask(record as StressTask)">编辑</Button>
+            <Button danger size="small" type="link" @click="removeTask(record as StressTask)">删除</Button>
+          </template>
+        </template>
+      </Table>
+    </Card>
+
     <Modal v-model:open="hostModalOpen" title="新建压力测试主机" :confirm-loading="hostSaving" @ok="saveHost">
       <Form layout="vertical">
         <div class="grid grid-cols-2 gap-3">
+          <div class="col-span-2 flex flex-col gap-1">
+            <span class="text-xs text-gray-500">密码配置（自动填充）</span>
+            <Select
+              v-model:value="hostForm.accountId"
+              :options="[{ label: '手动填写账户密码', value: '' }, ...passwordAccounts.map((item) => ({ label: `${item.username}${item.note ? `（${item.note}）` : ''}`, value: item.id }))]"
+              @change="(value: any) => applyPasswordAccount(String(value || ''))"
+            />
+            <Button size="small" type="link" @click="router.push('/xibmc/cred')">前往密码配置页</Button>
+          </div>
           <Form.Item label="主机别名"><Input v-model:value="hostForm.name" placeholder="例如：GPU 测试机 01" /></Form.Item>
           <Form.Item label="IP 地址 / 主机名"><Input v-model:value="hostForm.host" placeholder="192.168.10.24" /></Form.Item>
           <Form.Item label="连接类型">

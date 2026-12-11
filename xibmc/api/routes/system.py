@@ -388,6 +388,24 @@ async def delete_account(account_id: str) -> dict[str, Any]:
     return {"ok": True, **(await list_accounts())}
 
 
+@router.get("/settings/accounts/{account_id}/resolve")
+async def resolve_account(account_id: str) -> dict[str, Any]:
+    """供主机配置表单回填用户名和密码；密码不写入任务配置。"""
+    account = next((item for item in credentials.get_accounts() if item.get("id") == account_id), None)
+    if not account:
+        raise HTTPException(status_code=404, detail="账户不存在")
+    return {
+        "ok": True,
+        "credential": {
+            "id": account["id"],
+            "username": account["username"],
+            "password": account["password"],
+            "scope": account["scope"],
+            "note": account.get("note") or "",
+        },
+    }
+
+
 # ------------------------------ 操作系统密码（系统级配置） ------------------------------
 
 @router.get("/settings/os-password")

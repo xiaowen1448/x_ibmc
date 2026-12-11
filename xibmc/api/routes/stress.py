@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ... import stress_hosts
+from ... import stress_hosts, stress_tasks
 from ...stress_runtime import TOOL_LABELS, linux_command, manager as runtime_manager, parameter_summary
 from ...stress_runtime import disconnect_host, login_host, normalize_request
 
@@ -51,6 +51,21 @@ class RuntimeRunIn(BaseModel):
     gpu_index: int = 0
     exe_path: str = ""
     tool: str = "auto"
+
+
+class StressTaskIn(BaseModel):
+    name: str
+    mode: str = "remote"
+    host_id: str = ""
+    kinds: list[str] = []
+    duration_min: int = 10
+    percent: int = 99
+    workers: int = 0
+    cpu_method: str = "all"
+    mem_mb: int = 0
+    gpu_index: int = 0
+    tool: str = "auto"
+    exe_path: str = ""
 
 
 @router.get("/hosts")
@@ -155,3 +170,50 @@ def stop_runtime_run(run_id: str) -> dict[str, Any]:
     if not runtime_manager.stop(run_id):
         raise HTTPException(status_code=404, detail="运行记录不存在")
     return {"ok": True}
+
+
+@router.get("/tasks")
+def list_tasks() -> dict[str, Any]:
+    return {"tasks": stress_tasks.list_tasks()}
+
+
+@router.post("/tasks")
+def create_task(body: StressTaskIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "task": stress_tasks.save_task(body.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/tasks/{task_id}")
+def edit_task(task_id: str, body: StressTaskIn) -> dict[str, Any]:
+    if not stress_tasks.get_task(task_id):
+        raise HTTPException(status_code=404, detail="任务不存在")
+    try:
+        return {"ok": True, "task": stress_tasks.save_task(body.model_dump(), task_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/tasks/{task_id}")
+def delete_task(task_id: str) -> dict[str, Any]:
+    if not stress_tasks.delete_task(task_id):
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return {"ok": True}
+
+
+@router.post("/tasks/{task_id}/start")
+def start_task(task_id: str) -> dict[str, Any]:
+    task = stress_tasks.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    payload = {key: task.get(key) for key in (
+        "mode", "host_id", "kinds", "duration_min", "percent", "workers",
+        "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path",
+    )}
+    payload["task_id"] = task_id
+    try:
+        run_id = runtime_manager.start(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "run_id": run_id}

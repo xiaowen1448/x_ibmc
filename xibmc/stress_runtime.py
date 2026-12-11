@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import stress_hosts
+from . import stress_hosts, stress_tasks
 from .stress import StressParams, _run_local_cpu, _run_local_gpu, _run_local_memory
 from .stress_workers import GPU_WORKER, METRICS_WORKER
 
@@ -253,6 +253,8 @@ class RuntimeManager:
             self._order.append(run.id)
             if len(self._order) > 100:
                 self._runs.pop(self._order.pop(0), None)
+        if payload.get("task_id"):
+            stress_tasks.update_run(payload["task_id"], run.id, "running")
         run.thread = threading.Thread(target=self._execute, args=(run,), daemon=True)
         run.thread.start()
         return run.id
@@ -302,6 +304,8 @@ class RuntimeManager:
             self._log(run, f"执行失败：{exc}")
         finally:
             run.finished_at = time.time()
+            if run.payload.get("task_id"):
+                stress_tasks.update_run(run.payload["task_id"], run.id, run.status)
             self._log(run, f"运行结束：{run.status}")
 
     def _run_local(self, run: RuntimeRun) -> None:

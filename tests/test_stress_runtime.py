@@ -171,3 +171,41 @@ def test_remote_linux_launches_all_kinds_and_collects_metrics(monkeypatch):
     assert FakeTransport.instances[-1].launched == 3
     assert run.metrics[-1]["cpu_percent"] == 99
     assert set(run.result["kinds"]) == {"cpu", "memory", "gpu"}
+
+
+def test_task_create_edit_start_and_status(client, monkeypatch):
+    def fake_local(run):
+        run.result = {"kinds": {"cpu": {"iterations": 1}}}
+
+    monkeypatch.setattr(manager, "_run_local", fake_local)
+    response = client.post("/api/stress/tasks", json={
+        "name": "本地综合压测", "mode": "local", "kinds": ["cpu", "memory", "gpu"],
+        "duration_min": 1, "percent": 99, "tool": "auto",
+    })
+    assert response.status_code == 200
+    task = response.json()["task"]
+    updated = client.put(f"/api/stress/tasks/{task['id']}", json={
+        "name": "本地综合压测-编辑", "mode": "local", "kinds": ["cpu"],
+        "duration_min": 1, "percent": 95, "tool": "stress-ng",
+    })
+    assert updated.json()["task"]["name"] == "本地综合压测-编辑"
+    started = client.post(f"/api/stress/tasks/{task['id']}/start")
+    assert started.status_code == 200
+    for _ in range(100):
+        current = client.get("/api/stress/tasks").json()["tasks"][0]
+        if current["last_status"] == "done":
+            break
+        time.sleep(0.02)
+    assert current["last_status"] == "done"
+    assert current["last_run_id"]
+
+
+def test_os_account_resolve_for_password_autofill(client):
+    response = client.post("/api/settings/accounts", json={
+        "username": "root", "password": "secret", "scope": "os", "note": "GPU node",
+    })
+    assert response.status_code == 200
+    account = response.json()["items"][0]
+    resolved = client.get(f"/api/settings/accounts/{account['id']}/resolve").json()["credential"]
+    assert resolved["username"] == "root"
+    assert resolved["password"] == "secret"
