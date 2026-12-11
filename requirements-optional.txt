@@ -1,0 +1,3 @@
+# x_ibmc 可选依赖：装上则多一项能力，不装也能正常启动。
+# install.bat / install.sh 会"尽力"安装这一份，失败不阻断安装。
+pyghmi>=1.5                 # IPMI 电源 / 重启控制（BMC 带外指令）

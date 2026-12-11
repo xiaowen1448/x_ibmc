@@ -1,0 +1,45 @@
+{
+  "name": "xibmc-web",
+  "version": "5.7.0",
+  "private": true,
+  "description": "x_ibmc 控制台前端（Vue3 + ant-design-vue，构建产物由 FastAPI 直接 serve）",
+  "type": "module",
+  "scripts": {
+    "build": "node ../../vue-vben-admin/node_modules/vite/bin/vite.js build --mode production",
+    "build:analyze": "node ../../vue-vben-admin/node_modules/vite/bin/vite.js build --mode analyze",
+    "dev": "node ../../vue-vben-admin/node_modules/vite/bin/vite.js --mode development",
+    "preview": "node ../../vue-vben-admin/node_modules/vite/bin/vite.js preview",
+    "typecheck": "node ../../vue-vben-admin/node_modules/vue-tsc/bin/vue-tsc.js --noEmit --skipLibCheck"
+  },
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "//deps": "依赖不单独安装：@vben/* 通过 node_modules 符号链接指向 D:/xiaowen_1448/vue-vben-admin 的 packages/** 与 .pnpm 存储。链接失效时运行 scripts/link-web-deps.ps1 重建。",
+  "dependencies": {
+    "@vben/access": "link:../../vue-vben-admin/packages/effects/access",
+    "@vben/common-ui": "link:../../vue-vben-admin/packages/effects/common-ui",
+    "@vben/constants": "link:../../vue-vben-admin/packages/constants",
+    "@vben/hooks": "link:../../vue-vben-admin/packages/effects/hooks",
+    "@vben/icons": "link:../../vue-vben-admin/packages/icons",
+    "@vben/layouts": "link:../../vue-vben-admin/packages/effects/layouts",
+    "@vben/locales": "link:../../vue-vben-admin/packages/locales",
+    "@vben/plugins": "link:../../vue-vben-admin/packages/effects/plugins",
+    "@vben/preferences": "link:../../vue-vben-admin/packages/preferences",
+    "@vben/request": "link:../../vue-vben-admin/packages/effects/request",
+    "@vben/stores": "link:../../vue-vben-admin/packages/stores",
+    "@vben/styles": "link:../../vue-vben-admin/packages/styles",
+    "@vben/types": "link:../../vue-vben-admin/packages/types",
+    "@vben/utils": "link:../../vue-vben-admin/packages/utils",
+    "@vueuse/core": "14.3.0",
+    "ant-design-vue": "4.2.6",
+    "dayjs": "1.11.20",
+    "pinia": "3.0.4",
+    "vue": "3.5.34",
+    "vue-router": "5.0.7"
+  },
+  "devDependencies": {
+    "@vben/tsconfig": "link:../../vue-vben-admin/internal/tsconfig",
+    "@vben/vite-config": "link:../../vue-vben-admin/internal/vite-config",
+    "vite": "link:../../vue-vben-admin/node_modules/vite"
+  }
+}

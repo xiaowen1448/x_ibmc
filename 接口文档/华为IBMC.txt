@@ -1,0 +1,18 @@
+华为 iBMC
+iBMC Redfish 接口参考 23（中文）
+https://support.huawei.com/enterprise/zh/doc/EDOC1000126991
+
+iBMC Redfish API Description 23（英文）
+https://support.huawei.com/enterprise/en/doc/EDOC1000126992
+
+鲲鹏服务器 iBMC Redfish 接口说明 23
+https://support.huawei.com/enterprise/zh/doc/EDOC1100372764
+
+Atlas 系列硬件产品 iBMC Redfish 接口参考（300系列）
+https://support.huawei.com/enterprise/zh/doc/EDOC1100462772
+
+Atlas Series Hardware Products iBMC 300 Redfish API Description 02（英文）
+https://support.huawei.com/enterprise/en/doc/EDOC1100517553
+
+Atlas 系列硬件产品 iBMC IPMI 接口参考 03
+https://support.huawei.com/enterprise/zh/doc/EDOC1100490645

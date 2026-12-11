@@ -1,0 +1,28 @@
+{
+  "xibmc": {
+    "title": "x_ibmc 批量带外控制台",
+    "overview": "总览",
+    "tasks": "任务",
+    "config": "配置",
+    "cred": "默认密码",
+    "pxe": "PXE服务端",
+    "records": "记录",
+    "logpull": "日志拉取",
+    "apitest": "接口配置",
+    "gpu": "GPU驱动",
+    "database": "数据库安装",
+    "implementation": "实施信息表",
+    "dhcp": "DHCP 服务",
+    "tftp": "TFTP 服务",
+    "pxeService": "PXE 服务",
+    "pxeAutoInstall": "自动安装",
+    "pxeMenu": "启动菜单",
+    "pxeClients": "客户端与监控",
+    "images": "镜像库",
+    "support": "售后技术支持",
+    "supportQuery": "案例查询",
+    "supportEntry": "案例录入",
+    "servers": "服务器配置",
+    "stress": "压力测试"
+  }
+}

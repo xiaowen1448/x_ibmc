@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="x_ibmc">
+  <rect x="6" y="10" width="52" height="44" rx="8" fill="#1677ff"/>
+  <g fill="#fff">
+    <rect x="16" y="20" width="32" height="4" rx="2"/>
+    <rect x="16" y="30" width="32" height="4" rx="2"/>
+    <rect x="16" y="40" width="20" height="4" rx="2"/>
+  </g>
+  <circle cx="45" cy="42" r="3.5" fill="#fff"/>
+</svg>

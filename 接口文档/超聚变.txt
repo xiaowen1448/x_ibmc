@@ -1,0 +1,12 @@
+超聚变（xFusion）iBMC
+服务器 iBMC 智能管理系统白皮书（中文下载入口）
+https://www.xfusion.com/backapi/rest/v1/materialCenter/downloadMaterialCenter?url=ibmc-technical-white-paper&lan=cn
+
+FusionServer iBMC White Paper（英文 PDF）
+https://www.xfusion.com/wp-content/uploads/2025/08/FusionServer-iBMC-White-Paper.pdf
+
+iBMC 服务器管理软件产品页
+https://www.xfusion.com/cn/product/intelligent-management/ibmc
+
+xFusion iBMC Cmdlets（GitHub PowerShell 工具）
+https://github.com/Open-xFusion/Server_Plugin_iBMC-Cmdlets

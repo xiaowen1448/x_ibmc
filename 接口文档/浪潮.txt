@@ -1,0 +1,9 @@
+浪潮 BMC / Redfish
+浪潮英信服务器 Redfish 用户手册 V1.1（PDF）
+https://www.inspur.com/eportal/fileDir/active_download/platformBookZh/6747/%E6%B5%AA%E6%BD%AE%E8%8B%B1%E4%BF%A1%E6%9C%8D%E5%8A%A1%E5%99%A8%20Redfish%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8C%20V1.1.pdf
+
+浪潮英信服务器 NF5280R6 BMC 用户手册 V1.0（PDF）
+https://www.inspur.com/eportal/fileDir/active_download/userBook/NF5280R6/%E6%B5%AA%E6%BD%AE%E8%8B%B1%E4%BF%A1%E6%9C%8D%E5%8A%A1%E5%99%A8%20NF5280R6%20BMC%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8C%20V1.0.pdf
+
+浪潮英信服务器 BMC 配置手册 V2.2（PDF）
+https://www.inspur.com/eportal/fileDir/active_download/platformBookZh/6824/%E6%B5%AA%E6%BD%AE%E8%8B%B1%E4%BF%A1%E6%9C%8D%E5%8A%A1%E5%99%A8%20BMC%E9%85%8D%E7%BD%AE%E6%89%8B%E5%86%8C%20V2.2.pdf

@@ -1,0 +1,295 @@
+"""镜像库：本地目录配置 / 可用镜像列举 / 联网下载的回归测试。
+
+覆盖现场最关心的三件事：
+- 目录改到哪里，``iso_dir()`` 与 ISO 目录登记就跟着走哪里；
+- 联网下载只认 http/https、文件名清洗、半成品不落目录、完成后状态 done；
+- 同一时刻只有一个下载任务（镜像动辄数 GB，并发会把磁盘打满）。
+"""
+
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from xibmc import imagelib, storage                      # noqa: E402
+from xibmc import pxe as pxe_svc                         # noqa: E402
+from xibmc.api.app import create_app                     # noqa: E402
+
+
+@pytest.fixture()
+def temp_db(tmp_path, monkeypatch):
+    db = tmp_path / "test.db"
+    monkeypatch.setattr(storage, "DB_PATH", db)
+    storage.init_db()
+    return db
+
+
+@pytest.fixture()
+def image_dir(tmp_path, monkeypatch, temp_db):
+    """把镜像目录指到临时目录，避免污染 data/images。
+
+    必须同时挂 ``temp_db``：下载收尾会调 ``ISOCatalog().register_downloaded``
+    往 ISO 目录登记，不隔库就会把测试文件名写进真实 ``data/xibmc.db``
+    （x.iso / passwd.iso / no-extension.iso 曾经就是这么漏进去的，
+    全量跑一次测试，生产库里就多三条幽灵 ISO 记录）。
+    """
+    root = tmp_path / "iso"
+    root.mkdir()
+    monkeypatch.setattr(pxe_svc, "iso_dir", lambda: root)
+    # 下载管理器是进程级单例，每个用例都重置
+    monkeypatch.setattr(imagelib, "_manager", imagelib.DownloadManager())
+    return root
+
+
+@pytest.fixture()
+def client(temp_db):
+    from fastapi.testclient import TestClient
+    return TestClient(create_app())
+
+
+# ---------------------------------------------------------- 内置下载源
+
+def test_sources_are_https_and_unique():
+    sources = imagelib.list_sources()
+    assert sources
+    keys = [s["key"] for s in sources]
+    assert len(keys) == len(set(keys))
+    for src in sources:
+        assert src["url"].startswith("https://"), src["key"]
+        assert src["name"] and src["os_family"]
+    assert imagelib.source_by_key(sources[0]["key"])["url"] == sources[0]["url"]
+    assert imagelib.source_by_key("nope") is None
+
+
+# ---------------------------------------------------------- 目录配置
+
+def test_image_dir_setting_roundtrip(temp_db, tmp_path, monkeypatch):
+    """目录写进 settings，iso_dir() 立刻跟着走。"""
+    target = tmp_path / "custom-iso"
+    saved = imagelib.set_image_dir(str(target))
+    assert saved == target and target.is_dir()
+    assert pxe_svc.iso_dir() == target
+    # 空串 = 恢复默认
+    imagelib.set_image_dir("")
+    assert pxe_svc.iso_dir() == pxe_svc.config.ISO_DIR
+
+
+def test_image_dir_rejects_unusable_path(temp_db, tmp_path):
+    """给个文件路径要报错，不能静默把目录指歪。"""
+    a_file = tmp_path / "not-a-dir.iso"
+    a_file.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError):
+        imagelib.set_image_dir(str(a_file))
+
+
+def test_list_dir_files_marks_unregistered(temp_db, image_dir):
+    """磁盘有、库中没登记 → unregistered；登记后带出状态。"""
+    (image_dir / "ubuntu-24.04-live-server-amd64.iso").write_bytes(b"x" * 2048)
+    (image_dir / "half.iso.part").write_bytes(b"x")          # 半成品不该出现
+    (image_dir / "notes.txt").write_text("hello", encoding="utf-8")
+
+    files = imagelib.list_dir_files()
+    assert [f["name"] for f in files] == ["ubuntu-24.04-live-server-amd64.iso"]
+    assert files[0]["status"] == "unregistered"
+    assert files[0]["registered"] is False
+    assert files[0]["size"] == 2048
+
+    from xibmc.pxe_local import iso_catalog
+    iso_catalog.ISOCatalog().register_iso("ubuntu-24.04-live-server-amd64.iso")
+    again = imagelib.list_dir_files()[0]
+    assert again["registered"] is True
+    # 直启架构：登记即就绪（内核/initrd 由 eiso 按需读，没有提取中间态）
+    assert again["status"] == "ready"
+    assert again["os_family"] == "ubuntu"
+
+
+def test_dir_api(temp_db, image_dir, client):
+    (image_dir / "rocky-9-minimal.iso").write_bytes(b"x" * 1024)
+    res = client.get("/api/image-lib/dir").json()
+    assert res["dir"] == str(image_dir)
+    assert res["count"] == 1 and res["total_size"] == 1024
+    assert res["files"][0]["name"] == "rocky-9-minimal.iso"
+
+    # 改目录：settings 落库（iso_dir 已被 fixture 指向临时目录，这里只验证持久化）
+    other = image_dir.parent / "other-iso"
+    put = client.put("/api/image-lib/dir", json={"iso_dir": str(other)}).json()
+    assert put["ok"]
+    assert storage.get_setting(pxe_svc.SET_ISO_DIR, "") == str(other)
+    client.put("/api/image-lib/dir", json={"iso_dir": ""})
+
+
+# ---------------------------------------------------------- 联网下载
+
+def _serve(body: bytes = b"X" * 4096, chunk_delay: float = 0.0) -> tuple[str, object]:
+    """起一个本地 HTTP 服务当"官方源"。
+
+    ``chunk_delay`` > 0 时刻意拖慢发送，用于验证取消 / 单任务占用。
+    """
+    import http.server
+    import socketserver
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if chunk_delay <= 0:
+                self.wfile.write(body)
+                return
+            view = memoryview(body)
+            sent = 0
+            while sent < len(body):
+                time.sleep(chunk_delay)
+                piece = view[sent:sent + 65536]
+                self.wfile.write(piece)
+                sent += len(piece)
+
+        def log_message(self, *args):  # 静音
+            return
+
+    server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return f"http://127.0.0.1:{server.server_address[1]}/x.iso", server
+
+
+def _wait_idle(timeout: float = 30.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        state = imagelib.download_state()
+        if not state["busy"]:
+            return state
+        time.sleep(0.05)
+    raise AssertionError("下载未在预期时间内结束")
+
+
+def test_download_completes_and_leaves_no_part(image_dir):
+    url, server = _serve()
+    try:
+        state = imagelib.start_download(url)
+        assert state["busy"] and state["status"] == "downloading"
+        assert state["filename"] == "x.iso"
+        done = _wait_idle()
+    finally:
+        server.shutdown()
+
+    assert done["status"] == "done", done
+    assert done["percent"] == 100 and done["received"] == 4096
+    assert (image_dir / "x.iso").is_file()
+    assert not any(p.name.endswith(".part") for p in image_dir.iterdir())
+    assert [f["name"] for f in imagelib.list_dir_files()] == ["x.iso"]
+
+
+def test_download_rejects_bad_scheme(image_dir):
+    for bad in ("file:///etc/passwd", "ftp://host/x.iso", "", "not-a-url"):
+        with pytest.raises(ValueError):
+            imagelib.start_download(bad)
+
+
+def test_download_sanitizes_filename(image_dir):
+    """URL 带查询串 / 路径穿越 / 无后缀都要被清洗成安全文件名。"""
+    url, server = _serve(b"y")
+    try:
+        state = imagelib.start_download(url + "?token=abc")
+        assert state["filename"] == "x.iso"          # 查询串被剥掉
+        _wait_idle()
+        state = imagelib.start_download(url, "../../etc/passwd")
+        assert state["filename"] == "passwd.iso"     # 穿越被剥成纯文件名
+        _wait_idle()
+        state = imagelib.start_download(url, "no-extension")
+        assert state["filename"] == "no-extension.iso"
+        _wait_idle()
+    finally:
+        server.shutdown()
+    # 只落在镜像目录里，没有逃逸
+    assert sorted(p.name for p in image_dir.iterdir()) == [
+        "no-extension.iso", "passwd.iso", "x.iso"]
+
+
+def test_download_rejects_existing_file(image_dir):
+    (image_dir / "x.iso").write_bytes(b"already here")
+    url, server = _serve()
+    try:
+        with pytest.raises(ValueError, match="已存在"):
+            imagelib.start_download(url)
+    finally:
+        server.shutdown()
+
+
+def test_download_is_single_task(image_dir):
+    url, server = _serve(b"Z" * (4 * 1024 * 1024), chunk_delay=0.02)
+    try:
+        imagelib.start_download(url)
+        with pytest.raises(RuntimeError, match="进行中"):
+            imagelib.start_download(url, "second.iso")
+        _wait_idle()
+    finally:
+        server.shutdown()
+    assert not (image_dir / "second.iso").exists()
+
+
+def test_download_cancel_cleans_part(image_dir):
+    url, server = _serve(b"Q" * (4 * 1024 * 1024), chunk_delay=0.02)
+    try:
+        imagelib.start_download(url)
+        time.sleep(0.3)
+        imagelib.cancel_download()
+        state = _wait_idle()
+    finally:
+        server.shutdown()
+    assert state["status"] == "error" and "取消" in state["error"]
+    assert not any(p.name.endswith(".part") for p in image_dir.iterdir())
+    assert not (image_dir / "x.iso").exists()
+
+
+def test_download_api_flow(image_dir, client):
+    url, server = _serve(b"A" * (4 * 1024 * 1024), chunk_delay=0.02)
+    try:
+        started = client.post("/api/image-lib/download", json={"url": url}).json()
+        assert started["ok"] and started["busy"]
+        # 进行中再启动 → 409
+        again = client.post("/api/image-lib/download", json={"url": url})
+        assert again.status_code == 409
+        # 非法协议 → 400
+        bad = client.post("/api/image-lib/download", json={"url": "file:///etc/passwd"})
+        assert bad.status_code == 400
+        _wait_idle()
+        status = client.get("/api/image-lib/download").json()
+        assert status["status"] == "done"
+    finally:
+        server.shutdown()
+
+
+def test_copy_local_rejects_escape(image_dir, client, tmp_path):
+    """手动下载（复制本地路径）不能把系统文件收进来。"""
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    victim = outside / "passwd.iso"
+    victim.write_bytes(b"x" * 1024)
+
+    ok = client.post("/api/images/copy-local", json={"local_path": str(victim)})
+    assert ok.status_code == 200
+    assert (image_dir / "passwd.iso").is_file()
+
+    missing = client.post("/api/images/copy-local", json={"local_path": str(tmp_path / "nope.iso")})
+    assert missing.status_code == 400
+    empty = client.post("/api/images/copy-local", json={})
+    assert empty.status_code == 400
+
+
+def test_settings_roundtrip_via_api(image_dir, client):
+    """目录设置与 PXE 配置页共用同一个 settings 键。"""
+    other = image_dir.parent / "shared-iso"
+    res = client.put("/api/settings/pxe", json={"iso_dir": str(other)}).json()
+    assert storage.get_setting(pxe_svc.SET_ISO_DIR, "") == str(other)
+    assert res["default_iso_dir"] == str(pxe_svc.config.ISO_DIR)
+    # 恢复，避免影响其它用例
+    client.put("/api/settings/pxe", json={"iso_dir": ""})
+    assert storage.get_setting(pxe_svc.SET_ISO_DIR, "") == ""

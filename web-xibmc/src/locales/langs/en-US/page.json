@@ -1,0 +1,28 @@
+{
+  "xibmc": {
+    "title": "x_ibmc Out-of-Band Console",
+    "overview": "Home",
+    "tasks": "Tasks",
+    "config": "Settings",
+    "cred": "Default Passwords",
+    "pxe": "PXE Server",
+    "records": "Records",
+    "logpull": "Log Pull",
+    "apitest": "API Test",
+    "gpu": "GPU Drivers",
+    "database": "Database Install",
+    "implementation": "Implementation Records",
+    "dhcp": "DHCP Service",
+    "tftp": "TFTP Service",
+    "pxeService": "PXE Service",
+    "pxeAutoInstall": "Auto Install",
+    "pxeMenu": "Boot Menu",
+    "pxeClients": "Clients & Monitoring",
+    "images": "Image Library",
+    "support": "Support Cases",
+    "supportQuery": "Case Search",
+    "supportEntry": "New Case",
+    "servers": "Servers",
+    "stress": "Stress Test"
+  }
+}

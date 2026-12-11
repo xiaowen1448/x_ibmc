@@ -1,0 +1,102 @@
+name: 仅构建 iPXE 固件
+
+# 触发条件：手动触发，并可手动输入 Tag 用于发布
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '输入发布的 Tag 名称 (例如 v1.0.0)，可留空。'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v6
+
+      - name: 安装编译环境
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq build-essential liblzma-dev mtools mkisofs syslinux syslinux-common gcc-aarch64-linux-gnu wget tar
+
+      - name: 下载并解压 iPXE 稳定版源码
+        run: |
+          wget https://github.com/ipxe/ipxe/archive/v2.0.0.tar.gz -O ipxe.tar.gz
+          tar -xzf ipxe.tar.gz
+
+        # https://github.com/ipxe/ipxe/blob/master/src/config/general.h
+      - name: 开启高级功能
+        run: |
+          # 开启 HTTPS 支持
+          sed -i 's/#undef DOWNLOAD_PROTO_HTTPS/#define DOWNLOAD_PROTO_HTTPS/g' ipxe-2.0.0/src/config/general.h
+          # 开启 Ping 命令
+          sed -i 's|//#define PING_CMD|#define PING_CMD|g' ipxe-2.0.0/src/config/general.h
+          # 开启 NFS 协议支持
+          sed -i 's|//#define DOWNLOAD_PROTO_NFS|#define DOWNLOAD_PROTO_NFS|g' ipxe-2.0.0/src/config/general.h
+
+        # 使用仓库根目录的embed.ipxe，如果是子目录则在前面添加目录
+      - name: 注入内置脚本
+        run: |
+          if [ -f "embed.ipxe" ]; then
+            cp embed.ipxe ipxe-2.0.0/src/
+          else
+            echo -e "#!ipxe\nshell" > ipxe-2.0.0/src/embed.ipxe
+          fi
+
+      - name: 编译传统 BIOS (Legacy) 镜像
+        working-directory: ipxe-2.0.0/src
+        run: |
+          make bin/undionly.kpxe bin/ipxe.lkrn EMBED=embed.ipxe
+          cp bin/undionly.kpxe ../../undionly.kpxe
+
+      - name: 编译现代 UEFI x86_64 (64位) 镜像
+        working-directory: ipxe-2.0.0/src
+        run: |
+          make bin-x86_64-efi/ipxe.efi EMBED=embed.ipxe
+          cp bin-x86_64-efi/ipxe.efi ../../ipxe-x86_64.efi
+
+      - name: 编译 UEFI ARM64 (AArch64) 镜像
+        working-directory: ipxe-2.0.0/src
+        run: |
+          make CROSS_COMPILE=aarch64-linux-gnu- bin-arm64-efi/ipxe.efi EMBED=embed.ipxe
+          cp bin-arm64-efi/ipxe.efi ../../ipxe-arm64.efi
+
+      - name: 生成 BIOS / UEFI x64 / ARM64 混合 USB 镜像
+        working-directory: ipxe-2.0.0/src
+        run: |
+          # 仅更新打包工具，保留现有固件源码版本；新版支持 MBR 分区表和 Debian 的 mbr.bin 路径。
+          wget https://raw.githubusercontent.com/ipxe/ipxe/6262f1081fe185564e8ec8365a1d23597ec6e6f5/src/util/genfsimg -O util/genfsimg-multiarch
+          echo 'a542a5a648eed35275ca9acf970802a307cab1237cfde51df01377f8b2ce4826  util/genfsimg-multiarch' | sha256sum --check
+          chmod +x util/genfsimg-multiarch
+          ./util/genfsimg-multiarch -o ../../ipxe.img \
+            bin/ipxe.lkrn \
+            bin-x86_64-efi/ipxe.efi \
+            bin-arm64-efi/ipxe.efi
+
+      - name: 保存构建产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: iPXE-Binaries
+          path: |
+            undionly.kpxe
+            ipxe-x86_64.efi
+            ipxe-arm64.efi
+            ipxe.img
+          retention-days: 3
+
+      - name: 自动发布到 GitHub Releases
+        uses: softprops/action-gh-release@v3
+        if: ${{ inputs.tag_name != '' }}
+        with:
+          tag_name: ${{ inputs.tag_name }}
+          files: |
+            undionly.kpxe
+            ipxe-x86_64.efi
+            ipxe-arm64.efi
+            ipxe.img

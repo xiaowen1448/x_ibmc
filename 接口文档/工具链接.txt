@@ -1,0 +1,9 @@
+补充工具链接（可选）：
+
+Huawei iBMC Cmdlets（GitHub）
+https://github.com/Huawei/Huawei-iBMC-Cmdlets
+
+python-ibmcclient（Python 库）
+https://github.com/IamFive/python-ibmcclient
+
+以上链接均可直接复制使用。部分华为/超聚变文档可能需要登录企业支持账号后才能完整下载。

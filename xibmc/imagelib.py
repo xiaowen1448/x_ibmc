@@ -1,0 +1,333 @@
+"""镜像库：本地目录配置、可用镜像列举、联网下载与手动下载。
+
+与「PXE 服务 → 镜像分发配置」的关系：
+- 目录用同一个设置项（``pxe.iso_dir``，见 :mod:`xibmc.pxe`），不各存一份；
+- 登记 / 提取（kernel+initrd）复用 :mod:`xibmc.pxe_local.iso_catalog`；
+- 本模块只补三件现有代码没有的能力：内置官方下载源、服务端 URL 下载
+  （带进度 / 取消）、把服务器本地路径的 ISO 收进镜像目录。
+
+下载是**进程内单任务**（与 :mod:`xibmc.pxe_local.bootfiles` 的引导文件下载
+一致）：镜像动辄数 GB，并发下载会把磁盘和带宽打满，反而不利于批量装机。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from . import pxe as pxe_svc
+
+log = logging.getLogger("xibmc.imagelib")
+
+# 只允许这两种协议：file:// 会把服务器任意文件写进来，ftp:// 没有进度可控
+_ALLOWED_SCHEMES = ("http", "https")
+# 下载中的临时后缀：半成品不能被 ISO 目录扫描到
+_PART_SUFFIX = ".part"
+_MAX_NAME = 120
+_CHUNK = 1024 * 256
+
+# 内置联网下载源。URL 指向各发行版官方 CDN；官方地址偶有变动，
+# 现场取不到时用「自定义 URL」下载，或去官网复制最新链接。
+IMAGE_SOURCES: list[dict[str, Any]] = [
+    {
+        "key": "ubuntu-24.04-live-server",
+        "name": "Ubuntu Server 24.04 LTS (live server)",
+        "os_family": "ubuntu",
+        "version": "24.04",
+        "arch": "amd64",
+        "url": "https://releases.ubuntu.com/24.04/ubuntu-24.04-live-server-amd64.iso",
+        "size_hint": "约 2.2 GB",
+        "note": "官方 releases 源；国内慢可用镜像站替换",
+    },
+    {
+        "key": "ubuntu-22.04-live-server",
+        "name": "Ubuntu Server 22.04 LTS (live server)",
+        "os_family": "ubuntu",
+        "version": "22.04",
+        "arch": "amd64",
+        "url": "https://releases.ubuntu.com/22.04/ubuntu-22.04-live-server-amd64.iso",
+        "size_hint": "约 1.8 GB",
+        "note": "官方 releases 源",
+    },
+    {
+        "key": "debian-12-netinst",
+        "name": "Debian 12 (bookworm) netinst",
+        "os_family": "debian",
+        "version": "12",
+        "arch": "amd64",
+        "url": "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.0.0-amd64-netinst.iso",
+        "size_hint": "约 630 MB",
+        "note": "netinst 体积小，装机需连软件源",
+    },
+    {
+        "key": "rocky-9-minimal",
+        "name": "Rocky Linux 9 minimal",
+        "os_family": "rocky",
+        "version": "9",
+        "arch": "x86_64",
+        "url": "https://download.rockylinux.org/pub/rocky/9/isos/x86_64/Rocky-9-latest-x86_64-minimal.iso",
+        "size_hint": "约 1.2 GB",
+        "note": "官方 download.rockylinux.org",
+    },
+    {
+        "key": "almalinux-9-minimal",
+        "name": "AlmaLinux 9 minimal",
+        "os_family": "alma",
+        "version": "9",
+        "arch": "x86_64",
+        "url": "https://repo.almalinux.org/almalinux/9/isos/x86_64/AlmaLinux-9-latest-x86_64-minimal.iso",
+        "size_hint": "约 1.1 GB",
+        "note": "官方 repo.almalinux.org",
+    },
+    {
+        "key": "openeuler-24.03-lts",
+        "name": "openEuler 24.03 LTS",
+        "os_family": "openeuler",
+        "version": "24.03",
+        "arch": "x86_64",
+        "url": "https://repo.openeuler.org/openEuler-24.03-LTS/everything/x86_64/ISO/openEuler-24.03-LTS-x86_64-dvd.iso",
+        "size_hint": "约 4.5 GB",
+        "note": "官方 repo.openeuler.org",
+    },
+    {
+        "key": "kylin-v10-sp3",
+        "name": "Kylin Server V10 SP3",
+        "os_family": "kylin",
+        "version": "V10",
+        "arch": "x86_64",
+        "url": "https://www.kylinos.cn/scheme/2/1/Kylin-Server-V10-SP3-2403-Release-20240426-X86_64.iso",
+        "size_hint": "约 5 GB",
+        "note": "官网下载页取最新地址",
+    },
+]
+
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def list_sources() -> list[dict[str, Any]]:
+    """内置下载源（原样返回，前端直接渲染）。"""
+    return [dict(s) for s in IMAGE_SOURCES]
+
+
+def source_by_key(key: str) -> dict[str, Any] | None:
+    for src in IMAGE_SOURCES:
+        if src["key"] == key:
+            return dict(src)
+    return None
+
+
+# ------------------------------ 目录 ------------------------------
+
+def image_dir() -> Path:
+    """当前生效的镜像目录（与 PXE 配置页同一个设置项）。"""
+    return pxe_svc.iso_dir()
+
+
+def set_image_dir(path: str) -> Path:
+    """设置镜像目录；空串 = 恢复默认目录。"""
+    text = str(path or "").strip()
+    if text:
+        p = Path(text).expanduser()
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"目录不可用：{exc}") from exc
+        if not p.is_dir():
+            raise ValueError(f"不是目录：{p}")
+    from . import storage
+    storage.set_setting(pxe_svc.SET_ISO_DIR, text)
+    return image_dir()
+
+
+def list_dir_files() -> list[dict[str, Any]]:
+    """镜像目录里的文件（含未登记的），带 ISO 目录登记状态。"""
+    from .pxe_local import iso_catalog
+
+    directory = image_dir()
+    if not directory.is_dir():
+        return []
+    catalog = {r.filename: r for r in iso_catalog.ISOCatalog().list_isos()}
+    out: list[dict[str, Any]] = []
+    for path in sorted(directory.iterdir()):
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        if path.suffix.lower() not in (".iso", ".img") or path.name.endswith(_PART_SUFFIX):
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        rec = catalog.get(path.name)
+        out.append({
+            "name": path.name,
+            "size": stat.st_size,
+            "modified": int(stat.st_mtime),
+            "registered": rec is not None,
+            "iso_id": rec.id if rec else None,
+            "status": rec.status if rec else "unregistered",
+            "os_family": rec.os_family if rec else "",
+            "version": rec.version if rec else "",
+            "arch": rec.arch if rec else "",
+            "boot_strategy": rec.boot_strategy if rec else "",
+        })
+    return out
+
+
+# ------------------------------ 下载 ------------------------------
+
+class DownloadManager:
+    """进程内单任务下载：进度 / 速度 / 取消。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._state: dict[str, Any] = self._idle()
+
+    @staticmethod
+    def _idle() -> dict[str, Any]:
+        return {
+            "busy": False, "status": "idle", "url": "", "filename": "",
+            "received": 0, "total": 0, "percent": 0, "speed": 0,
+            "error": "", "started_at": 0, "finished_at": 0,
+        }
+
+    def state(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._state)
+
+    def start(self, url: str, filename: str = "") -> dict[str, Any]:
+        """开始下载；返回当前状态。已有任务 → 抛 RuntimeError。"""
+        url = str(url or "").strip()
+        if not url:
+            raise ValueError("下载地址不能为空")
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
+            raise ValueError(f"仅支持 http/https 下载地址，当前是 {parsed.scheme or '未指定'}")
+        if not parsed.netloc:
+            raise ValueError("下载地址缺少主机名")
+
+        name = self._safe_name(filename or parsed.path)
+        directory = image_dir()
+        target = directory / name
+        if target.exists():
+            raise ValueError(f"镜像已存在：{name}（如需重下请先删除）")
+
+        with self._lock:
+            if self._state.get("busy"):
+                raise RuntimeError("已有下载任务在进行中")
+            self._cancel.clear()
+            self._state = {
+                "busy": True, "status": "downloading", "url": url, "filename": name,
+                "received": 0, "total": 0, "percent": 0, "speed": 0,
+                "error": "", "started_at": time.time(), "finished_at": 0,
+            }
+            thread = threading.Thread(target=self._run, args=(url, target),
+                                      name=f"imagelib-{name}", daemon=True)
+            self._thread = thread
+        thread.start()
+        return self.state()
+
+    def cancel(self) -> dict[str, Any]:
+        with self._lock:
+            if not self._state.get("busy"):
+                return dict(self._state)
+            self._cancel.set()
+        return self.state()
+
+    # ---------- 内部 ----------
+
+    @staticmethod
+    def _safe_name(raw: str) -> str:
+        """从 URL 路径或用户输入派生安全的文件名。"""
+        text = str(raw or "").strip()
+        text = urllib.parse.unquote(text.split("?")[0].split("#")[0])
+        name = Path(text.replace("\\", "/")).name
+        name = _SAFE_NAME.sub("_", name).strip("._-")
+        if not name:
+            raise ValueError("无法从下载地址推断文件名，请手动填写")
+        if name.endswith(_PART_SUFFIX):
+            name = name[: -len(_PART_SUFFIX)]
+        if not name.lower().endswith((".iso", ".img")):
+            name = f"{name}.iso"
+        return name[:_MAX_NAME]
+
+    @staticmethod
+    def _finalize(filename: str) -> None:
+        """下载收尾：登记进 ISO 目录（见 ISOCatalog.register_downloaded）。"""
+        from .pxe_local.iso_catalog import ISOCatalog
+        ISOCatalog().register_downloaded(filename)
+
+    def _run(self, url: str, target: Path) -> None:
+        part = target.with_name(target.name + _PART_SUFFIX)
+        received = 0
+        started = time.time()
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "x_ibmc/imagelib"})
+            with urllib.request.urlopen(request, timeout=30) as resp, \
+                    open(part, "wb") as fh:
+                total = int(resp.headers.get("Content-Length") or 0)
+                with self._lock:
+                    self._state["total"] = total
+                while True:
+                    if self._cancel.is_set():
+                        raise RuntimeError("已取消")
+                    chunk = resp.read(_CHUNK)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    received += len(chunk)
+                    elapsed = max(time.time() - started, 0.001)
+                    with self._lock:
+                        self._state["received"] = received
+                        self._state["total"] = total
+                        self._state["percent"] = int(received * 100 / total) if total else 0
+                        self._state["speed"] = int(received / elapsed)
+            if self._cancel.is_set():
+                raise RuntimeError("已取消")
+            if received <= 0:
+                raise RuntimeError("下载到 0 字节，地址可能无效")
+            os.replace(part, target)
+            with self._lock:
+                self._state.update({"busy": False, "status": "done", "percent": 100,
+                                    "received": received, "finished_at": time.time()})
+            log.info("镜像下载完成：%s（%d 字节）", target.name, received)
+            # 下载回来的 ISO 就是完整的本地安装源：登记进目录即就绪
+            # （内核/安装源由 eiso 按需读，无需解包），菜单随后自动带上它。
+            self._finalize(target.name)
+        except Exception as exc:  # noqa: BLE001 - 状态里要能读出失败原因
+            try:
+                if part.exists():
+                    part.unlink()
+            except OSError:
+                pass
+            with self._lock:
+                self._state.update({"busy": False, "status": "error",
+                                    "error": str(exc), "finished_at": time.time()})
+            log.warning("镜像下载失败 %s：%s", url, exc)
+
+
+_manager = DownloadManager()
+
+
+def download_manager() -> DownloadManager:
+    return _manager
+
+
+def start_download(url: str, filename: str = "") -> dict[str, Any]:
+    return _manager.start(url, filename)
+
+
+def download_state() -> dict[str, Any]:
+    return _manager.state()
+
+
+def cancel_download() -> dict[str, Any]:
+    return _manager.cancel()
