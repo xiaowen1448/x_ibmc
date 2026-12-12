@@ -6,27 +6,50 @@ CPU / 内存 / GPU 压力测试，支持客户端（本机）与远程（SSH / W
 
 from __future__ import annotations
 
+import asyncio
+import json
+import time
+import re
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from ... import stress_hosts, stress_tasks
-from ...stress_runtime import TOOL_LABELS, linux_command, manager as runtime_manager, parameter_summary
-from ...stress_runtime import disconnect_host, login_host, normalize_request
+from ... import config, operation_logs, stress_hosts, stress_sources, stress_tasks, stress_tools
+from ...stress_runtime import TOOL_LABELS, install_manager, linux_command, manager as runtime_manager, parameter_summary, resolve_host_tools
+from ...stress_runtime import check_host_tools, check_tool_availability, cleanup_host_run, disconnect_host, get_host_metrics, login_host, normalize_request, scan_stress_hosts, uninstall_host_tool
 
 router = APIRouter(prefix="/stress", tags=["stress"])
 
 
+@router.get("/operation-logs")
+def list_operation_logs(limit: int = 200) -> dict[str, Any]:
+    return {"logs": operation_logs.list_logs(limit)}
+
+
 class StressHostIn(BaseModel):
     name: str = ""
-    host: str
+    host: str = ""
     port: int = 22
-    username: str
+    username: str = ""
     password: str | None = None
     os: str = "linux"
+    system_type: str = "linux"
+    distro: str = "generic"
     transport: str = "ssh"
     note: str = ""
+    kinds: list[str] = ["x86cpu", "memory", "gpu"]
+    duration_min: int = 10
+    percent: int = 99
+    workers: int = 0
+    cpu_method: str = "all"
+    mem_mb: int = 0
+    gpu_index: int = 0
+    tool: str = "auto"
+    exe_path: str = ""
+    parameter_id: str = ""
 
 
 class RuntimeRunIn(BaseModel):
@@ -68,9 +91,47 @@ class StressTaskIn(BaseModel):
     exe_path: str = ""
 
 
+class StressSourceIn(BaseModel):
+    name: str
+    type: str
+    location: str
+    kinds: list[str] = []
+
+
+class SourceKindsIn(BaseModel):
+    kinds: list[str] = []
+
+
+class ToolHostIn(BaseModel):
+    host_id: str
+
+
+class StressScanIn(BaseModel):
+    targets: list[dict[str, Any]] = []
+    ports: list[int] = [22, 5985]
+    timeout: float = 1.0
+
+
 @router.get("/hosts")
 def list_hosts() -> dict[str, Any]:
     return {"hosts": stress_hosts.list_hosts()}
+
+
+@router.get("/hosts/{host_id}/credential")
+def get_host_credential(host_id: str) -> dict[str, Any]:
+    host = stress_hosts.get_host(host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail="主机不存在")
+    return {"username": host.get("username") or "", "password": host.get("password") or ""}
+
+
+@router.post("/hosts/scan")
+def scan_hosts(body: StressScanIn) -> dict[str, Any]:
+    try:
+        hosts = asyncio.run(scan_stress_hosts(body.targets, body.ports, body.timeout))
+        return {"ok": True, "hosts": hosts, "count": len(hosts)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/hosts")
@@ -83,8 +144,24 @@ def create_host(body: StressHostIn) -> dict[str, Any]:
 
 @router.put("/hosts/{host_id}")
 def update_host(host_id: str, body: StressHostIn) -> dict[str, Any]:
+    existing = stress_hosts.get_host(host_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="主机不存在")
+    previous = next(item for item in stress_hosts.list_hosts() if item.get("id") == host_id)
+    payload = {key: existing.get(key) for key in (
+        "name", "host", "port", "username", "os", "system_type", "distro",
+        "transport", "note", "kinds", "duration_min", "percent", "workers",
+        "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path", "parameter_id",
+    )}
+    payload.update(body.model_dump(exclude_unset=True))
     try:
-        return {"ok": True, "host": stress_hosts.save_host(body.model_dump(), host_id)}
+        stress_hosts.save_host(payload, host_id)
+        stress_hosts.update_status(
+            host_id, previous.get("connection_status") or "not_logged_in",
+            previous.get("message") or "", previous.get("tools") or {},
+        )
+        updated = next(item for item in stress_hosts.list_hosts() if item.get("id") == host_id)
+        return {"ok": True, "host": updated}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -106,6 +183,83 @@ def login(host_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/hosts/{host_id}/install-tools")
+def install_tools(host_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job_id": install_manager.start(host_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="主机不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hosts/{host_id}/check-tools")
+def check_host_installed_tools(host_id: str) -> dict[str, Any]:
+    try:
+        result = check_host_tools(host_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    operation_logs.record(
+        "CHECK", f"host:{host_id}", 200 if result["available"] else 409, 0,
+        f"主机安装工具检查：{'可用' if result['available'] else '不可用'}",
+    )
+    return result
+
+
+@router.get("/install-jobs/{job_id}")
+def get_install_job(job_id: str) -> dict[str, Any]:
+    job = install_manager.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="安装任务不存在")
+    return job.summary()
+
+
+@router.get("/install-jobs")
+def list_install_jobs(host_id: str = "") -> dict[str, Any]:
+    return {"jobs": install_manager.list(host_id)}
+
+
+@router.post("/install-jobs/{job_id}/stop")
+def stop_install_job(job_id: str) -> dict[str, Any]:
+    if not install_manager.cancel(job_id):
+        raise HTTPException(status_code=400, detail="当前没有可停止的安装任务")
+    return {"ok": True, "job_id": job_id}
+
+
+@router.get("/sources")
+def list_sources() -> dict[str, Any]:
+    return {"sources": stress_sources.list_sources()}
+
+
+@router.post("/sources")
+def create_source(body: StressSourceIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "source": stress_sources.import_source(body.name, body.type, body.location, body.kinds)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/sources/{source_id}")
+def edit_source_types(source_id: str, body: SourceKindsIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "source": stress_sources.update_source_types(source_id, body.kinds)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"源代码导入失败：{exc}") from exc
+
+
+@router.delete("/sources/{source_id}")
+def delete_source(source_id: str) -> dict[str, Any]:
+    if not stress_sources.delete_source(source_id):
+        raise HTTPException(status_code=404, detail="源代码不存在")
+    return {"ok": True}
+
+
 @router.post("/hosts/{host_id}/disconnect")
 def disconnect(host_id: str) -> dict[str, Any]:
     try:
@@ -114,19 +268,238 @@ def disconnect(host_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="主机不存在") from exc
 
 
+@router.post("/hosts/{host_id}/start")
+def start_host_task(host_id: str) -> dict[str, Any]:
+    host = stress_hosts.get_host(host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail="主机不存在")
+    availability = check_host_tools(host_id)
+    if not availability.get("available"):
+        missing = [item["name"] for item in availability.get("checks", []) if item.get("required", True) and not item.get("ok")]
+        detail = "压力测试工具未安装或不可用，请先在测试主机工具配置列安装"
+        if missing:
+            detail += f"：{', '.join(missing)}"
+        raise HTTPException(status_code=409, detail=detail)
+    payload = {
+        "mode": "remote", "host_id": host_id,
+        "kinds": host.get("kinds") or ["x86cpu", "memory", "gpu"],
+        "duration_min": host.get("duration_min") or 10,
+        "percent": host.get("percent") or 99,
+        "workers": host.get("workers") or 0,
+        "cpu_method": host.get("cpu_method") or "all",
+        "mem_mb": host.get("mem_mb") or 0,
+        "gpu_index": host.get("gpu_index") or 0,
+        "tool": host.get("tool") or "auto",
+        "exe_path": host.get("exe_path") or "",
+    }
+    try:
+        run_id = runtime_manager.start(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "run_id": run_id}
+
+
+@router.post("/hosts/{host_id}/stop")
+def stop_host_task(host_id: str) -> dict[str, Any]:
+    host = next((item for item in stress_hosts.list_hosts() if item.get("id") == host_id), None)
+    if not host:
+        raise HTTPException(status_code=404, detail="主机不存在")
+    run_id = host.get("active_run_id") or ""
+    if not run_id:
+        raise HTTPException(status_code=400, detail="当前主机没有运行中的任务")
+    run = runtime_manager.get(run_id)
+    if run and run.status in ("pending", "running"):
+        runtime_manager.stop(run_id)
+    else:
+        try:
+            cleanup_host_run(host_id, run_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stress_hosts.update_task_status(host_id, "已停止")
+    return {"ok": True, "run_id": run_id}
+
+
+@router.get("/hosts/{host_id}/metrics")
+def host_metrics(host_id: str) -> dict[str, Any]:
+    try:
+        return get_host_metrics(host_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/hosts/{host_id}/export")
+def export_host_result(host_id: str) -> Response:
+    host = next((item for item in stress_hosts.list_hosts() if item.get("id") == host_id), None)
+    if not host:
+        raise HTTPException(status_code=404, detail="主机不存在")
+    run_id = host.get("last_run_id") or ""
+    run = runtime_manager.get(run_id) if run_id else None
+    if not run:
+        raise HTTPException(status_code=400, detail="该主机还没有可导出的测试结果")
+    if run.status != "done":
+        raise HTTPException(status_code=409, detail=f"压力测试任务尚未完成，当前状态：{run.status}，完成后才能导出结果")
+    detail = run.summary()
+    detail["logs"] = run.logs
+    detail["metrics"] = run.metrics
+    detail["params"] = {**run.params.__dict__, "password": ""}
+    payload = {"host": host, "run": detail, "exported_at": time.time()}
+    safe_name = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", host.get("name") or host_id)
+    filename = f"stress-result-{safe_name}-{run.id}.json"
+    export_dir = config.DATA_DIR / "stress_results"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    (export_dir / filename).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
 @router.get("/tools")
 def list_tools() -> dict[str, Any]:
-    return {"tools": [{"value": key, "label": label} for key, label in TOOL_LABELS.items()]}
+    items = [{"value": key, "label": label, "custom": False} for key, label in TOOL_LABELS.items()]
+    items.extend({"value": item["id"], "label": item["name"], "custom": True} for item in stress_tools.list_tools())
+    return {"tools": items}
+
+
+@router.get("/tool-configs")
+def list_tool_configs() -> dict[str, Any]:
+    return {"tools": stress_tools.list_tools()}
+
+
+@router.get("/tool-presets")
+def list_tool_presets() -> dict[str, Any]:
+    hidden = stress_tools.hidden_presets()
+    return {"presets": [item for item in stress_tools.TOOL_PRESETS if item.get("id") not in hidden]}
+
+
+@router.delete("/tool-presets/{preset_id}")
+def delete_tool_preset(preset_id: str) -> dict[str, Any]:
+    if not stress_tools.hide_preset(preset_id):
+        raise HTTPException(status_code=404, detail="测试参数不存在")
+    return {"ok": True}
+
+
+async def _tool_request(request: Request) -> tuple[dict[str, Any], Any, Any]:
+    if "application/json" in request.headers.get("content-type", ""):
+        return await request.json(), None, None
+    form = await request.form()
+    payload: dict[str, Any] = {}
+    for key in (
+        "name", "description", "system_types", "dependencies", "hardware_types",
+        "command", "build_command", "source_text", "kinds", "duration_min",
+        "percent", "workers", "cpu_method", "gpu_index", "result_fields",
+        "builtin_tool", "source_id", "kind_commands",
+        "host_id",
+    ):
+        if key in form:
+            payload[key] = form[key]
+    for key in ("system_types", "hardware_types", "kinds", "result_fields"):
+        value = payload.get(key, "")
+        if isinstance(value, str):
+            payload[key] = [item.strip() for item in value.split(",") if item.strip()]
+    if isinstance(payload.get("kind_commands"), str):
+        try:
+            payload["kind_commands"] = json.loads(payload["kind_commands"] or "{}")
+        except ValueError:
+            payload["kind_commands"] = {}
+    return payload, form.get("source_file"), form.get("binary_file")
+
+
+@router.post("/tools")
+async def create_tool(request: Request) -> dict[str, Any]:
+    payload, source_file, binary_file = await _tool_request(request)
+    try:
+        return {"ok": True, "tool": stress_tools.save_tool(payload, source_file, binary_file)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/tools/{tool_id}")
+async def edit_tool(tool_id: str, request: Request) -> dict[str, Any]:
+    if not stress_tools.get_tool(tool_id):
+        raise HTTPException(status_code=404, detail="工具不存在")
+    payload, source_file, binary_file = await _tool_request(request)
+    try:
+        return {"ok": True, "tool": stress_tools.save_tool(payload, source_file, binary_file, tool_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/tools/{tool_id}")
+def delete_tool(tool_id: str) -> dict[str, Any]:
+    if not stress_tools.delete_tool(tool_id):
+        raise HTTPException(status_code=404, detail="工具不存在")
+    return {"ok": True}
+
+
+@router.post("/tools/{tool_id}/install")
+def install_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job_id": install_manager.start(body.host_id, tool_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/tools/{tool_id}/check")
+def check_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
+    try:
+        result = check_tool_availability(tool_id, body.host_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    operation_logs.record(
+        "CHECK", f"tool:{tool_id}", 200 if result["available"] else 409, 0,
+        f"工具可用性检查：{'可用' if result['available'] else '不可用'}",
+    )
+    return result
+
+
+@router.post("/tools/{tool_id}/uninstall")
+def uninstall_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
+    try:
+        return uninstall_host_tool(tool_id, body.host_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/v2/preview")
 def preview_runtime(body: RuntimeRunIn) -> dict[str, Any]:
     payload = body.model_dump()
     params = normalize_request(payload)
-    kinds = [kind for kind in payload.get("kinds", []) if kind in ("cpu", "memory", "gpu")]
+    kinds = [kind for kind in payload.get("kinds", []) if kind in ("cpu", "x86cpu", "armcpu", "memory", "gpu")]
     if not kinds:
         raise HTTPException(status_code=400, detail="请至少选择一种测试类型")
-    tools = {"cuda_driver": payload.get("tool") in ("auto", "cuda-driver"), "gpu_burn": True}
+    tools = {"cuda_driver": payload.get("tool") in ("auto", "cuda-driver"), "gpu_burn": True, "stress_ng": True}
+    custom = stress_tools.get_tool(payload.get("tool") or "")
+    if custom:
+        if custom.get("builtin_tool"):
+            tools["effective_tool"] = custom["builtin_tool"]
+        else:
+            tools.update({
+                "custom_tool": custom,
+                "custom_path": f"/tmp/xibmc-stress-tools/custom_{custom['id']}",
+                "custom_command": custom["command"],
+            })
+    host = stress_hosts.get_host(payload.get("host_id") or "") if payload.get("host_id") else None
+    if host:
+        for candidate in resolve_host_tools(host):
+            deployed = {
+                "custom_tool": candidate,
+                "custom_path": f"/tmp/xibmc-stress-tools/custom_{candidate['id']}",
+                "custom_command": candidate["command"],
+            }
+            for kind in candidate.get("kinds") or []:
+                tools.setdefault("custom_by_kind", {})[kind] = deployed
     try:
         return {
             "parameter_summary": parameter_summary(params, payload),

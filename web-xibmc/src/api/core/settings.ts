@@ -38,6 +38,8 @@ export interface AccountItem {
   username: string;
   scope: 'ibmc' | 'os';
   vendor: string;
+  system_type: 'windows' | 'linux';
+  distro: string;
   note: string;
   password_mask: string;
   has_password: boolean;
@@ -53,6 +55,8 @@ export async function createAccountApi(data: {
   password: string;
   scope: 'ibmc' | 'os';
   vendor?: string;
+  system_type?: 'windows' | 'linux';
+  distro?: string;
   note?: string;
 }): Promise<AccountItem[]> {
   const result = await requestClient.post<{ items: AccountItem[] }>('/settings/accounts', data);
@@ -61,6 +65,19 @@ export async function createAccountApi(data: {
 
 export async function deleteAccountApi(accountId: string): Promise<AccountItem[]> {
   const result = await requestClient.delete<{ items: AccountItem[] }>(`/settings/accounts/${encodeURIComponent(accountId)}`);
+  return result?.items ?? [];
+}
+
+export async function updateAccountApi(accountId: string, data: {
+  username: string;
+  password?: string | null;
+  scope: 'ibmc' | 'os';
+  vendor?: string;
+  system_type?: 'windows' | 'linux';
+  distro?: string;
+  note?: string;
+}): Promise<AccountItem[]> {
+  const result = await requestClient.put<{ items: AccountItem[] }>(`/settings/accounts/${encodeURIComponent(accountId)}`, data);
   return result?.items ?? [];
 }
 
@@ -120,6 +137,23 @@ export async function saveCredentialsApi(data: {
     data,
   );
   return res?.items ?? [];
+}
+
+export async function resolveVendorCredentialsApi(): Promise<{
+  vendor: string;
+  label: string;
+  username: string;
+  password: string;
+  customized: boolean;
+}[]> {
+  const result = await requestClient.get<{ items: {
+    vendor: string;
+    label: string;
+    username: string;
+    password: string;
+    customized: boolean;
+  }[] }>('/settings/credentials/resolve');
+  return result?.items ?? [];
 }
 
 export async function resetCredentialsApi(

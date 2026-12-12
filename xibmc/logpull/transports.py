@@ -17,8 +17,13 @@ from __future__ import annotations
 import base64
 import fnmatch
 import logging
+import os
 import posixpath
 import re
+import shlex
+import tarfile
+import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Iterable
@@ -216,6 +221,47 @@ class SshTransport(Transport):
         return CommandResult(command=command, exit_code=int(code or 0),
                              stdout=decode_text(out), stderr=decode_text(err))
 
+    def run_stream(self, command: str, timeout: float = 0, on_output: Any = None) -> CommandResult:
+        if self._client is None:
+            raise TransportError("SSH 尚未连接")
+        wait = float(timeout or self.timeout)
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
+        stream_errors: list[Exception] = []
+
+        def read_stream(stream: Any, lines: list[str]) -> None:
+            try:
+                while True:
+                    raw = stream.readline()
+                    if not raw:
+                        break
+                    text = (raw if isinstance(raw, str) else decode_text(raw)).rstrip("\r\n")
+                    lines.append(text)
+                    if on_output:
+                        on_output(text)
+            except Exception as exc:
+                stream_errors.append(exc)
+
+        try:
+            _stdin, stdout, stderr = self._client.exec_command(command, timeout=wait, get_pty=False)
+            stdout_thread = threading.Thread(target=read_stream, args=(stdout, stdout_lines), daemon=True)
+            stderr_thread = threading.Thread(target=read_stream, args=(stderr, stderr_lines), daemon=True)
+            stdout_thread.start()
+            stderr_thread.start()
+            code = stdout.channel.recv_exit_status()
+            stdout_thread.join()
+            stderr_thread.join()
+            if stream_errors:
+                raise TransportError(f"SSH 流式输出读取失败：{stream_errors[0]}")
+        except Exception as exc:
+            raise TransportError(f"SSH 流式执行失败：{exc.__class__.__name__}: {exc}") from exc
+        return CommandResult(
+            command=command,
+            exit_code=int(code or 0),
+            stdout="\n".join(stdout_lines),
+            stderr="\n".join(stderr_lines),
+        )
+
     def run_privileged(self, command: str, timeout: float = 0) -> CommandResult:
         """需要 root 的命令：非 root 时套 sudo -S（密码走 stdin，不进命令行）。"""
         if self.os_family == "windows":
@@ -289,6 +335,58 @@ class SshTransport(Transport):
             raise TransportError("SSH 尚未连接")
         with self._sftp.open(remote_path, "w") as handle:
             handle.write(content)
+
+    def put_file(self, remote_path: str, local_path: str) -> None:
+        if self._sftp is None:
+            raise TransportError("SSH 尚未连接")
+        self._sftp.put(local_path, remote_path)
+
+    def put_dir(self, remote_dir: str, local_dir: str, log: Any = None) -> None:
+        if self._sftp is None:
+            raise TransportError("SSH 尚未连接")
+
+        def emit(text: str) -> None:
+            if log:
+                log(text)
+
+        archive = f"{remote_dir}.tar.gz"
+        staging = f"{remote_dir}.upload"
+        emit(f"打包源代码目录：{local_dir}")
+        with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as handle:
+            temporary = handle.name
+        try:
+            with tarfile.open(temporary, "w:gz") as bundle:
+                bundle.add(local_dir, arcname=".")
+            emit(f"上传源代码压缩包：{os.path.getsize(temporary) / 1024 / 1024:.1f} MiB")
+            channel = self._sftp.get_channel()
+            try:
+                channel.settimeout(120)
+                self._sftp.put(temporary, archive)
+            except Exception as exc:
+                raise TransportError(f"上传源代码压缩包失败：{exc.__class__.__name__}: {exc}") from exc
+            finally:
+                channel.settimeout(None)
+            quoted_dir = shlex.quote(remote_dir)
+            quoted_staging = shlex.quote(staging)
+            quoted_archive = shlex.quote(archive)
+            extract = "import tarfile,sys; tarfile.open(sys.argv[1]).extractall(sys.argv[2])"
+            cleanup = self.run(f"rm -rf {quoted_dir} {quoted_staging} && mkdir -p {quoted_staging}", timeout=30)
+            if cleanup.exit_code != 0:
+                raise TransportError(cleanup.stderr or "远端源码上传目录创建失败")
+            emit("正在远端解压源代码")
+            result = self.run(
+                f"python3 -c {shlex.quote(extract)} {quoted_archive} {quoted_staging} && "
+                f"mv {quoted_staging} {quoted_dir} && rm -f {quoted_archive}",
+                timeout=300,
+            )
+            if result.exit_code != 0:
+                raise TransportError(result.stderr or result.stdout or "远端源代码解压失败")
+            emit("源代码上传完成")
+        finally:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
 
 
 # ============================ WinRM ============================

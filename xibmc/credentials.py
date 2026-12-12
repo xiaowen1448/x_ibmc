@@ -215,6 +215,8 @@ def get_accounts() -> list[dict[str, Any]]:
             "password": crypto.decrypt(entry.get("password_enc") or ""),
             "scope": scope if scope in ACCOUNT_SCOPES else "ibmc",
             "vendor": entry.get("vendor") or "",
+            "system_type": entry.get("system_type") or ("linux" if scope == "os" else ""),
+            "distro": entry.get("distro") or ("generic" if scope == "os" else ""),
             "note": entry.get("note") or "",
         })
     return out
@@ -256,6 +258,8 @@ def add_account(payload: dict[str, Any]) -> list[dict[str, Any]]:
         "password_enc": crypto.encrypt(password),
         "scope": scope,
         "vendor": str(payload.get("vendor") or "").strip(),
+        "system_type": str(payload.get("system_type") or ("linux" if scope == "os" else "")).strip(),
+        "distro": str(payload.get("distro") or ("generic" if scope == "os" else "")).strip(),
         "note": str(payload.get("note") or "").strip(),
     })
     _save_raw(_KEY_ACCOUNTS, {"items": items})
@@ -288,6 +292,10 @@ def update_account(account_id: str, payload: dict[str, Any]) -> list[dict[str, A
             entry["scope"] = payload["scope"]
         if "vendor" in payload:
             entry["vendor"] = str(payload.get("vendor") or "").strip()
+        if "system_type" in payload:
+            entry["system_type"] = str(payload.get("system_type") or "").strip()
+        if "distro" in payload:
+            entry["distro"] = str(payload.get("distro") or "").strip()
         if "note" in payload:
             entry["note"] = str(payload.get("note") or "").strip()
         _save_raw(_KEY_ACCOUNTS, {"items": items})

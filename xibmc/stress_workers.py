@@ -123,3 +123,62 @@ print(json.dumps({'timestamp': time.time(), 'cpu_percent': cpu,
     'memory_total_bytes': mem.get('MemTotal', 0), 'memory_used_bytes': mem.get('MemTotal', 0) - mem.get('MemAvailable', 0),
     'memory_available_bytes': mem.get('MemAvailable', 0), 'gpus': gpus}))
 '''
+
+STRESS_WORKER = r'''#!/usr/bin/env python3
+import argparse, ctypes, json, os, threading, time
+
+p = argparse.ArgumentParser()
+p.add_argument('--kind', choices=['cpu', 'memory'], required=True)
+p.add_argument('--seconds', type=int, default=600)
+p.add_argument('--percent', type=int, default=99)
+p.add_argument('--workers', type=int, default=0)
+a = p.parse_args()
+deadline = time.monotonic() + a.seconds
+
+if a.kind == 'cpu':
+    workers = a.workers or (os.cpu_count() or 1)
+    duty = max(0.01, min(1.0, a.percent / 100.0))
+    counters = [0] * workers
+    errors = []
+    def worker(index):
+        try:
+            while time.monotonic() < deadline:
+                busy_end = time.monotonic() + 0.05 * duty
+                while time.monotonic() < busy_end:
+                    counters[index] += 1
+                if duty < 1.0:
+                    time.sleep(0.05 * (1.0 - duty))
+        except Exception as exc:
+            errors.append(str(exc))
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(workers)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    print(json.dumps({'kind': 'cpu', 'workers': workers, 'iterations': sum(counters), 'errors': errors, 'duration_sec': a.seconds}))
+else:
+    mem = {}
+    with open('/proc/meminfo') as f:
+        for line in f:
+            key, value = line.split(':', 1)
+            mem[key] = int(value.split()[0]) * 1024
+    available = mem.get('MemAvailable', mem.get('MemTotal', 0))
+    target = min(int(available * a.percent / 100), max(0, available - 6 * 1024 * 1024 * 1024))
+    block_size = 32 * 1024 * 1024
+    blocks = []
+    allocated = 0
+    libc = ctypes.CDLL(None)
+    libc.memset.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t]
+    while allocated < target and time.monotonic() < deadline:
+        try:
+            block = bytearray(min(block_size, target - allocated))
+            libc.memset(ctypes.addressof(ctypes.c_char.from_buffer(block)), 0x5A, len(block))
+            blocks.append(block)
+            allocated += len(block)
+        except MemoryError:
+            break
+    while time.monotonic() < deadline:
+        for block in blocks:
+            libc.memset(ctypes.addressof(ctypes.c_char.from_buffer(block)), 0xA5, len(block))
+        time.sleep(1)
+    rss = int(open('/proc/self/statm').read().split()[1]) * os.sysconf('SC_PAGE_SIZE')
+    print(json.dumps({'kind': 'memory', 'target_bytes': target, 'allocated_bytes': allocated, 'rss_bytes': rss, 'duration_sec': a.seconds}))
+'''

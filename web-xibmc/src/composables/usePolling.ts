@@ -5,7 +5,7 @@
  * pxe-local 日志 2s、provision 5s），且都要靠 `currentView` 手动判断。
  * 这里收敛成一个 composable：组件卸载自动清理，`enabled` 可响应式开关。
  */
-import { onUnmounted, ref, type Ref } from 'vue';
+import { onUnmounted, ref, watch, type Ref } from 'vue';
 
 export interface UsePollingOptions {
   /** 轮询间隔（毫秒） */
@@ -87,6 +87,18 @@ export function usePolling(
     if (stopped) return;
     if (isEnabled()) start();
   }
+
+  watch(
+    () => isEnabled(),
+    (enabled) => {
+      if (enabled) {
+        resume();
+      } else {
+        clear();
+        active.value = false;
+      }
+    },
+  );
 
   if (immediate) void run();
   start();

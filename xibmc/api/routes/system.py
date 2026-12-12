@@ -220,6 +220,21 @@ async def set_credentials(payload: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, **(await get_credentials())}
 
 
+@router.get("/settings/credentials/resolve")
+async def resolve_vendor_credentials() -> dict[str, Any]:
+    """供密码列表眼睛切换显示真实带外密码。"""
+    items = []
+    for vendor, info in credentials.get_vendor_credentials().items():
+        items.append({
+            "vendor": vendor,
+            "label": info.get("label") or vendor,
+            "username": info.get("username") or "",
+            "password": info.get("password") or "",
+            "customized": bool(info.get("customized")),
+        })
+    return {"ok": True, "items": items}
+
+
 @router.post("/settings/credentials/reset")
 async def reset_credentials(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """恢复出厂默认凭据（清除自定义值）。
@@ -323,6 +338,8 @@ def _account_out(acct: dict[str, Any]) -> dict[str, Any]:
         "has_password": bool(pw),
         "scope": acct.get("scope") or "ibmc",
         "vendor": acct.get("vendor") or "",
+        "system_type": acct.get("system_type") or "",
+        "distro": acct.get("distro") or "",
         "note": acct.get("note") or "",
     }
 
@@ -401,6 +418,8 @@ async def resolve_account(account_id: str) -> dict[str, Any]:
             "username": account["username"],
             "password": account["password"],
             "scope": account["scope"],
+            "system_type": account.get("system_type") or "",
+            "distro": account.get("distro") or "",
             "note": account.get("note") or "",
         },
     }

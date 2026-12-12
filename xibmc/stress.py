@@ -14,7 +14,8 @@ from . import config
 
 STRESS_OS = ("windows", "linux")
 STRESS_MODES = ("local", "remote")
-STRESS_KINDS = ("cpu", "memory", "gpu")
+CPU_KINDS = ("cpu", "x86cpu", "armcpu")
+STRESS_KINDS = (*CPU_KINDS, "memory", "gpu")
 CPU_METHODS = ("all", "int32", "int64", "float", "matrix")
 VM_METHODS = ("all", "write", "read", "copy")
 _DEFAULT_GPU_LOCAL_NAMES = ("gpu_burn", "gpu_burn.exe")
@@ -187,7 +188,7 @@ def _run_local_gpu(params: StressParams, run: Any) -> dict[str, Any]:
 
 def build_windows_remote_command(params: StressParams) -> str:
     duration = params.duration_min * 60
-    if params.kind == "cpu":
+    if params.kind in CPU_KINDS:
         workers = params.workers or "$env:NUMBER_OF_PROCESSORS"
         return (
             "$jobs = 1..{w} | ForEach-Object {{ Start-Job -ScriptBlock {{ "

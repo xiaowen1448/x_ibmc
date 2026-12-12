@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
-
-import { useRouter } from 'vue-router';
 
 import {
   Button,
@@ -13,10 +11,10 @@ import {
   DescriptionsItem,
   Empty,
   Input,
+  Modal,
   Progress,
   Row,
   Select,
-  Space,
   Table,
   message,
 } from 'ant-design-vue';
@@ -39,10 +37,13 @@ import {
 } from '#/api';
 import { uploadIso } from '#/api/upload';
 import { applyBrandToPreferences } from '#/brand';
+import CredPanel from '../cred/index.vue';
 
 defineOptions({ name: 'XibmcConfig' });
 
-const router = useRouter();
+type ConfigSection = 'assets' | 'pxe' | 'brand' | 'credentials' | 'models' | 'server' | 'gpu';
+const activeSection = ref<ConfigSection>('assets');
+const sectionOpen = ref(false);
 
 const ASSET_KINDS = [
   { kind: 'image', label: '镜像库' },
@@ -300,6 +301,64 @@ async function removeBrandLogo() {
   }
 }
 
+const configItems = computed(() => [
+  {
+    key: 'assets' as const,
+    title: '资源库',
+    description: '镜像库、驱动库、工具库的路径登记与维护。',
+    summary: `镜像 ${assets.image.length} · 驱动 ${assets.driver.length} · 工具 ${assets.tool.length}`,
+    action: '管理资源',
+  },
+  {
+    key: 'pxe' as const,
+    title: 'PXE 配置与镜像上传',
+    description: 'ISO 目录、媒体基础地址以及 ISO/IMG 上传。',
+    summary: pxe.value.iso_dir || '未设置 ISO 目录',
+    action: '配置 PXE',
+  },
+  {
+    key: 'brand' as const,
+    title: '界面品牌',
+    description: '左上角名称、浏览器标题和 Logo。',
+    summary: brand.value.name || brand.value.default_name,
+    action: '配置界面',
+  },
+  {
+    key: 'credentials' as const,
+    title: '默认密码',
+    description: '系统用户密码与厂商带外密码统一管理。',
+    summary: credSummary.value ? `${credSummary.value.total} 个厂商 · ${credSummary.value.customized} 个已自定义` : '密码与凭据管理',
+    action: '管理密码',
+  },
+  {
+    key: 'models' as const,
+    title: '机型库',
+    description: '查看机型 CPU、内存、RAID 与支持系统。',
+    summary: `${models.value.length} 个机型`,
+    action: '查看机型',
+  },
+  {
+    key: 'server' as const,
+    title: 'PXE 服务端状态',
+    description: '查看本机 PXE 服务运行状态。',
+    summary: serverStatus.value?.running ? '运行中' : '已停止',
+    action: '查看状态',
+  },
+  {
+    key: 'gpu' as const,
+    title: 'GPU 驱动目录',
+    description: '查看驱动文件目录配置。',
+    summary: gpuDir.value || '未配置',
+    action: '查看目录',
+  },
+]);
+const activeSectionTitle = computed(() => configItems.value.find((item) => item.key === activeSection.value)?.title ?? '配置');
+
+function openSection(section: ConfigSection) {
+  activeSection.value = section;
+  sectionOpen.value = true;
+}
+
 onMounted(async () => {
   await Promise.all([
     loadAssets(),
@@ -315,11 +374,27 @@ onMounted(async () => {
 
 <template>
   <Page
-    description="镜像库 / 驱动库 / 工具库登记、界面品牌、PXE 配置与镜像上传、机型库查询、PXE 服务端状态与 GPU 驱动目录。"
+    description="配置项按行展示，点击后在子窗体中管理详情。"
     title="配置"
   >
+    <Card size="small">
+      <div
+        v-for="item in configItems"
+        :key="item.key"
+        class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 py-3 last:border-b-0 dark:border-gray-800"
+      >
+        <div class="min-w-0 flex-1">
+          <div class="font-medium">{{ item.title }}</div>
+          <div class="mt-1 text-xs text-gray-500">{{ item.description }}</div>
+          <div class="mt-1 truncate text-xs text-gray-400">{{ item.summary }}</div>
+        </div>
+        <Button type="link" @click="openSection(item.key)">{{ item.action }}</Button>
+      </div>
+    </Card>
+
+    <Modal v-model:open="sectionOpen" :title="activeSectionTitle" width="1100px" :footer="null">
     <Row :gutter="[12, 12]">
-      <Col v-for="item in ASSET_KINDS" :key="item.kind" :xs="24" :lg="12">
+      <Col v-for="item in ASSET_KINDS" :key="item.kind" :xs="24" :lg="24" v-show="activeSection === 'assets'">
         <Card :title="`${item.label}配置`" size="small">
           <template #extra>
             <span class="text-xs text-gray-400">
@@ -368,7 +443,7 @@ onMounted(async () => {
         </Card>
       </Col>
 
-      <Col :xs="24" :lg="12">
+      <Col :xs="24" :lg="24" v-show="activeSection === 'pxe'">
         <Card size="small" title="PXE 配置">
           <div class="flex flex-col gap-3">
             <div class="flex flex-col gap-1">
@@ -410,7 +485,7 @@ onMounted(async () => {
         </Card>
       </Col>
 
-      <Col :xs="24" :lg="12">
+      <Col :xs="24" :lg="24" v-show="activeSection === 'brand'">
         <Card size="small" title="界面品牌（左上角 logo 与文字）">
           <div class="flex flex-col gap-3">
             <div class="flex flex-col gap-1">
@@ -463,23 +538,11 @@ onMounted(async () => {
         </Card>
       </Col>
 
-      <Col :xs="24" :lg="12">
-        <Card size="small" title="iBMC 默认密码配置">
-          <p class="mb-3 text-xs text-gray-500">
-            各厂商默认带外凭据与 BIOS 密码在「默认密码」页维护，保存后可按需回填到已入库服务器。
-          </p>
-          <Space>
-            <Button type="primary" @click="router.push('/xibmc/cred')">
-              前往默认密码配置
-            </Button>
-          </Space>
-          <div v-if="credSummary" class="mt-3 text-xs text-gray-500">
-            共 {{ credSummary.total }} 个厂商，其中 {{ credSummary.customized }} 个已自定义。
-          </div>
-        </Card>
+      <Col :xs="24" :lg="24" v-show="activeSection === 'credentials'">
+        <CredPanel embedded />
       </Col>
 
-      <Col :xs="24" :lg="12">
+      <Col :xs="24" :lg="24" v-show="activeSection === 'models'">
         <Card size="small" title="机型配置获取">
           <Select
             v-model:value="modelKey"
@@ -520,7 +583,7 @@ onMounted(async () => {
         </Card>
       </Col>
 
-      <Col :xs="24" :lg="12">
+      <Col :xs="24" :lg="24" v-show="activeSection === 'server'">
         <Card size="small" title="PXE 服务端控制台">
           <div v-if="serverStatus" class="text-xs text-gray-500">
             本机 PXE 服务：
@@ -529,19 +592,15 @@ onMounted(async () => {
         </Card>
       </Col>
 
-      <Col :xs="24" :lg="12">
+      <Col :xs="24" :lg="24" v-show="activeSection === 'gpu'">
         <Card size="small" title="GPU 驱动配置">
           <div class="flex flex-col gap-1">
             <span class="text-xs text-gray-500">驱动目录</span>
             <Input :value="gpuDir" readonly />
           </div>
-          <div class="mt-3">
-            <Button type="primary" @click="router.push('/xibmc/gpu')">
-              前往 GPU 驱动安装页面
-            </Button>
-          </div>
         </Card>
       </Col>
     </Row>
+    </Modal>
   </Page>
 </template>

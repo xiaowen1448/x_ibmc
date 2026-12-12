@@ -1,0 +1,68 @@
+.ant-form-item {
+  margin-bottom: 12px;
+}
+
+.ant-form-item-label {
+  padding-bottom: 2px !important;
+}
+
+.ant-input,
+.ant-input-affix-wrapper {
+  max-width: 280px;
+}
+
+.ant-input-number {
+  max-width: 180px;
+}
+
+.ant-card-body {
+  padding: 14px;
+}
+
+.ant-modal .ant-select {
+  max-width: 240px;
+}
+
+.ant-modal .ant-input,
+.ant-modal .ant-input-affix-wrapper {
+  max-width: 320px;
+}
+
+.ant-modal .ant-select,
+.ant-drawer .ant-select {
+  width: auto !important;
+  min-width: 120px;
+  max-width: 100%;
+}
+
+.ant-modal .ant-input,
+.ant-drawer .ant-input {
+  width: auto !important;
+  min-width: 120px;
+  max-width: 100%;
+  field-sizing: content;
+}
+
+.ant-modal .ant-input-affix-wrapper,
+.ant-drawer .ant-input-affix-wrapper {
+  width: auto !important;
+  min-width: 140px;
+  max-width: 100%;
+  field-sizing: content;
+}
+
+.ant-modal .ant-input-number,
+.ant-drawer .ant-input-number {
+  width: auto !important;
+  min-width: 100px;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .ant-select,
+  .ant-input,
+  .ant-input-affix-wrapper,
+  .ant-input-number {
+    max-width: 100%;
+  }
+}

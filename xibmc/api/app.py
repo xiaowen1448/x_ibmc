@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import config, storage
+from .. import config, operation_logs, storage
 from .routes import media_router, router
 
 # 前端静态资源（页面/样式/脚本）禁用缓存：本项目迭代频繁，
@@ -67,6 +68,10 @@ async def _lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     storage.init_db()
+    from ..stress_runtime import manager as stress_manager
+    stress_manager.restore()
+    from ..stress_runtime import install_manager
+    install_manager.restore()
     app = FastAPI(
         title="x_ibmc",
         version="0.1.0",
@@ -76,7 +81,13 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def no_cache_static(request: Request, call_next) -> Response:
+        started = time.perf_counter()
         response = await call_next(request)
+        if request.method.upper() in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
+            operation_logs.record(
+                request.method.upper(), request.url.path, response.status_code,
+                (time.perf_counter() - started) * 1000,
+            )
         path = request.url.path
         if path == "/" or path.endswith(_NO_CACHE_SUFFIXES):
             response.headers["Cache-Control"] = "no-store, max-age=0"

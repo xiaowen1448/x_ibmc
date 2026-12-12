@@ -13,6 +13,18 @@ from . import crypto, storage
 _KEY = "stress.hosts"
 _LOCK = threading.RLock()
 _STATUS: dict[str, dict[str, Any]] = {}
+_TASK_FIELDS = {
+    "kinds": ["x86cpu", "memory", "gpu"],
+    "duration_min": 10,
+    "percent": 99,
+    "workers": 0,
+    "cpu_method": "all",
+    "mem_mb": 0,
+    "gpu_index": 0,
+    "tool": "auto",
+    "exe_path": "",
+    "parameter_id": "",
+}
 
 
 def _load() -> list[dict[str, Any]]:
@@ -36,13 +48,22 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "port": int(item.get("port") or 0),
         "username": item.get("username") or "",
         "os": item.get("os") or "linux",
+        "system_type": item.get("system_type") or ("windows" if item.get("os") == "windows" else "linux"),
+        "distro": item.get("distro") or "generic",
+        "detected_distro": item.get("detected_distro") or "",
+        "detected_system": item.get("detected_system") or "",
+        "os_version": item.get("os_version") or "",
         "transport": item.get("transport") or "ssh",
         "note": item.get("note") or "",
         "created_at": item.get("created_at") or 0,
         "last_login_at": status.get("last_login_at") or item.get("last_login_at") or 0,
-        "connection_status": status.get("connection_status", "not_logged_in"),
-        "message": status.get("message", ""),
-        "tools": status.get("tools", {}),
+        "connection_status": status.get("connection_status", item.get("connection_status", "not_logged_in")),
+        "message": status.get("message", item.get("message", "")),
+        "tools": status.get("tools", item.get("tools", {})),
+        "task_status": status.get("task_status", item.get("task_status", "已就绪")),
+        "active_run_id": status.get("active_run_id", item.get("active_run_id", "")),
+        "last_run_id": status.get("last_run_id", item.get("last_run_id", "")),
+        **{key: item.get(key, default) for key, default in _TASK_FIELDS.items()},
     }
 
 
@@ -61,7 +82,7 @@ def get_host(host_id: str) -> dict[str, Any] | None:
         return result
 
 
-def save_host(payload: dict[str, Any], host_id: str = "") -> dict[str, Any]:
+def save_host(payload: dict[str, Any], host_id: str = "", *, preserve_status: bool = False) -> dict[str, Any]:
     host = str(payload.get("host") or "").strip()
     username = str(payload.get("username") or "").strip()
     if not host:
@@ -76,7 +97,7 @@ def save_host(payload: dict[str, Any], host_id: str = "") -> dict[str, Any]:
         item = next((entry for entry in items if entry.get("id") == host_id), None)
         now = time.time()
         if item is None:
-            item = {"id": uuid.uuid4().hex[:12], "created_at": now}
+            item = {"id": uuid.uuid4().hex[:12], "created_at": now, "task_status": "已就绪"}
             items.append(item)
         item.update({
             "name": str(payload.get("name") or host).strip(),
@@ -84,15 +105,24 @@ def save_host(payload: dict[str, Any], host_id: str = "") -> dict[str, Any]:
             "port": int(payload.get("port") or (22 if transport == "ssh" else 5985)),
             "username": username,
             "os": "windows" if transport == "winrm" else str(payload.get("os") or "linux"),
+            "system_type": str(payload.get("system_type") or ("windows" if transport == "winrm" else "linux")),
+            "distro": str(payload.get("distro") or "generic").lower(),
+            "detected_distro": str(payload.get("detected_distro") or item.get("detected_distro") or ""),
+            "detected_system": str(payload.get("detected_system") or item.get("detected_system") or ""),
+            "os_version": str(payload.get("os_version") or item.get("os_version") or ""),
             "transport": transport,
             "note": str(payload.get("note") or "").strip(),
             "updated_at": now,
+            **{key: payload.get(key, item.get(key, default)) for key, default in _TASK_FIELDS.items()},
         })
         password = payload.get("password")
         if password is not None:
             item["password_enc"] = crypto.encrypt(str(password))
         _save(items)
-        _STATUS[item["id"]] = {"connection_status": "not_logged_in", "message": "档案已保存，尚未登录"}
+        current = dict(_STATUS.get(item["id"], {}))
+        if not preserve_status:
+            current.update({"connection_status": "not_logged_in", "message": "档案已保存，尚未登录"})
+            _STATUS[item["id"]] = current
         return _public(item)
 
 
@@ -109,8 +139,8 @@ def delete_host(host_id: str) -> bool:
 
 def update_status(host_id: str, status: str, message: str = "", tools: dict[str, Any] | None = None) -> None:
     with _LOCK:
-        item = next((entry for entry in _load() if entry.get("id") == host_id), None)
-        if not item:
+        items = _load()
+        if not any(entry.get("id") == host_id for entry in items):
             return
         current = _STATUS.get(host_id, {})
         current["connection_status"] = status
@@ -119,9 +149,33 @@ def update_status(host_id: str, status: str, message: str = "", tools: dict[str,
             current["tools"] = tools
         if status == "connected":
             current["last_login_at"] = time.time()
-            items = _load()
-            saved = next((entry for entry in items if entry.get("id") == host_id), None)
-            if saved:
-                saved["last_login_at"] = current["last_login_at"]
-                _save(items)
+        for item in items:
+            if item.get("id") == host_id:
+                item["connection_status"] = status
+                item["message"] = message
+                if tools is not None:
+                    item["tools"] = tools
+                if current.get("last_login_at"):
+                    item["last_login_at"] = current["last_login_at"]
+        _save(items)
         _STATUS[host_id] = current
+
+
+def update_task_status(host_id: str, status: str, run_id: str = "") -> None:
+    with _LOCK:
+        items = _load()
+        if not any(entry.get("id") == host_id for entry in items):
+            return
+        current = _STATUS.setdefault(host_id, {})
+        current["task_status"] = status
+        current["active_run_id"] = run_id
+        last_run_id = current.get("last_run_id", "")
+        if run_id:
+            current["last_run_id"] = run_id
+            last_run_id = run_id
+        for item in items:
+            if item.get("id") == host_id:
+                item["task_status"] = status
+                item["active_run_id"] = run_id
+                item["last_run_id"] = last_run_id
+        _save(items)

@@ -86,6 +86,74 @@ class FakeTransport(transports.Transport):
         return remote.size
 
 
+def test_ssh_put_dir_extracts_to_staging_before_publish(tmp_path):
+    uploads = []
+    upload_timeouts = []
+    commands = []
+
+    class FakeChannel:
+        def __init__(self):
+            self.timeout = None
+
+        def settimeout(self, timeout):
+            self.timeout = timeout
+
+    class FakeSftp:
+        def __init__(self):
+            self.channel = FakeChannel()
+
+        def put(self, local_path, remote_path):
+            uploads.append(remote_path)
+            upload_timeouts.append(self.channel.timeout)
+
+        def get_channel(self):
+            return self.channel
+
+    transport = transports.SshTransport.__new__(transports.SshTransport)
+    sftp = FakeSftp()
+    transport._sftp = sftp
+    transport.run = lambda command, timeout=0: (
+        commands.append(command) or transports.CommandResult(command=command, exit_code=0)
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "Makefile").write_text("all:\n\ttrue\n", encoding="utf-8")
+    transport.put_dir("/tmp/tool-source", str(source))
+    assert uploads == ["/tmp/tool-source.tar.gz"]
+    assert upload_timeouts == [120]
+    assert ".upload" in commands[0]
+    assert "mv /tmp/tool-source.upload /tmp/tool-source" in commands[1]
+    assert commands[1].endswith("rm -f /tmp/tool-source.tar.gz")
+    assert sftp.channel.timeout is None
+
+
+def test_ssh_run_stream_emits_output_before_completion():
+    class Channel:
+        def recv_exit_status(self):
+            return 0
+
+    class Stream(io.StringIO):
+        def __init__(self, value):
+            super().__init__(value)
+            self.channel = Channel()
+
+    class Client:
+        def exec_command(self, command, timeout=0, get_pty=False):
+            return None, Stream("CC stress.c\nLD stress-ng\n"), Stream("warning\n")
+
+    transport = transports.SshTransport.__new__(transports.SshTransport)
+    transport._client = Client()
+    transport.timeout = 30
+    output = []
+    result = transport.run_stream("make", timeout=30, on_output=output.append)
+    assert result.exit_code == 0
+    assert "CC stress.c" in output
+    assert "LD stress-ng" in output
+    assert "warning" in output
+    assert "CC stress.c" in result.stdout
+    assert "warning" in result.stderr
+
+
 @pytest.fixture()
 def linux_tree():
     return {

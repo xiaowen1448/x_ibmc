@@ -51,14 +51,6 @@ const MODULES: ModuleEntry[] = [
     accent: 'blue',
   },
   {
-    title: '接口配置',
-    desc: '直连目标设备做只读 / 一次性验证，不入任务队列',
-    icon: 'lucide:plug-zap',
-    path: '/xibmc/apitest',
-    category: 'assets',
-    accent: 'violet',
-  },
-  {
     title: '镜像库',
     desc: 'ISO 登记与分发，eiso 按需读 ISO 内部文件，PXE 引导即取即用',
     icon: 'lucide:hard-drive-download',
@@ -108,27 +100,11 @@ const MODULES: ModuleEntry[] = [
   },
   {
     title: '配置',
-    desc: '镜像 / 驱动 / 工具库、装机默认值、界面品牌、PXE 与媒体地址',
+    desc: '镜像 / 驱动 / 工具库、默认密码、界面品牌、PXE、机型与 GPU 目录',
     icon: 'lucide:settings',
     path: '/xibmc/config',
     category: 'assets',
     accent: 'violet',
-  },
-  {
-    title: '默认密码',
-    desc: '各厂商 iBMC 默认带外密码与 BIOS 密码，可一键回填到已入库服务器',
-    icon: 'lucide:key-round',
-    path: '/xibmc/cred',
-    category: 'assets',
-    accent: 'amber',
-  },
-  {
-    title: 'GPU 驱动',
-    desc: 'SSH 到 Linux 主机探测系统与 GPU，分步 / 一键装 NVIDIA 驱动',
-    icon: 'lucide:cpu',
-    path: '/xibmc/gpu',
-    category: 'operations',
-    accent: 'emerald',
   },
   {
     title: '数据库安装',
@@ -137,14 +113,6 @@ const MODULES: ModuleEntry[] = [
     path: '/xibmc/database',
     category: 'operations',
     accent: 'cyan',
-  },
-  {
-    title: '日志拉取',
-    desc: '远端 Linux / Windows 日志批量拉取、在线预览、整包下载；隔离网络用推送模式',
-    icon: 'lucide:file-text',
-    path: '/xibmc/logpull',
-    category: 'operations',
-    accent: 'blue',
   },
   {
     title: '售后技术支持',

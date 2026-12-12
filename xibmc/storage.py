@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -41,6 +42,20 @@ CREATE TABLE IF NOT EXISTS tasks (
     progress   INTEGER DEFAULT 0,
     created_at TEXT,
     updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS stress_runs (
+    id           TEXT PRIMARY KEY,
+    host_id      TEXT DEFAULT '',
+    hostname     TEXT DEFAULT '',
+    status       TEXT DEFAULT 'pending',
+    params_json  TEXT DEFAULT '{}',
+    payload_json TEXT DEFAULT '{}',
+    logs_json    TEXT DEFAULT '[]',
+    metrics_json TEXT DEFAULT '[]',
+    result_json  TEXT DEFAULT '{}',
+    started_at   REAL DEFAULT 0,
+    finished_at  REAL DEFAULT 0,
+    updated_at   REAL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS assets (
     id         TEXT PRIMARY KEY,
@@ -254,6 +269,54 @@ def init_db() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(support_cases)").fetchall()}
         if "attachments" not in cols:
             conn.execute("ALTER TABLE support_cases ADD COLUMN attachments TEXT DEFAULT '[]'")
+
+
+def save_stress_run(run: dict[str, Any]) -> None:
+    now = time.time()
+    with _db() as conn:
+        conn.execute(
+            """INSERT INTO stress_runs
+            (id, host_id, hostname, status, params_json, payload_json, logs_json,
+             metrics_json, result_json, started_at, finished_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              host_id=excluded.host_id, hostname=excluded.hostname, status=excluded.status,
+              params_json=excluded.params_json, payload_json=excluded.payload_json,
+              logs_json=excluded.logs_json, metrics_json=excluded.metrics_json,
+              result_json=excluded.result_json, started_at=excluded.started_at,
+              finished_at=excluded.finished_at, updated_at=excluded.updated_at""",
+            (
+                run["id"], run.get("host_id", ""), run.get("hostname", ""), run.get("status", "pending"),
+                json.dumps(run.get("params", {}), ensure_ascii=False),
+                json.dumps(run.get("payload", {}), ensure_ascii=False),
+                json.dumps(run.get("logs", []), ensure_ascii=False),
+                json.dumps(run.get("metrics", []), ensure_ascii=False),
+                json.dumps(run.get("result", {}), ensure_ascii=False),
+                float(run.get("started_at") or 0), float(run.get("finished_at") or 0), now,
+            ),
+        )
+
+
+def list_stress_runs(limit: int = 100) -> list[dict[str, Any]]:
+    with _db() as conn:
+        rows = conn.execute("SELECT * FROM stress_runs ORDER BY updated_at DESC LIMIT ?", (int(limit),)).fetchall()
+    return [_stress_run_row(row) for row in rows]
+
+
+def get_stress_run(run_id: str) -> dict[str, Any] | None:
+    with _db() as conn:
+        row = conn.execute("SELECT * FROM stress_runs WHERE id=?", (run_id,)).fetchone()
+    return _stress_run_row(row) if row else None
+
+
+def _stress_run_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"], "host_id": row["host_id"], "hostname": row["hostname"],
+        "status": row["status"], "params": json.loads(row["params_json"] or "{}"),
+        "payload": json.loads(row["payload_json"] or "{}"), "logs": json.loads(row["logs_json"] or "[]"),
+        "metrics": json.loads(row["metrics_json"] or "[]"), "result": json.loads(row["result_json"] or "{}"),
+        "started_at": row["started_at"], "finished_at": row["finished_at"],
+    }
 
 
 # ----------------------------- BMC -----------------------------

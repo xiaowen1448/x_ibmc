@@ -1,5 +1,6 @@
 import json
 import time
+from contextlib import nullcontext
 
 import pytest
 from fastapi.testclient import TestClient
@@ -50,6 +51,21 @@ def test_linux_commands_use_selected_percent_and_tool():
     gpu = linux_command(params, "gpu", tools, {"tool": "cuda-driver"})
     assert "gpu_stress_worker.py" in gpu
     assert "--memory-percent 99" in gpu
+
+
+def test_custom_command_uses_nproc_for_auto_workers():
+    from xibmc.stress_tools import command_for
+
+    params = normalize_request({"kinds": ["cpu"], "workers": 0})
+    command = command_for({"command": "{tool} --cpu {workers}"}, "/tmp/stress-ng", 60, "cpu", params)
+    assert "--cpu $(nproc)" in command
+
+
+def test_tool_binary_name_uses_associated_source(monkeypatch):
+    from xibmc import stress_sources, stress_runtime
+
+    monkeypatch.setattr(stress_sources, "get_source", lambda source_id: {"name": "stress-ng"})
+    assert stress_runtime.tool_binary_name({"id": "custom", "name": "内存cpu测试99%", "source_id": "source-1"}) == "stress-ng"
 
 
 def test_worker_scripts_are_valid_python():
@@ -108,7 +124,7 @@ def test_preview_contains_per_resource_parameters(client):
     assert "--memory-percent 99" in result["commands"]["gpu"]
 
 
-def test_remote_linux_launches_all_kinds_and_collects_metrics(monkeypatch):
+def test_remote_linux_launches_all_kinds_and_collects_metrics(monkeypatch, temp_db):
     from xibmc.logpull import transports
 
     class Result:
@@ -203,9 +219,1346 @@ def test_task_create_edit_start_and_status(client, monkeypatch):
 def test_os_account_resolve_for_password_autofill(client):
     response = client.post("/api/settings/accounts", json={
         "username": "root", "password": "secret", "scope": "os", "note": "GPU node",
+        "system_type": "linux", "distro": "openeuler",
     })
     assert response.status_code == 200
     account = response.json()["items"][0]
     resolved = client.get(f"/api/settings/accounts/{account['id']}/resolve").json()["credential"]
     assert resolved["username"] == "root"
     assert resolved["password"] == "secret"
+    assert resolved["system_type"] == "linux"
+    assert resolved["distro"] == "openeuler"
+
+
+def test_stress_host_stores_system_category(client):
+    response = client.post("/api/stress/hosts", json={
+        "name": "openEuler node", "host": "192.0.2.10", "username": "root", "password": "pw",
+        "system_type": "linux", "distro": "openeuler", "transport": "ssh",
+    })
+    assert response.status_code == 200
+    host = response.json()["host"]
+    assert host["system_type"] == "linux"
+    assert host["distro"] == "openeuler"
+
+
+def test_adaptive_host_system_and_edit_credential(client):
+    created = client.post("/api/stress/hosts", json={
+        "name": "adaptive node", "host": "192.0.2.12", "username": "root", "password": "saved-secret",
+        "system_type": "adaptive", "distro": "adaptive", "transport": "ssh",
+    }).json()["host"]
+    assert created["system_type"] == "adaptive"
+    credential = client.get(f"/api/stress/hosts/{created['id']}/credential")
+    assert credential.status_code == 200
+    assert credential.json() == {"username": "root", "password": "saved-secret"}
+    assert client.get("/api/stress/hosts/missing/credential").status_code == 404
+
+
+def test_vendor_password_resolve_for_eye_toggle(client):
+    response = client.get("/api/settings/credentials/resolve")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert items
+    assert all("password" in item for item in items)
+
+
+def test_host_test_parameters_are_editable(client):
+    created = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.11", "username": "root", "password": "pw",
+        "kinds": ["cpu"], "duration_min": 5, "percent": 80, "tool": "stress-ng",
+    }).json()["host"]
+    updated = client.put(f"/api/stress/hosts/{created['id']}", json={
+        "name": "node", "host": "192.0.2.11", "username": "root",
+        "kinds": ["cpu", "memory", "gpu"], "duration_min": 10, "percent": 99, "tool": "auto",
+    }).json()["host"]
+    assert updated["kinds"] == ["cpu", "memory", "gpu"]
+    assert updated["duration_min"] == 10
+    assert updated["percent"] == 99
+    assert updated["task_status"] == "已就绪"
+
+
+def test_host_partial_parameter_update_keeps_connection_info(client):
+    created = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.73", "username": "root", "password": "pw",
+    }).json()["host"]
+    response = client.put(f"/api/stress/hosts/{created['id']}", json={"percent": 88, "parameter_id": "param-1"})
+    assert response.status_code == 200
+    updated = response.json()["host"]
+    assert updated["host"] == "192.0.2.73"
+    assert updated["username"] == "root"
+    assert updated["percent"] == 88
+    assert updated["parameter_id"] == "param-1"
+
+
+def test_custom_stress_tool_registry_and_preview(client, tmp_path, monkeypatch):
+    from xibmc import stress_tools
+
+    monkeypatch.setattr(stress_tools, "_ROOT", tmp_path / "stress_tools")
+    response = client.post("/api/stress/tools", data={
+        "name": "Custom GPU Burn",
+        "description": "test tool",
+        "system_types": "linux,openeuler",
+        "dependencies": "CUDA 10.2",
+        "hardware_types": "Iluvatar MR-V100",
+        "command": "{tool} -d {duration}",
+        "build_command": "",
+        "source_text": "print('ok')",
+        "kinds": "gpu",
+    })
+    assert response.status_code == 200
+    tool = response.json()["tool"]
+    configs = client.get("/api/stress/tool-configs").json()["tools"]
+    assert any(item["id"] == tool["id"] for item in configs)
+    dropdown = client.get("/api/stress/tools").json()["tools"]
+    assert any(item["value"] == tool["id"] and item["custom"] for item in dropdown)
+    preview = client.post("/api/stress/v2/preview", json={
+        "mode": "remote", "host_id": "node", "kinds": ["gpu"], "tool": tool["id"], "percent": 99,
+    })
+    assert preview.status_code == 200
+    assert "custom_" in preview.json()["commands"]["gpu"]
+
+
+def test_stress_run_logs_and_metrics_persist(temp_db):
+    storage.save_stress_run({
+        "id": "run-persist", "host_id": "host-1", "hostname": "node", "status": "done",
+        "params": {"kind": "cpu", "password": ""}, "payload": {"kinds": ["cpu"]},
+        "logs": ["[12:00:00] finished"], "metrics": [{"cpu_percent": 99}],
+        "result": {"iterations": 1}, "started_at": 1, "finished_at": 2,
+    })
+    restored = storage.get_stress_run("run-persist")
+    assert restored["logs"] == ["[12:00:00] finished"]
+    assert restored["metrics"][0]["cpu_percent"] == 99
+    assert storage.list_stress_runs()[0]["id"] == "run-persist"
+
+
+def test_runtime_restore_marks_interrupted_run_stopped(temp_db, monkeypatch):
+    storage.save_stress_run({
+        "id": "run-restart", "host_id": "", "hostname": "local", "status": "running",
+        "params": {}, "payload": {}, "logs": ["before restart"], "metrics": [],
+        "result": {}, "started_at": 1, "finished_at": 0,
+    })
+    monkeypatch.setattr(manager, "_restored", False)
+    monkeypatch.setattr(manager, "_runs", {})
+    monkeypatch.setattr(manager, "_order", [])
+    manager.restore()
+    restored = manager.get("run-restart")
+    assert restored.status == "stopped"
+    assert restored.logs == ["before restart"]
+    assert "服务重启" in restored.result["error"]
+
+
+def test_host_task_status_survives_runtime_state_reset(client, monkeypatch):
+    from xibmc import stress_hosts
+
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.12", "username": "root", "password": "pw",
+    }).json()["host"]
+    stress_hosts.update_task_status(host["id"], "已完成", "run-1")
+    monkeypatch.setattr(stress_hosts, "_STATUS", {})
+    restored = client.get("/api/stress/hosts").json()["hosts"][0]
+    assert restored["task_status"] == "已完成"
+    assert restored["last_run_id"] == "run-1"
+
+
+def test_builtin_tool_presets_match_measured_logs(client):
+    response = client.get("/api/stress/tool-presets")
+    assert response.status_code == 200
+    presets = {item["id"]: item for item in response.json()["presets"]}
+    assert presets["cpu-stress-ng-99"]["sample_result"]["bogo_ops"] == 10507694
+    assert presets["memory-stress-ng-99"]["sample_result"]["target_bytes"] == 982829789061
+    assert presets["gpu-cuda-driver-99"]["sample_result"]["device_count"] == 6
+    assert presets["gpu-cuda-driver-99"]["sample_result"]["max_temperature_c"] == 75
+    assert "full-kunpeng920-mrv100-99" not in presets
+    assert presets["gpu-cuda-driver-99"]["sample_result"]["device_count"] == 6
+    assert "Kunpeng 920" in presets["cpu-stress-ng-99"]["hardware_types"]
+
+
+def test_adjusted_builtin_tool_uses_engine_without_binary(client, tmp_path, monkeypatch):
+    from xibmc import stress_tools
+
+    monkeypatch.setattr(stress_tools, "_ROOT", tmp_path / "stress_tools")
+    response = client.post("/api/stress/tools", data={
+        "name": "CPU 95% 5min",
+        "kinds": "cpu",
+        "duration_min": "5",
+        "percent": "95",
+        "builtin_tool": "stress-ng",
+        "command": "stress-ng --cpu {workers} --cpu-load {percent} --timeout {duration}s",
+        "result_fields": "exit_code,iterations",
+    })
+    assert response.status_code == 200
+    tool = response.json()["tool"]
+    assert tool["builtin_tool"] == "stress-ng"
+    preview = client.post("/api/stress/v2/preview", json={
+        "mode": "remote", "host_id": "node", "kinds": ["cpu"], "tool": tool["id"], "percent": 95,
+    })
+    assert preview.status_code == 200
+    assert "--cpu-load 95" in preview.json()["commands"]["cpu"]
+
+
+def test_multi_vendor_presets_and_commands(client):
+    presets = {item["id"]: item for item in client.get("/api/stress/tool-presets").json()["presets"]}
+    assert presets["gpu-nvidia-gpuburn-30m"]["sample_result"]["device_count"] == 8
+    assert presets["gpu-nvidia-gpuburn-30m"]["duration_min"] == 30
+    assert presets["gpu-musa-s3000"]["hardware_types"] == ["Moore Threads MTT S3000"]
+    memory = client.post("/api/stress/v2/preview", json={
+        "mode": "remote", "host_id": "node", "kinds": ["memory"], "tool": "memory-stress-ng-floor", "percent": 95,
+    }).json()["commands"]["memory"]
+    assert "6291456" in memory
+    musa = client.post("/api/stress/v2/preview", json={
+        "mode": "remote", "host_id": "node", "kinds": ["gpu"], "tool": "musa-stress", "percent": 90,
+    }).json()["commands"]["gpu"]
+    assert "musa-stress -d 600" in musa
+
+
+def test_x86_and_arm_cpu_test_types(client):
+    for kind in ["x86cpu", "armcpu"]:
+        response = client.post("/api/stress/v2/preview", json={
+            "mode": "remote", "host_id": "node", "kinds": [kind], "percent": 99,
+        })
+        assert response.status_code == 200
+        assert "--cpu-load 99" in response.json()["commands"][kind]
+
+
+def test_explicit_ssh_tool_installation(client, monkeypatch):
+    from xibmc.logpull import transports
+    from xibmc import stress_runtime
+
+    monkeypatch.setattr(stress_runtime.socket, "create_connection", lambda *args, **kwargs: nullcontext())
+
+    class Result:
+        def __init__(self, stdout="", exit_code=0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exit_code = exit_code
+
+    class FakeTransport:
+        def __init__(self, *args, **kwargs):
+            self.os_family = "linux"
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def put_text(self, path, content):
+            pass
+
+        def run(self, command, timeout=0):
+            if command.startswith("find /usr/local"):
+                return Result("")
+            if command.startswith("command -v gpu_burn"):
+                return Result("", 1)
+            if command.startswith("id -u"):
+                return Result("0")
+            return Result("/usr/bin/tool")
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.20", "username": "root", "password": "pw",
+    }).json()["host"]
+    response = client.post(f"/api/stress/hosts/{host['id']}/install-tools")
+    assert response.status_code == 200
+    for _ in range(100):
+        job = client.get(f"/api/stress/install-jobs/{response.json()['job_id']}").json()
+        if job["status"] != "running":
+            break
+        time.sleep(0.02)
+    assert job["status"] == "done"
+    assert job["tools"]["stress_ng"] is True
+    assert job["tools"]["installed_at"] > 0
+    assert job["progress"] == 100
+
+
+def test_tool_installation_falls_back_without_stress_ng(client, monkeypatch):
+    from xibmc.logpull import transports
+    from xibmc import stress_runtime
+
+    monkeypatch.setattr(stress_runtime.socket, "create_connection", lambda *args, **kwargs: nullcontext())
+
+    class Result:
+        def __init__(self, stdout="", exit_code=0, stderr=""):
+            self.stdout = stdout
+            self.stderr = stderr
+            self.exit_code = exit_code
+
+    class FakeTransport:
+        def __init__(self, *args, **kwargs):
+            self.os_family = "linux"
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def put_text(self, path, content):
+            pass
+
+        def run(self, command, timeout=0):
+            if command.startswith("command -v stress-ng"):
+                return Result("", 1)
+            if command.startswith("dnf install"):
+                return Result("", 1, "Unable to find a match: stress-ng")
+            if command.startswith("find /usr/local"):
+                return Result("")
+            if command.startswith("command -v gpu_burn"):
+                return Result("", 1)
+            if command.startswith("id -u"):
+                return Result("0")
+            return Result("/usr/bin/python3")
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.21", "username": "root", "password": "pw",
+    }).json()["host"]
+    response = client.post(f"/api/stress/hosts/{host['id']}/install-tools")
+    assert response.status_code == 200
+    for _ in range(100):
+        job = client.get(f"/api/stress/install-jobs/{response.json()['job_id']}").json()
+        if job["status"] != "running":
+            break
+        time.sleep(0.02)
+    assert job["status"] == "done"
+    assert job["tools"]["stress_ng"] is False
+    assert job["tools"]["python_stress"] is True
+    assert any("备用" in line for line in job["logs"])
+    assert not any("包管理器安装失败" in line for line in job["logs"])
+    assert not any("Unable to find a match" in line for line in job["logs"])
+    assert all(step["status"] == "done" for step in job["steps"] if step["key"] != "custom_tools")
+    assert next(step for step in job["steps"] if step["key"] == "custom_tools")["status"] == "skipped"
+
+
+def test_install_failure_marks_current_step_and_host(temp_db, monkeypatch):
+    from xibmc.logpull import transports
+    from xibmc.stress_runtime import InstallManager
+
+    class FailedTransport:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            raise RuntimeError("认证失败")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(transports, "SshTransport", FailedTransport)
+    host = stress_hosts.save_host({
+        "name": "node", "host": "192.0.2.40", "username": "root", "password": "pw",
+    })
+    installs = InstallManager()
+    job_id = installs.start(host["id"])
+    for _ in range(100):
+        job = installs.get(job_id)
+        if job and job.status != "running":
+            break
+        time.sleep(0.01)
+    assert job.status == "failed"
+    assert job.steps[0]["key"] == "connect"
+    assert job.steps[0]["status"] == "failed"
+    assert job.steps[0]["finished_at"] >= job.steps[0]["started_at"] > 0
+    assert stress_hosts.list_hosts()[0]["task_status"] == "安装失败"
+
+
+def test_install_restore_clears_interrupted_host_status(temp_db):
+    from xibmc.stress_runtime import InstallManager, INSTALL_STEPS
+
+    host = stress_hosts.save_host({
+        "name": "node", "host": "192.0.2.41", "username": "root", "password": "pw",
+    })
+    stress_hosts.update_task_status(host["id"], "安装工具中")
+    storage.set_setting(InstallManager._KEY, json.dumps([{
+        "id": "interrupted", "host_id": host["id"], "status": "running", "progress": 35,
+        "logs": ["before restart"], "current_step": "dependencies",
+        "steps": [
+            {"key": key, "title": title, "status": "running" if key == "dependencies" else "done" if key == "environment" else "pending", "started_at": 1, "finished_at": 0}
+            for key, title in INSTALL_STEPS
+        ],
+    }], ensure_ascii=False))
+    installs = InstallManager()
+    installs.restore()
+    job = installs.get("interrupted")
+    assert job.status == "failed"
+    assert "服务重启" in job.error
+    assert job.steps[2]["status"] == "failed"
+    assert job.logs[-1].endswith("可重新执行安装")
+    restored_host = stress_hosts.list_hosts()[0]
+    assert restored_host["task_status"] == "安装失败"
+    assert restored_host["connection_status"] == "disconnected"
+
+
+def test_install_reuses_compilation_for_same_source(temp_db, monkeypatch):
+    from xibmc import stress_runtime, stress_tools
+    from xibmc.logpull import transports
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+        def __init__(self, stdout=""):
+            self.stdout = stdout
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            return Result()
+
+    candidates = [
+        {"id": "cpu", "name": "stress-ng CPU", "source_id": "source-1", "kinds": ["x86cpu"], "command": "{tool} --cpu"},
+        {"id": "memory", "name": "stress-ng memory", "source_id": "source-1", "kinds": ["memory"], "command": "{tool} --vm"},
+    ]
+    deployed = []
+
+    def fake_deploy(transport, tool, log=None):
+        deployed.append(tool["id"])
+        return {"custom_tool": tool, "custom_path": f"/tmp/{tool['id']}", "custom_command": tool["command"]}
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    monkeypatch.setattr(stress_runtime.socket, "create_connection", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(stress_runtime, "ensure_linux_tools", lambda *args, **kwargs: {"python3": True})
+    monkeypatch.setattr(stress_tools, "get_tool", lambda tool_id: None)
+    monkeypatch.setattr(stress_tools, "get_tool_internal", lambda tool_id: next(item for item in candidates if item["id"] == tool_id))
+    monkeypatch.setattr(stress_tools, "list_tools", lambda: candidates)
+    monkeypatch.setattr(stress_runtime.manager, "_deploy_custom_tool", fake_deploy)
+    host = stress_hosts.save_host({
+        "name": "node", "host": "192.0.2.42", "username": "root", "password": "pw",
+        "kinds": ["x86cpu", "memory"], "tool": "auto",
+    })
+    installs = stress_runtime.InstallManager()
+    job = stress_runtime.InstallJob(id="reuse", host_id=host["id"])
+    installs._execute(job)
+    assert job.status == "done", job.error
+    assert deployed == ["cpu"]
+    assert set(job.tools["custom_by_kind"]) == {"x86cpu", "memory"}
+    assert job.tools["custom_by_kind"]["memory"]["custom_path"] == "/tmp/cpu"
+
+
+def test_tool_availability_check_uses_associated_host(client, monkeypatch):
+    from xibmc.logpull import transports
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+        def __init__(self, stdout=""):
+            self.stdout = stdout
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            return Result()
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.50", "username": "root", "password": "pw",
+    }).json()["host"]
+    tool = client.post("/api/stress/tools", json={
+        "name": "source CPU", "kinds": ["x86cpu"], "source_id": "source-1",
+        "command": "{tool} --cpu {workers}",
+    }).json()["tool"]
+    response = client.post(f"/api/stress/tools/{tool['id']}/check", json={"host_id": host["id"]})
+    assert response.status_code == 200
+    assert response.json()["available"] is True
+    tool_check = next(item for item in response.json()["checks"] if item["name"] == tool["name"])
+    assert tool_check["detail"] == f"/usr/local/bin/{tool['id']}"
+    check_names = {item["name"] for item in response.json()["checks"]}
+    assert {"Python 3 依赖", "gcc 编译依赖", "make 编译依赖"} <= check_names
+
+
+def test_uninstall_shared_source_keeps_other_tool(temp_db, monkeypatch):
+    from xibmc import stress_runtime, stress_tools
+    from xibmc.logpull import transports
+
+    commands = []
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+    class FakeTransport:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run_privileged(self, command, timeout=0):
+            commands.append(command)
+            return Result()
+
+    host = stress_hosts.save_host({
+        "name": "node", "host": "192.0.2.64", "username": "root", "password": "pw",
+    })
+    tools = {"custom_by_kind": {
+        "x86cpu": {"custom_tool": {"id": "cpu", "source_id": "source-1"}, "custom_path": "/tmp/xibmc-stress-tools/custom_cpu"},
+        "memory": {"custom_tool": {"id": "memory", "source_id": "source-1"}, "custom_path": "/tmp/xibmc-stress-tools/custom_cpu"},
+    }}
+    stress_hosts.update_status(host["id"], "connected", "ready", tools)
+    monkeypatch.setattr(stress_tools, "get_tool_internal", lambda tool_id: {"id": "memory", "name": "memory", "source_id": "source-1", "kinds": ["memory"]})
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    result = stress_runtime.uninstall_host_tool("memory", host["id"])
+    assert result["ok"] is True
+    assert not any("custom_cpu" in path for path in result["removed_paths"])
+    remaining = stress_hosts.list_hosts()[0]["tools"]["custom_by_kind"]
+    assert set(remaining) == {"x86cpu"}
+
+
+def test_specific_tool_install_job_tracks_tool_id(client, monkeypatch):
+    from xibmc import stress_runtime
+    from xibmc.logpull import transports
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            return Result()
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    monkeypatch.setattr(stress_runtime.socket, "create_connection", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(stress_runtime, "ensure_linux_tools", lambda *args, **kwargs: {"python3": True})
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.51", "username": "root", "password": "pw",
+    }).json()["host"]
+    tool = client.post("/api/stress/tools", json={
+        "name": "builtin CPU", "kinds": ["x86cpu"], "builtin_tool": "stress-ng",
+        "command": "stress-ng --cpu {workers}",
+    }).json()["tool"]
+    response = client.post(f"/api/stress/tools/{tool['id']}/install", json={"host_id": host["id"]})
+    assert response.status_code == 200
+    for _ in range(100):
+        job = client.get(f"/api/stress/install-jobs/{response.json()['job_id']}").json()
+        if job["status"] != "running":
+            break
+        time.sleep(0.01)
+    assert job["status"] == "done", job["error"]
+    assert job["tool_id"] == tool["id"]
+    assert next(step for step in job["steps"] if step["key"] == "custom_tools")["status"] == "skipped"
+
+
+def test_host_installed_tools_check_accepts_python_fallback(client, monkeypatch):
+    from xibmc.logpull import transports
+
+    class Result:
+        stdout = ""
+        stderr = ""
+
+        def __init__(self, stdout="", exit_code=0):
+            self.stdout = stdout
+            self.exit_code = exit_code
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            if command == "command -v stress-ng":
+                return Result("", 1)
+            if command == "command -v python3":
+                return Result("/usr/bin/python3")
+            return Result()
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.52", "username": "root", "password": "pw",
+        "kinds": ["x86cpu"],
+    }).json()["host"]
+    response = client.post(f"/api/stress/hosts/{host['id']}/check-tools")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["available"] is True
+    stress_check = next(item for item in result["checks"] if item["name"] == "stress-ng")
+    assert stress_check["ok"] is False
+    assert stress_check["required"] is False
+    assert result["tools"] == [{"name": "stress-ng", "ok": False, "detail": "未安装"}]
+
+
+def test_host_check_detects_existing_tool_and_system_without_installing(client, monkeypatch):
+    from xibmc import stress_tools
+    from xibmc.logpull import transports
+
+    class Result:
+        def __init__(self, stdout="", exit_code=0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exit_code = exit_code
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            if command == "cat /etc/os-release":
+                return Result('NAME="openEuler"\nID="openeuler"\nVERSION_ID="22.03"\nPRETTY_NAME="openEuler 22.03 SP4"\n')
+            if command == "test -x /tmp/xibmc-stress-tools/custom_old":
+                return Result()
+            if command == "/tmp/xibmc-stress-tools/custom_old --version":
+                return Result("stress-ng, version 0.22.03")
+            if command == "command -v stress-ng":
+                return Result("/usr/local/bin/stress-ng")
+            if command == "stress-ng --version":
+                return Result("stress-ng, version 0.22.03")
+            if command == "command -v python3":
+                return Result("/usr/bin/python3")
+            if command == "python3 --version":
+                return Result("Python 3.11.0")
+            return Result("", 1)
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    tool = {
+        "id": "cpu", "name": "stress-ng source x86 CPU", "source_id": "source-1",
+        "kinds": ["x86cpu"], "command": "{tool} --cpu", "dependencies": "gcc,make",
+    }
+    monkeypatch.setattr(stress_tools, "list_tools", lambda: [tool])
+    monkeypatch.setattr(stress_tools, "get_tool", lambda tool_id: None)
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.53", "username": "root", "password": "pw",
+        "system_type": "adaptive", "distro": "adaptive", "kinds": ["x86cpu"],
+    }).json()["host"]
+    stress_hosts.update_status(host["id"], "not_logged_in", "", {
+        "custom_by_kind": {"x86cpu": {"custom_tool": tool, "custom_path": "/tmp/xibmc-stress-tools/custom_old"}},
+    })
+    response = client.post(f"/api/stress/hosts/{host['id']}/check-tools")
+    assert response.status_code == 200
+    assert response.json()["available"] is True
+    assert any(item["name"] == "stress-ng" and item["ok"] for item in response.json()["checks"])
+    assert [item["name"] for item in response.json()["display_checks"]] == ["stress-ng", "Python 3", "gcc", "make"]
+    restored = client.get("/api/stress/hosts").json()["hosts"][0]
+    assert restored["connection_status"] == "connected"
+    assert restored["system_type"] == "linux"
+    assert restored["detected_system"] == "openEuler 22.03 SP4"
+    assert restored["tools"]["custom_by_kind"]["x86cpu"]["installed_path"] == "/tmp/xibmc-stress-tools/custom_old"
+    assert restored["tools"]["installed_at"]
+
+
+def test_host_metrics_returns_remote_resources(client, monkeypatch):
+    from xibmc.logpull import transports
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+        def __init__(self, stdout=""):
+            self.stdout = stdout
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            if command.startswith("python3 /tmp/xibmc-stress-tools/stress_metrics.py"):
+                return Result(json.dumps({
+                    "timestamp": 123.0,
+                    "cpu_percent": 42.5,
+                    "memory_total_bytes": 1000,
+                    "memory_used_bytes": 400,
+                    "memory_available_bytes": 600,
+                    "gpus": [],
+                }))
+            return Result()
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.66", "username": "root", "password": "pw",
+    }).json()["host"]
+    response = client.get(f"/api/stress/hosts/{host['id']}/metrics")
+    assert response.status_code == 200
+    assert response.json()["cpu_percent"] == 42.5
+    assert response.json()["memory_used_bytes"] == 400
+
+
+def test_login_system_detection_and_specified_distro_priority(temp_db):
+    from xibmc import stress_runtime
+
+    class Result:
+        stdout = 'NAME="openEuler"\nID="openeuler"\nVERSION_ID="22.03"\nPRETTY_NAME="openEuler 22.03 SP4"\n'
+        stderr = ""
+        exit_code = 0
+
+    class Transport:
+        os_family = "linux"
+
+        def run(self, command, timeout=0):
+            return Result()
+
+    host = stress_hosts.save_host({
+        "name": "node", "host": "192.0.2.70", "username": "root", "password": "pw",
+        "distro": "adaptive",
+        "system_type": "adaptive",
+    })
+    detected = stress_runtime.apply_detected_system(host, Transport())
+    assert detected["distro"] == "openeuler"
+    assert detected["version"] == "22.03"
+    restored = stress_hosts.list_hosts()[0]
+    assert restored["distro"] == "openeuler"
+    assert restored["detected_distro"] == "openeuler"
+    assert restored["os_version"] == "22.03"
+    assert restored["system_type"] == "linux"
+    stress_hosts.update_status(host["id"], "connected", "登录成功")
+    stress_runtime.apply_detected_system(host, Transport())
+    assert stress_hosts.list_hosts()[0]["connection_status"] == "connected"
+
+    specified = stress_hosts.save_host({
+        "name": "node2", "host": "192.0.2.71", "username": "root", "password": "pw",
+        "distro": "ubuntu",
+    })
+    stress_runtime.apply_detected_system(specified, Transport())
+    assert stress_hosts.list_hosts()[1]["distro"] == "ubuntu"
+
+
+def test_remote_stop_terminates_process_groups(temp_db, monkeypatch):
+    from xibmc import stress_runtime
+    from xibmc.logpull import transports
+
+    run = stress_runtime.RuntimeRun(
+        id="remote-stop",
+        params=normalize_request({"mode": "remote", "host": "192.0.2.60", "username": "root", "password": "pw", "kinds": ["cpu"], "duration_min": 1}),
+        payload={"kinds": ["cpu"]},
+        host_id="",
+        hostname="node",
+    )
+    commands = []
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+        def __init__(self, stdout=""):
+            self.stdout = stdout
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            if command.startswith("ls "):
+                return Result("0")
+            if command.startswith("python3 /tmp/xibmc-stress-tools/stress_metrics.py"):
+                run.stop_event.set()
+                return Result(json.dumps({"timestamp": time.time(), "cpu_percent": 99, "memory_total_bytes": 100, "memory_used_bytes": 99, "memory_available_bytes": 1, "gpus": []}))
+            return Result()
+
+        def run_privileged(self, command, timeout=0):
+            commands.append(command)
+            if command.startswith("setsid "):
+                return Result("1234")
+            return Result()
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    monkeypatch.setattr(stress_runtime, "ensure_linux_tools", lambda *args, **kwargs: {"stress_ng": True, "python3": True})
+    manager._execute(run)
+    assert run.status == "stopped", run.result
+    assert any("kill -TERM -- -1234" in command for command in commands)
+    assert any("kill -KILL -- -1234" in command for command in commands)
+
+
+def test_remote_run_reuses_installed_tools(temp_db, monkeypatch):
+    from xibmc import stress_runtime, stress_tools
+    from xibmc.logpull import transports
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+        def __init__(self, stdout=""):
+            self.stdout = stdout
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            if command.startswith("ls "):
+                return Result("1")
+            if command.startswith("cat ") and ".rc" in command:
+                return Result("0")
+            return Result()
+
+        def run_privileged(self, command, timeout=0):
+            if command.startswith("setsid "):
+                return Result("1234")
+            return Result()
+
+    host = stress_hosts.save_host({
+        "name": "node", "host": "192.0.2.67", "username": "root", "password": "pw",
+        "kinds": ["x86cpu"], "tool": "auto",
+    })
+    candidate = {"id": "cpu", "name": "stress-ng source CPU", "source_id": "source-1", "kinds": ["x86cpu"], "command": "{tool} --cpu"}
+    installed = {
+        "installed_at": 1,
+        "python3": True,
+        "python_stress": True,
+        "stress_ng": False,
+        "custom_by_kind": {"x86cpu": {"custom_tool": candidate, "custom_path": "/tmp/xibmc-stress-tools/custom_cpu"}},
+    }
+    stress_hosts.update_status(host["id"], "connected", "ready", installed)
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    monkeypatch.setattr(stress_tools, "list_tools", lambda: [candidate])
+    monkeypatch.setattr(stress_tools, "get_tool", lambda tool_id: None)
+    monkeypatch.setattr(stress_runtime, "ensure_linux_tools", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("重复安装")))
+    monkeypatch.setattr(stress_runtime.manager, "_deploy_custom_tool", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("重复编译")))
+    run = stress_runtime.RuntimeRun(
+        id="reuse-installed",
+        params=normalize_request({"mode": "remote", "host": "192.0.2.67", "username": "root", "password": "pw", "kinds": ["x86cpu"], "duration_min": 1}),
+        payload={"kinds": ["x86cpu"], "tool": "auto"},
+        host_id=host["id"],
+        hostname="node",
+    )
+    stress_runtime.manager._run_remote_linux(run)
+    assert any("跳过重复安装" in line for line in run.logs)
+    assert any("复用已安装工具" in line for line in run.logs)
+
+
+def test_stop_waits_for_worker_thread(temp_db):
+    from xibmc.stress_runtime import RuntimeRun, manager
+
+    class Worker:
+        def __init__(self):
+            self.alive = True
+            self.joined = False
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout):
+            self.joined = True
+            self.alive = False
+
+    run = RuntimeRun(
+        id="stop-join",
+        params=normalize_request({"mode": "local", "kinds": ["cpu"], "duration_min": 1}),
+        payload={"kinds": ["cpu"]},
+        host_id="",
+        hostname="local",
+        status="running",
+    )
+    worker = Worker()
+    run.thread = worker
+    manager._runs[run.id] = run
+    assert manager.stop(run.id) is True
+    assert worker.joined is True
+    assert run.stop_event.is_set()
+
+
+def test_restore_reconciles_stale_running_host(temp_db, monkeypatch):
+    from xibmc import stress_runtime
+
+    host = stress_hosts.save_host({
+        "name": "node", "host": "192.0.2.61", "username": "root", "password": "pw",
+    })
+    stress_hosts.update_task_status(host["id"], "运行中", "finished-run")
+    storage.save_stress_run({
+        "id": "finished-run", "host_id": host["id"], "hostname": "node", "status": "done",
+        "params": {}, "payload": {}, "logs": [], "metrics": [], "result": {},
+        "started_at": 1, "finished_at": 2,
+    })
+    cleaned = []
+    monkeypatch.setattr(stress_runtime, "cleanup_host_run", lambda host_id, run_id: cleaned.append((host_id, run_id)))
+    restored = stress_runtime.RuntimeManager()
+    restored.restore()
+    assert stress_hosts.list_hosts()[0]["task_status"] == "已停止"
+    for _ in range(100):
+        if cleaned:
+            break
+        time.sleep(0.01)
+    assert cleaned == [(host["id"], "finished-run")]
+
+
+def test_host_check_reuses_same_source_binary(client, monkeypatch):
+    from xibmc import stress_tools
+    from xibmc.logpull import transports
+
+    class Result:
+        stdout = ""
+        stderr = ""
+
+        def __init__(self, stdout="", exit_code=0):
+            self.stdout = stdout
+            self.exit_code = exit_code
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout=0):
+            if command == "test -x /usr/local/bin/stress-ng":
+                return Result()
+            if command == "/usr/local/bin/stress-ng --version":
+                return Result("stress-ng, version 0.22.03")
+            if command == "python3 --version":
+                return Result("Python 3.11.0")
+            return Result("/usr/bin/python3")
+
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.63", "username": "root", "password": "pw",
+        "kinds": ["memory"], "tool": "auto",
+    }).json()["host"]
+    memory_tool = {"id": "memory", "name": "stress-ng source memory", "source_id": "source-1", "kinds": ["memory"], "command": "{tool} --vm"}
+    monkeypatch.setattr(stress_tools, "list_tools", lambda: [memory_tool])
+    monkeypatch.setattr(stress_tools, "get_tool", lambda tool_id: None)
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    storage.set_setting("stress.install.jobs", json.dumps([{
+        "id": "installed", "host_id": host["id"], "status": "done", "created_at": 1,
+        "tools": {"custom_by_kind": {"x86cpu": {"custom_tool": {"id": "cpu", "source_id": "source-1"}, "custom_path": "/tmp/xibmc-stress-tools/custom_cpu"}}},
+    }]))
+    response = client.post(f"/api/stress/hosts/{host['id']}/check-tools")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["available"] is True
+    memory_check = next(item for item in result["checks"] if item["name"] == "stress-ng source memory")
+    assert memory_check["detail"] == "stress-ng, version 0.22.03"
+    restored = client.get("/api/stress/hosts").json()["hosts"][0]
+    assert restored["tools"]["custom_by_kind"]["memory"]["installed_path"] == "/usr/local/bin/stress-ng"
+
+
+def test_stop_host_cleans_terminal_run(client, monkeypatch):
+    from xibmc.api.routes import stress as stress_route
+
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.62", "username": "root", "password": "pw",
+    }).json()["host"]
+    stress_hosts.update_task_status(host["id"], "运行中", "terminal-run")
+    storage.save_stress_run({
+        "id": "terminal-run", "host_id": host["id"], "hostname": "node", "status": "done",
+        "params": {}, "payload": {}, "logs": [], "metrics": [], "result": {},
+        "started_at": 1, "finished_at": 2,
+    })
+    cleaned = []
+    monkeypatch.setattr(stress_route, "cleanup_host_run", lambda host_id, run_id: cleaned.append((host_id, run_id)))
+    response = client.post(f"/api/stress/hosts/{host['id']}/stop")
+    assert response.status_code == 200
+    assert cleaned == [(host["id"], "terminal-run")]
+    assert client.get("/api/stress/hosts").json()["hosts"][0]["task_status"] == "已停止"
+
+
+def test_start_host_rejects_missing_tools(client, monkeypatch):
+    from xibmc.api.routes import stress as stress_route
+
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.68", "username": "root", "password": "pw",
+    }).json()["host"]
+    monkeypatch.setattr(stress_route, "check_host_tools", lambda host_id: {
+        "available": False,
+        "checks": [{"name": "Python 3", "ok": False, "required": True}],
+    })
+    response = client.post(f"/api/stress/hosts/{host['id']}/start")
+    assert response.status_code == 409
+    assert "请先" in response.json()["detail"]
+    assert client.get("/api/stress/v2/runs").json()["runs"] == []
+
+
+def test_stop_host_does_not_check_tools(client, monkeypatch):
+    from xibmc.api.routes import stress as stress_route
+
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.69", "username": "root", "password": "pw",
+    }).json()["host"]
+    stress_hosts.update_task_status(host["id"], "运行中", "stop-only-run")
+    storage.save_stress_run({
+        "id": "stop-only-run", "host_id": host["id"], "hostname": "node", "status": "done",
+        "params": {}, "payload": {}, "logs": [], "metrics": [], "result": {},
+        "started_at": 1, "finished_at": 2,
+    })
+    monkeypatch.setattr(stress_route, "check_host_tools", lambda host_id: (_ for _ in ()).throw(AssertionError("停止任务不应检测工具")))
+    monkeypatch.setattr(stress_route, "cleanup_host_run", lambda host_id, run_id: {"ok": True})
+    response = client.post(f"/api/stress/hosts/{host['id']}/stop")
+    assert response.status_code == 200
+
+
+def test_cancel_install_marks_failed_and_cleans_remote(temp_db, monkeypatch):
+    from xibmc import stress_runtime, stress_tools
+    from xibmc.logpull import transports
+
+    commands = []
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+    class FakeTransport:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run_privileged(self, command, timeout=0):
+            commands.append(command)
+            return Result()
+
+    host = stress_hosts.save_host({
+        "name": "node", "host": "192.0.2.65", "username": "root", "password": "pw",
+    })
+    stress_hosts.update_task_status(host["id"], "安装工具中")
+    monkeypatch.setattr(stress_tools, "get_tool_internal", lambda tool_id: {"id": tool_id, "source_id": "source-1"})
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    installs = stress_runtime.InstallManager()
+    job = stress_runtime.InstallJob(id="cancel-install", host_id=host["id"], tool_id="cpu", current_step="custom_tools")
+    installs._jobs[job.id] = job
+    assert installs.cancel(job.id) is True
+    assert job.status == "failed"
+    assert job.error == "用户取消安装"
+    assert job.stop_event.is_set()
+    assert stress_hosts.list_hosts()[0]["task_status"] == "安装失败"
+    assert any("kill -KILL" in command for command in commands)
+
+
+def test_deploy_tool_stops_previous_build_and_retries_cleanup(temp_db, tmp_path, monkeypatch):
+    from xibmc import stress_runtime, stress_sources
+
+    source = tmp_path / "source"
+    source.mkdir()
+    cleanup_calls = []
+    privileged_commands = []
+
+    class Result:
+        stdout = ""
+        stderr = ""
+
+        def __init__(self, stdout="", exit_code=0, stderr=""):
+            self.stdout = stdout
+            self.exit_code = exit_code
+            self.stderr = stderr
+
+    class FakeTransport:
+        def run(self, command, timeout=0):
+            if command.startswith("rm -rf "):
+                cleanup_calls.append(command)
+                return Result("", 1 if len(cleanup_calls) == 1 else 0, "directory not empty")
+            return Result()
+
+        def run_privileged(self, command, timeout=0):
+            privileged_commands.append(command)
+            if command.startswith("rm -rf "):
+                cleanup_calls.append(command)
+                return Result("", 1 if len(cleanup_calls) == 1 else 0, "directory not empty")
+            return Result()
+
+        def put_dir(self, remote, local, log=None):
+            pass
+
+    monkeypatch.setattr(stress_sources, "get_source", lambda source_id: {"name": "stress-ng", "path": str(source)})
+    tool = {
+        "id": "cpu", "name": "stress-ng source CPU", "source_id": "source-1",
+        "command": "{tool} --cpu", "build_command": "make -C {source} && cp {source}/stress-ng {tool}",
+    }
+    result = stress_runtime.manager._deploy_custom_tool(FakeTransport(), tool)
+    assert result["custom_path"] == "/tmp/xibmc-stress-tools/custom_cpu"
+    assert result["installed_path"] == "/usr/local/bin/stress-ng"
+    assert len(cleanup_calls) == 2
+    assert any("kill -KILL" in command for command in privileged_commands)
+    assert any("install -m 0755" in command for command in privileged_commands)
+
+
+def test_source_import_and_tool_association(client, tmp_path, monkeypatch):
+    from xibmc import stress_sources
+
+    monkeypatch.setattr(stress_sources, "_ROOT", tmp_path / "sources")
+    source_dir = tmp_path / "stress-ng"
+    source_dir.mkdir()
+    (source_dir / "Makefile").write_text("all:\n\ttrue\n", encoding="utf-8")
+    response = client.post("/api/stress/sources", json={
+        "name": "stress-ng", "type": "local", "location": str(source_dir),
+        "kinds": ["x86cpu", "memory"],
+    })
+    assert response.status_code == 200
+    source = response.json()["source"]
+    assert source["kinds"] == ["x86cpu", "memory"]
+    tool = client.post("/api/stress/tools", data={
+        "name": "stress-ng source", "kinds": "x86cpu,memory", "builtin_tool": "stress-ng",
+        "source_id": source["id"], "command": "stress-ng --cpu {workers}",
+    })
+    assert tool.status_code == 200
+    assert tool.json()["tool"]["source_id"] == source["id"]
+    assert tool.json()["tool"]["kinds"] == ["x86cpu", "memory"]
+
+
+def test_source_profile_and_kind_commands(client, tmp_path, monkeypatch):
+    from xibmc import stress_sources, stress_tools
+
+    monkeypatch.setattr(stress_sources, "_ROOT", tmp_path / "sources")
+    source_dir = tmp_path / "stress-ng"
+    source_dir.mkdir()
+    source = client.post("/api/stress/sources", json={
+        "name": "stress-ng", "type": "local", "location": str(source_dir),
+    }).json()["source"]
+    assert source["system_types"]
+    assert source["dependencies"] == "gcc, make"
+    assert "memory" in source["kind_commands"]
+    tool = client.post("/api/stress/tools", json={
+        "name": "stress-ng combined", "kinds": ["x86cpu", "memory"],
+        "source_id": source["id"], "command": "{tool} --cpu",
+        "kind_commands": source["kind_commands"],
+    }).json()["tool"]
+    params = normalize_request({"kinds": ["x86cpu", "memory"], "workers": 0})
+    assert "--cpu $(nproc)" in stress_tools.command_for(tool, "/tmp/stress-ng", 60, "x86cpu", params)
+    assert "--vm 1" in stress_tools.command_for(tool, "/tmp/stress-ng", 60, "memory", params)
+
+
+def test_delete_builtin_preset_hides_it(client):
+    preset = client.get("/api/stress/tool-presets").json()["presets"][0]
+    response = client.delete(f"/api/stress/tool-presets/{preset['id']}")
+    assert response.status_code == 200
+    remaining = client.get("/api/stress/tool-presets").json()["presets"]
+    assert all(item["id"] != preset["id"] for item in remaining)
+
+
+def test_import_local_source_archive(client, tmp_path, monkeypatch):
+    import tarfile
+    from xibmc import stress_sources
+
+    monkeypatch.setattr(stress_sources, "_ROOT", tmp_path / "sources")
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    (source_dir / "Makefile").write_text("all:\n\ttrue\n", encoding="utf-8")
+    archive = tmp_path / "source.tar.gz"
+    with tarfile.open(archive, "w:gz") as handle:
+        handle.add(source_dir, arcname="source")
+    response = client.post("/api/stress/sources", json={
+        "name": "stress-ng archive", "type": "archive", "location": str(archive),
+        "kinds": ["x86cpu", "disk"],
+    })
+    assert response.status_code == 200
+    assert response.json()["source"]["kinds"] == ["x86cpu", "disk"]
+
+
+def test_edit_source_test_types(client, tmp_path, monkeypatch):
+    from xibmc import stress_sources
+
+    monkeypatch.setattr(stress_sources, "_ROOT", tmp_path / "sources")
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source = client.post("/api/stress/sources", json={
+        "name": "custom", "type": "local", "location": str(source_dir), "kinds": ["x86cpu"],
+    }).json()["source"]
+    response = client.put(f"/api/stress/sources/{source['id']}", json={"kinds": ["memory", "disk"]})
+    assert response.status_code == 200
+    assert response.json()["source"]["kinds"] == ["memory", "disk"]
+
+
+def test_stress_host_scan_uses_only_configured_ports(monkeypatch):
+    import asyncio
+    from xibmc import stress_runtime
+
+    attempted = []
+
+    class Writer:
+        def close(self):
+            pass
+
+        async def wait_closed(self):
+            pass
+
+        def write(self, data):
+            pass
+
+        async def drain(self):
+            pass
+
+    class Reader:
+        async def read(self, size):
+            return b"SSH-2.0-OpenSSH_8.8\r\n"
+
+    async def fake_connect(host, port):
+        attempted.append((host, port))
+        if host == "192.0.2.80" and port == 22:
+            return Reader(), Writer()
+        raise OSError("closed")
+
+    monkeypatch.setattr(stress_runtime.asyncio, "open_connection", fake_connect)
+    result = asyncio.run(stress_runtime.scan_stress_hosts(
+        [{"mode": "cidr", "cidr": "192.0.2.80/32"}], [22, 5985], 0.1,
+    ))
+    assert result == [{"host": "192.0.2.80", "open_ports": [22], "transport": "ssh", "port": 22}]
+    assert attempted == [("192.0.2.80", 22), ("192.0.2.80", 5985)]
+
+
+def test_stress_host_scan_rejects_tcp_only_false_positives(monkeypatch):
+    import asyncio
+    from xibmc import stress_runtime
+
+    class Writer:
+        def close(self):
+            pass
+
+        async def wait_closed(self):
+            pass
+
+        def write(self, data):
+            pass
+
+        async def drain(self):
+            pass
+
+    class Reader:
+        async def read(self, size):
+            return b""
+
+    async def fake_connect(host, port):
+        return Reader(), Writer()
+
+    monkeypatch.setattr(stress_runtime.asyncio, "open_connection", fake_connect)
+    result = asyncio.run(stress_runtime.scan_stress_hosts(
+        [{"mode": "cidr", "cidr": "192.0.2.81/32"}], [22, 5985], 0.1,
+    ))
+    assert result == []
+
+
+def test_export_requires_completed_run_and_saves_file(client, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from xibmc import config
+    from xibmc.api.routes import stress as stress_route
+
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.72", "username": "root", "password": "pw",
+    }).json()["host"]
+    stress_hosts.update_task_status(host["id"], "已完成", "export-run")
+    fake = SimpleNamespace(
+        id="export-run",
+        status="done",
+        logs=["finished"],
+        metrics=[{"cpu_percent": 99}],
+        params=SimpleNamespace(password=""),
+        summary=lambda: {"id": "export-run", "status": "done", "result": {"exit_code": 0}},
+    )
+    monkeypatch.setattr(stress_route.runtime_manager, "get", lambda run_id: fake)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    response = client.get(f"/api/stress/hosts/{host['id']}/export")
+    assert response.status_code == 200
+    assert list((tmp_path / "stress_results").glob("*.json"))
+
+    fake.status = "running"
+    response = client.get(f"/api/stress/hosts/{host['id']}/export")
+    assert response.status_code == 409
+
+
+def test_tool_json_create_and_edit(client):
+    response = client.post("/api/stress/tools", json={
+        "name": "JSON tool", "kinds": ["x86cpu"], "source_id": "",
+        "command": "{tool} --cpu {workers}", "builtin_tool": "stress-ng",
+    })
+    assert response.status_code == 200
+    tool_id = response.json()["tool"]["id"]
+    updated = client.put(f"/api/stress/tools/{tool_id}", json={
+        "name": "JSON tool edited", "kinds": ["armcpu"], "source_id": "",
+        "command": "{tool} --cpu {workers}", "builtin_tool": "stress-ng",
+    })
+    assert updated.status_code == 200
+    assert updated.json()["tool"]["name"] == "JSON tool edited"
+
+
+def test_operation_logs_record_mutations(client):
+    client.post("/api/stress/hosts", json={
+        "name": "logged node", "host": "192.0.2.30", "username": "root", "password": "pw",
+    })
+    logs = client.get("/api/stress/operation-logs").json()["logs"]
+    assert any(item["path"] == "/api/stress/hosts" and item["method"] == "POST" for item in logs)
+
+
+def test_resolve_host_tools_matches_checked_kinds(monkeypatch):
+    from xibmc import stress_runtime, stress_tools
+
+    tools = [
+        {"id": "cpu", "name": "stress-ng source x86 CPU", "kinds": ["x86cpu"], "source_id": "s1", "builtin_tool": ""},
+        {"id": "mem", "name": "stress-ng source memory", "kinds": ["memory"], "source_id": "s1", "builtin_tool": ""},
+        {"id": "gpu", "name": "gpu-burn source GPU", "kinds": ["gpu"], "source_id": "s2", "builtin_tool": ""},
+    ]
+    monkeypatch.setattr(stress_tools, "list_tools", lambda: tools)
+    monkeypatch.setattr(stress_tools, "get_tool", lambda tool_id: None)
+    resolved = stress_runtime.resolve_host_tools({"tool": "auto", "kinds": ["x86cpu", "memory", "gpu"]})
+    assert [item["id"] for item in resolved] == ["cpu", "mem", "gpu"]
