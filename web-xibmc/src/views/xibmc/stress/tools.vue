@@ -59,6 +59,10 @@ interface ToolRow {
   command: string;
   kind_commands: Record<string, string>;
   build_command: string;
+  install_script: string;
+  uninstall_script: string;
+  install_timeout: number;
+  uninstall_timeout: number;
   result_fields: string[];
   builtin_tool: string;
   source_id?: string;
@@ -92,6 +96,10 @@ const form = ref({
   command: '{tool} -d {duration}',
   kindCommands: {} as Record<string, string>,
   buildCommand: '',
+  installScript: '',
+  uninstallScript: '',
+  installTimeout: 1800,
+  uninstallTimeout: 300,
   resultFields: '',
   builtinTool: '',
   sourceId: '',
@@ -171,7 +179,8 @@ async function load() {
       system_types: item.system_types, dependencies: item.dependencies,
       hardware_types: item.hardware_types, command: item.command,
       kind_commands: {},
-      build_command: '', result_fields: item.result_fields, builtin_tool: item.tool,
+      build_command: '', install_script: '', uninstall_script: '', install_timeout: 1800,
+      uninstall_timeout: 300, result_fields: item.result_fields, builtin_tool: item.tool,
       sample_result: item.sample_result,
     }));
     const customRows: ToolRow[] = (customResult.tools ?? []).map((item) => ({
@@ -182,6 +191,8 @@ async function load() {
       hardware_types: item.hardware_types, command: item.command,
       kind_commands: item.kind_commands ?? {},
       build_command: item.build_command, result_fields: item.result_fields,
+      install_script: item.install_script, uninstall_script: item.uninstall_script,
+      install_timeout: item.install_timeout, uninstall_timeout: item.uninstall_timeout,
       builtin_tool: item.builtin_tool,
       source_id: item.source_id,
       host_id: item.host_id,
@@ -203,7 +214,8 @@ function resetForm() {
     name: '', description: '', kinds: [], durationMin: 10,
     percent: 99, workers: 0, cpuMethod: 'all', gpuIndex: 0, systemTypes: [],
     dependencies: '', hardwareTypes: [], command: '{tool} -d {duration}',
-    buildCommand: '', resultFields: '', builtinTool: '', sourceId: '', kindCommands: {},
+    buildCommand: '', installScript: '', uninstallScript: '', installTimeout: 1800,
+    uninstallTimeout: 300, resultFields: '', builtinTool: '', sourceId: '', kindCommands: {},
     hostId: '',
   };
 }
@@ -231,6 +243,10 @@ function edit(row: ToolRow) {
     command: row.command,
     kindCommands: { ...(row.kind_commands ?? {}) },
     buildCommand: row.build_command,
+    installScript: row.install_script,
+    uninstallScript: row.uninstall_script,
+    installTimeout: row.install_timeout,
+    uninstallTimeout: row.uninstall_timeout,
     resultFields: row.result_fields.join(','),
     builtinTool: row.builtin_tool,
     sourceId: row.source_id ?? '',
@@ -284,6 +300,10 @@ async function save() {
       command: form.value.command,
       kind_commands: form.value.kindCommands,
       build_command: form.value.buildCommand,
+      install_script: form.value.installScript,
+      uninstall_script: form.value.uninstallScript,
+      install_timeout: form.value.installTimeout,
+      uninstall_timeout: form.value.uninstallTimeout,
       result_fields: form.value.resultFields,
       builtin_tool: form.value.builtinTool,
       source_id: form.value.sourceId,

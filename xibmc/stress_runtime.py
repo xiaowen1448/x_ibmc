@@ -34,6 +34,8 @@ def tool_binary_name(tool: dict[str, Any]) -> str:
         return "stress-ng"
     if "gpu-burn" in lowered or "gpu_burn" in lowered:
         return "gpu_burn"
+    if "fio" in lowered:
+        return "fio"
     return str(tool.get("id") or "stress-tool")
 
 
@@ -41,11 +43,41 @@ def tool_installed_path(tool: dict[str, Any]) -> str:
     return f"/usr/local/bin/{tool_binary_name(tool)}"
 
 
+def execute_tool_script(
+    transport: Any,
+    script: str,
+    timeout: int,
+    log: Any = None,
+    **values: Any,
+) -> Any:
+    command = str(script or "").strip()
+    if not command:
+        return None
+    for key, value in values.items():
+        command = command.replace("{" + key + "}", str(value))
+    runner = getattr(transport, "run_stream", None)
+    if callable(runner):
+        result, streamed = runner(command, timeout=timeout, on_output=log or (lambda text: None)), True
+    else:
+        result, streamed = transport.run(command, timeout=timeout), False
+    if log and not streamed:
+        for line in (result.stdout or "").splitlines()[-40:]:
+            log(line)
+        for line in (result.stderr or "").splitlines()[-40:]:
+            log(line)
+    return result
+
+
 INSTALL_STEPS = (
     ("connect", "连接目标主机"),
     ("environment", "检测运行环境"),
     ("dependencies", "安装基础依赖"),
     ("workers", "部署压测脚本"),
+    ("source_prepare", "准备源码工具"),
+    ("source_upload", "上传源码工具"),
+    ("compile", "编译源码工具"),
+    ("install_script", "执行安装脚本"),
+    ("publish", "发布工具命令"),
     ("custom_tools", "安装关联工具"),
     ("verify", "校验安装结果"),
 )
@@ -742,7 +774,7 @@ class RuntimeManager:
                     process.kill()
         return {"exit_code": process.returncode, "output": "\n".join(output)[-8000:], "tool": tool["name"]}
 
-    def _deploy_custom_tool(self, transport: Any, tool: dict[str, Any], log: Any = None) -> dict[str, Any]:
+    def _deploy_custom_tool(self, transport: Any, tool: dict[str, Any], log: Any = None, on_step: Any = None) -> dict[str, Any]:
         def emit(text: str) -> None:
             if log:
                 log(text)
@@ -752,6 +784,28 @@ class RuntimeManager:
             if callable(runner):
                 return runner(command, timeout=timeout, on_output=emit), True
             return transport.run(command, timeout=timeout), False
+
+        def step(key: str, status: str) -> None:
+            if on_step:
+                on_step(key, status)
+
+        def run_install_script(source_dir: str) -> None:
+            script = tool.get("install_script") or ""
+            if not script.strip():
+                step("install_script", "skipped")
+                return
+            step("install_script", "running")
+            if log:
+                log("执行工具安装脚本")
+            result = execute_tool_script(
+                transport, script, int(tool.get("install_timeout") or 1800), log,
+                source=source_dir, source_dir=source_dir, tool=remote_path,
+                tool_id=tool["id"], source_id=tool.get("source_id") or "",
+            )
+            if result is not None and result.exit_code != 0:
+                detail = "\n".join(part for part in (result.stderr, result.stdout) if part)
+                raise RuntimeError(f"工具安装脚本执行失败：{detail}")
+            step("install_script", "done")
 
         def publish_binary() -> str:
             installed_path = tool_installed_path(tool)
@@ -765,25 +819,39 @@ class RuntimeManager:
             return installed_path
 
         remote_path = f"/tmp/xibmc-stress-tools/custom_{tool['id']}"
+        step("source_prepare", "running")
         binary = tool.get("binary_path") or ""
         source = tool.get("source_path") or ""
         source_id = tool.get("source_id") or ""
+        remote_source = ""
         if source_id:
             record = stress_sources.get_source(source_id)
             if not record or not record.get("path"):
                 raise RuntimeError("工具关联的源代码不存在")
             if not os.path.isdir(record["path"]):
                 raise RuntimeError(f"工具关联的源代码目录不存在：{record['path']}")
-            if transport.run("command -v make >/dev/null && command -v gcc >/dev/null", timeout=15).exit_code != 0:
-                emit("安装源代码编译依赖 gcc 和 make")
+            binary_name = tool_binary_name(tool)
+            required_commands = ["gcc", "make", "python3"]
+            if binary_name == "gpu_burn":
+                required_commands.append("g++")
+            missing_commands = [
+                command for command in required_commands
+                if transport.run(f"command -v {command}", timeout=15).exit_code != 0
+            ]
+            if missing_commands:
+                emit(f"安装源代码编译依赖：{'、'.join(missing_commands)}")
                 deps = transport.run(
-                    "if command -v apt-get >/dev/null; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential; "
-                    "elif command -v dnf >/dev/null; then dnf install -y gcc make; "
-                    "elif command -v yum >/dev/null; then yum install -y gcc make; else exit 5; fi",
+                    "if command -v apt-get >/dev/null; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential python3; "
+                    "elif command -v dnf >/dev/null; then dnf install -y gcc gcc-c++ make python3; "
+                    "elif command -v yum >/dev/null; then yum install -y gcc gcc-c++ make python3; else exit 5; fi",
                     timeout=1200,
                 )
                 if deps.exit_code != 0:
                     raise RuntimeError(f"编译依赖安装失败：{deps.stderr or deps.stdout}")
+            if binary_name == "gpu_burn":
+                cuda = transport.run("command -v nvcc || test -x /usr/local/cuda/bin/nvcc", timeout=15)
+                if cuda.exit_code != 0:
+                    raise RuntimeError("gpu-burn 源码编译需要 CUDA Toolkit（nvcc），当前主机未检测到；请先安装匹配 GPU 驱动的 CUDA Toolkit 后重试")
             emit(f"上传源代码目录：{record['name']}")
             remote_source = f"/tmp/xibmc-stress-tools/source_{source_id}_{tool['id']}"
             pattern = f"[x]ibmc-stress-tools/source_{source_id}_{tool['id']}"
@@ -801,19 +869,24 @@ class RuntimeManager:
                 cleanup = transport.run_privileged(cleanup_command, timeout=30)
             if cleanup.exit_code != 0:
                 raise RuntimeError(f"清理远端旧源码失败：{cleanup.stderr or cleanup.stdout}")
+            step("source_prepare", "done")
+            step("source_upload", "running")
             transport.put_dir(remote_source, record["path"], emit)
+            step("source_upload", "done")
             build = tool.get("build_command") or ""
             if not build:
-                lowered = tool["name"].lower()
-                if "stress-ng" in lowered:
+                if binary_name == "stress-ng":
                     build = "make -C {source} && cp {source}/stress-ng {tool}"
-                elif "gpu-burn" in lowered or "gpu_burn" in lowered:
+                elif binary_name == "gpu_burn":
                     build = "make -C {source} && cp {source}/gpu_burn {tool}"
+                elif binary_name == "fio":
+                    build = "sed -i 's/\\r$//' {source}/configure {source}/FIO-VERSION-GEN && cd {source} && bash ./configure && make -j$(nproc) && cp {source}/fio {tool}"
                 else:
                     raise RuntimeError("源代码工具需要配置编译命令")
             command = build.format(source=remote_source, tool=remote_path)
             if "make -C" in command:
                 command = command.replace("make -C", "make -j$(nproc) -C", 1)
+            step("compile", "running")
             emit(f"执行编译命令：{command}")
             result, streamed = run_build(command, 1800)
             if not streamed:
@@ -824,12 +897,18 @@ class RuntimeManager:
             if result.exit_code != 0:
                 detail = "\n".join(part for part in (result.stderr, result.stdout) if part)
                 raise RuntimeError(f"工具编译失败：{detail}")
+            step("compile", "done")
             chmod = transport.run(f"chmod +x {shlex.quote(remote_path)}", timeout=30)
             if chmod.exit_code != 0:
                 raise RuntimeError(f"设置工具执行权限失败：{chmod.stderr or chmod.stdout}")
+            run_install_script(remote_source)
+            step("publish", "running")
             installed_path = publish_binary()
+            step("publish", "done")
             return {"custom_tool": tool, "custom_path": remote_path, "installed_path": installed_path, "custom_command": tool["command"]}
         if binary:
+            for key in ("source_prepare", "source_upload", "compile"):
+                step(key, "skipped")
             emit(f"上传编译好的工具：{tool['name']}")
             transport.put_file(remote_path, binary)
             chmod = transport.run(f"chmod +x {shlex.quote(remote_path)}", timeout=30)
@@ -837,7 +916,11 @@ class RuntimeManager:
                 raise RuntimeError(f"设置工具执行权限失败：{chmod.stderr or chmod.stdout}")
         elif source:
             remote_source = f"{remote_path}_source"
+            step("source_prepare", "done")
+            step("source_upload", "running")
             transport.put_file(remote_source, source)
+            step("source_upload", "done")
+            step("compile", "running")
             build = tool.get("build_command") or ""
             if not build:
                 raise RuntimeError(f"工具 {tool['name']} 未上传二进制，也未配置编译命令")
@@ -851,12 +934,17 @@ class RuntimeManager:
             if result.exit_code != 0:
                 detail = "\n".join(part for part in (result.stderr, result.stdout) if part)
                 raise RuntimeError(f"工具编译失败：{detail}")
+            step("compile", "done")
             chmod = transport.run(f"chmod +x {shlex.quote(remote_path)}", timeout=30)
             if chmod.exit_code != 0:
                 raise RuntimeError(f"设置工具执行权限失败：{chmod.stderr or chmod.stdout}")
         elif tool.get("source_text"):
             remote_source = f"{remote_path}_source"
+            step("source_prepare", "done")
+            step("source_upload", "running")
             transport.put_text(remote_source, tool["source_text"])
+            step("source_upload", "done")
+            step("compile", "running")
             build = tool.get("build_command") or ""
             if not build:
                 raise RuntimeError(f"工具 {tool['name']} 未上传二进制，也未配置编译命令")
@@ -869,12 +957,16 @@ class RuntimeManager:
             if result.exit_code != 0:
                 detail = "\n".join(part for part in (result.stderr, result.stdout) if part)
                 raise RuntimeError(f"工具编译失败：{detail}")
+            step("compile", "done")
             chmod = transport.run(f"chmod +x {shlex.quote(remote_path)}", timeout=30)
             if chmod.exit_code != 0:
                 raise RuntimeError(f"设置工具执行权限失败：{chmod.stderr or chmod.stdout}")
         else:
             raise RuntimeError(f"工具 {tool['name']} 缺少源码或二进制")
+        run_install_script(remote_source)
+        step("publish", "running")
         installed_path = publish_binary()
+        step("publish", "done")
         return {"custom_tool": tool, "custom_path": remote_path, "installed_path": installed_path, "custom_command": tool["command"]}
 
     def _run_remote_linux(self, run: RuntimeRun) -> None:
@@ -1389,6 +1481,22 @@ def uninstall_host_tool(tool_id: str, host_id: str) -> dict[str, Any]:
     transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=30)
     transport.connect()
     try:
+        uninstall_script = tool.get("uninstall_script") or ""
+        if uninstall_script.strip():
+            installed_paths = sorted(path for path in current_paths if path)
+            primary_path = next(
+                (deployed.get("installed_path") or deployed.get("custom_path") for deployed in current_entries.values() if deployed.get("installed_path") or deployed.get("custom_path")),
+                tool_installed_path(tool),
+            )
+            result = execute_tool_script(
+                transport, uninstall_script, int(tool.get("uninstall_timeout") or 300),
+                tool=primary_path, paths=" ".join(shlex.quote(path) for path in installed_paths),
+                tool_id=tool_id, source_id=source_id,
+                source=f"/tmp/xibmc-stress-tools/source_{source_id}_{tool_id}" if source_id else "",
+            )
+            if result is not None and result.exit_code != 0:
+                detail = "\n".join(part for part in (result.stderr, result.stdout) if part)
+                raise RuntimeError(f"工具卸载脚本执行失败：{detail}")
         command = "rm -rf " + " ".join(shlex.quote(path) for path in sorted(remove_paths))
         result = transport.run_privileged(command, timeout=60)
         if result.exit_code != 0:
@@ -1604,7 +1712,7 @@ class InstallManager:
             self._set_step(job, "connect", "done")
             self._log(job, "连接成功，开始安装压力测试工具", 15)
             if transport.os_family == "windows":
-                for key in ("environment", "dependencies", "workers", "custom_tools"):
+                for key in ("environment", "dependencies", "workers", "source_prepare", "source_upload", "compile", "install_script", "publish", "custom_tools"):
                     self._set_step(job, key, "skipped")
                 tools = {"windows_builtin": True, "installed_at": time.time()}
             else:
@@ -1627,7 +1735,8 @@ class InstallManager:
                 if candidates:
                     self._set_step(job, "custom_tools", "running")
                 else:
-                    self._set_step(job, "custom_tools", "skipped")
+                    for key in ("custom_tools", "source_prepare", "source_upload", "compile", "install_script", "publish"):
+                        self._set_step(job, key, "skipped")
 
                 def deploy(candidate: dict[str, Any]) -> dict[str, Any]:
                     source_id = candidate.get("source_id") or ""
@@ -1637,6 +1746,7 @@ class InstallManager:
                     deployed = manager._deploy_custom_tool(
                         transport, stress_tools.get_tool_internal(candidate["id"]),
                         lambda text: self._log(job, text),
+                        lambda key, status: self._on_step(job, key, status),
                     )
                     if job.stop_event.is_set():
                         raise RuntimeError("用户取消安装")
@@ -1686,6 +1796,10 @@ class InstallManager:
             job.status = "done"
         except Exception as exc:
             job.error = str(exc)
+            for step in job.steps:
+                if step.get("status") == "running":
+                    step["status"] = "failed"
+                    step["finished_at"] = time.time()
             if job.current_step:
                 self._set_step(job, job.current_step, "failed")
             stress_hosts.update_task_status(job.host_id, "安装失败")

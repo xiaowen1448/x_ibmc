@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import config, storage
+from . import config, storage, stress_sources
 
 _KEY = "stress.tools"
 _LOCK = threading.RLock()
@@ -196,6 +196,7 @@ def get_tool_internal(tool_id: str) -> dict[str, Any] | None:
 
 
 def _public(item: dict[str, Any]) -> dict[str, Any]:
+    item = _with_source_profile(item)
     return {
         "id": item.get("id") or "",
         "name": item.get("name") or "",
@@ -206,6 +207,10 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "command": item.get("command") or "{tool} -d {duration}",
         "kind_commands": item.get("kind_commands") or {},
         "build_command": item.get("build_command") or "",
+        "install_script": item.get("install_script") or "",
+        "uninstall_script": item.get("uninstall_script") or "",
+        "install_timeout": int(item.get("install_timeout") or 1800),
+        "uninstall_timeout": int(item.get("uninstall_timeout") or 300),
         "source_name": item.get("source_name") or "",
         "source_text": item.get("source_text") or "",
         "binary_name": item.get("binary_name") or "",
@@ -227,9 +232,25 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _internal(item: dict[str, Any]) -> dict[str, Any]:
+    item = _with_source_profile(item)
     result = dict(item)
     result["source_path"] = str(item.get("source_path") or "")
     result["binary_path"] = str(item.get("binary_path") or "")
+    return result
+
+
+def _with_source_profile(item: dict[str, Any]) -> dict[str, Any]:
+    source = stress_sources.get_source(item.get("source_id") or "") if item.get("source_id") else None
+    source_name = str((source or {}).get("name") or item.get("name") or "")
+    profile = stress_sources.infer_source_profile(source_name)
+    result = dict(item)
+    for key in ("dependencies", "build_command"):
+        if not result.get(key) and profile.get(key):
+            result[key] = profile[key]
+    if not result.get("kind_commands") and profile.get("kind_commands"):
+        result["kind_commands"] = profile["kind_commands"]
+    if result.get("command") in ("", "{tool} -d {duration}") and profile.get("kind_commands"):
+        result["command"] = next(iter(profile["kind_commands"].values()))
     return result
 
 
@@ -263,6 +284,10 @@ def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any
             "command": command,
             "kind_commands": payload.get("kind_commands") or {},
             "build_command": str(payload.get("build_command") or "").strip(),
+            "install_script": str(payload.get("install_script") or "").strip(),
+            "uninstall_script": str(payload.get("uninstall_script") or "").strip(),
+            "install_timeout": int(payload.get("install_timeout") or 1800),
+            "uninstall_timeout": int(payload.get("uninstall_timeout") or 300),
             "source_text": str(payload.get("source_text") or ""),
             "kinds": kinds,
             "duration_min": int(payload.get("duration_min") or 10),
@@ -303,6 +328,26 @@ def delete_tool(tool_id: str) -> bool:
         _save(remaining)
         shutil.rmtree(_ROOT / tool_id, ignore_errors=True)
         return True
+
+
+def update_tool_scripts(tool_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with _LOCK:
+        items = _load()
+        item = next((entry for entry in items if entry.get("id") == tool_id), None)
+        if not item:
+            raise KeyError("工具不存在")
+        for key in ("install_script", "uninstall_script"):
+            if key in payload:
+                item[key] = str(payload.get(key) or "").strip()
+        for key, default in (("install_timeout", 1800), ("uninstall_timeout", 300)):
+            if key in payload:
+                value = int(payload[key])
+                if value < 1 or value > 86400:
+                    raise ValueError(f"{key} 必须在 1 到 86400 秒之间")
+                item[key] = value
+        item["updated_at"] = time.time()
+        _save(items)
+        return _public(item)
 
 
 def command_for(tool: dict[str, Any], remote_path: str, duration: int, kind: str, params: Any = None) -> str:

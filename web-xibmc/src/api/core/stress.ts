@@ -130,6 +130,10 @@ export interface StressTool {
   command: string;
   kind_commands: Record<string, string>;
   build_command: string;
+  install_script: string;
+  uninstall_script: string;
+  install_timeout: number;
+  uninstall_timeout: number;
   source_name: string;
   source_text: string;
   binary_name: string;
@@ -373,6 +377,15 @@ export async function updateStressToolApi(toolId: string, data: Record<string, a
   if (sourceFile) form.append('source_file', sourceFile);
   if (binaryFile) form.append('binary_file', binaryFile);
   return requestClient.put(`/stress/tools/${encodeURIComponent(toolId)}`, form);
+}
+
+export async function updateStressToolScriptsApi(toolId: string, data: {
+  install_script: string;
+  uninstall_script: string;
+  install_timeout: number;
+  uninstall_timeout: number;
+}): Promise<{ ok: boolean; tool: StressTool }> {
+  return requestClient.put(`/stress/tools/${encodeURIComponent(toolId)}/scripts`, data);
 }
 
 export async function deleteStressToolApi(toolId: string): Promise<any> {

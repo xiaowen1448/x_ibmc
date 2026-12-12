@@ -29,6 +29,8 @@ def infer_source_kinds(name: str) -> list[str]:
         return ["x86cpu", "armcpu", "memory", "disk"]
     if "gpu-burn" in lowered or "gpu_burn" in lowered:
         return ["gpu"]
+    if "fio" in lowered:
+        return ["disk"]
     return []
 
 
@@ -52,9 +54,20 @@ def infer_source_profile(name: str) -> dict[str, Any]:
         return {
             "kinds": ["gpu"],
             "system_types": ["linux"],
-            "dependencies": "CUDA",
+            "dependencies": "gcc, g++, make, CUDA Toolkit (nvcc)",
             "build_command": "make -j$(nproc) -C {source} && cp {source}/gpu_burn {tool}",
             "kind_commands": {"gpu": "{tool} -d {duration}"},
+            "result_fields": ["exit_code", "output"],
+        }
+    if "fio" in lowered:
+        return {
+            "kinds": ["disk"],
+            "system_types": ["linux", "openeuler", "kylin", "ubuntu", "centos", "redhat"],
+            "dependencies": "gcc, make, python3",
+            "build_command": "sed -i 's/\\r$//' {source}/configure {source}/FIO-VERSION-GEN && cd {source} && bash ./configure && make -j$(nproc) && cp {source}/fio {tool}",
+            "kind_commands": {
+                "disk": "{tool} --name=stress --filename=/tmp/xibmc-fio-{kind}.dat --size=1G --rw=write --bs=1M --ioengine=sync --time_based --runtime={duration} --group_reporting",
+            },
             "result_fields": ["exit_code", "output"],
         }
     return {"kinds": [], "system_types": ["linux"], "dependencies": "", "build_command": "", "kind_commands": {}, "result_fields": ["exit_code", "output"]}

@@ -67,6 +67,7 @@ import {
 } from '#/api';
 
 import StressTools from './tools.vue';
+import ToolConfig from './tool-config.vue';
 import SourceManager from './source-manager.vue';
 import BulkHostModal from './bulk-host-modal.vue';
 
@@ -535,11 +536,15 @@ async function loadOperationLogs() {
 
 async function loadInstallJobs() {
   try {
-    installJobs.value = (await listStressInstallJobsApi()).jobs ?? [];
+    const previous = new Map(installJobs.value.map((item) => [item.id, item.status]));
+    const nextJobs = (await listStressInstallJobsApi()).jobs ?? [];
+    const finished = nextJobs.some((item) => ['done', 'failed'].includes(item.status) && previous.get(item.id) === 'running');
+    installJobs.value = nextJobs;
     if (installingHostId.value) {
       const current = installJobs.value.find((item) => item.host_id === installingHostId.value && item.status === 'running');
       if (!current) installingHostId.value = '';
     }
+    if (finished) await Promise.all([loadHosts(), loadTools(), loadOperationLogs()]);
   } catch {
     /* 拦截器已提示 */
   }
@@ -1073,6 +1078,7 @@ onMounted(async () => {
     <Tabs v-model:active-key="activeTab" class="mb-3">
       <Tabs.TabPane key="hosts" tab="测试主机" />
       <Tabs.TabPane key="tools" tab="压力测试参数" />
+      <Tabs.TabPane key="tool-configs" tab="工具配置" />
       <Tabs.TabPane key="sources" tab="测试源码" />
       <Tabs.TabPane key="logs" tab="执行任务和日志" />
     </Tabs>
@@ -1146,6 +1152,7 @@ onMounted(async () => {
     </template>
 
     <StressTools v-else-if="activeTab === 'tools'" :host-id="selectedHostId" :host-kinds="selectedHost.kinds" @apply="applyToolPreset" />
+    <ToolConfig v-else-if="activeTab === 'tool-configs'" />
     <Card v-else-if="activeTab === 'sources'" size="small" title="测试源码">
       <SourceManager :sources="stressSources" @refresh="loadTools" />
     </Card>

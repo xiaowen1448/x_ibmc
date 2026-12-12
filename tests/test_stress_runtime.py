@@ -146,6 +146,10 @@ def test_remote_linux_launches_all_kinds_and_collects_metrics(monkeypatch, temp_
         def close(self):
             pass
 
+        def run(self, command, timeout=0):
+            commands.append(command)
+            return Result()
+
         def put_text(self, path, content):
             pass
 
@@ -315,6 +319,19 @@ def test_custom_stress_tool_registry_and_preview(client, tmp_path, monkeypatch):
     })
     assert preview.status_code == 200
     assert "custom_" in preview.json()["commands"]["gpu"]
+    scripts = client.put(f"/api/stress/tools/{tool['id']}/scripts", json={
+        "install_script": "echo {tool}",
+        "uninstall_script": "rm -f {tool}",
+        "install_timeout": 600,
+        "uninstall_timeout": 60,
+    })
+    assert scripts.status_code == 200
+    configured = next(item for item in client.get("/api/stress/tool-configs").json()["tools"] if item["id"] == tool["id"])
+    assert configured["install_script"] == "echo {tool}"
+    assert configured["uninstall_script"] == "rm -f {tool}"
+    assert configured["install_timeout"] == 600
+    assert configured["uninstall_timeout"] == 60
+    assert client.put(f"/api/stress/tools/{tool['id']}/scripts", json={"install_timeout": 0}).status_code == 400
 
 
 def test_stress_run_logs_and_metrics_persist(temp_db):
@@ -525,7 +542,7 @@ def test_tool_installation_falls_back_without_stress_ng(client, monkeypatch):
     assert any("备用" in line for line in job["logs"])
     assert not any("包管理器安装失败" in line for line in job["logs"])
     assert not any("Unable to find a match" in line for line in job["logs"])
-    assert all(step["status"] == "done" for step in job["steps"] if step["key"] != "custom_tools")
+    assert all(step["status"] in ("done", "skipped") for step in job["steps"] if step["key"] != "custom_tools")
     assert next(step for step in job["steps"] if step["key"] == "custom_tools")["status"] == "skipped"
 
 
@@ -621,7 +638,7 @@ def test_install_reuses_compilation_for_same_source(temp_db, monkeypatch):
     ]
     deployed = []
 
-    def fake_deploy(transport, tool, log=None):
+    def fake_deploy(transport, tool, log=None, on_step=None):
         deployed.append(tool["id"])
         return {"custom_tool": tool, "custom_path": f"/tmp/{tool['id']}", "custom_command": tool["command"]}
 
@@ -709,6 +726,10 @@ def test_uninstall_shared_source_keeps_other_tool(temp_db, monkeypatch):
         def close(self):
             pass
 
+        def run(self, command, timeout=0):
+            commands.append(command)
+            return Result()
+
         def run_privileged(self, command, timeout=0):
             commands.append(command)
             return Result()
@@ -721,10 +742,11 @@ def test_uninstall_shared_source_keeps_other_tool(temp_db, monkeypatch):
         "memory": {"custom_tool": {"id": "memory", "source_id": "source-1"}, "custom_path": "/tmp/xibmc-stress-tools/custom_cpu"},
     }}
     stress_hosts.update_status(host["id"], "connected", "ready", tools)
-    monkeypatch.setattr(stress_tools, "get_tool_internal", lambda tool_id: {"id": "memory", "name": "memory", "source_id": "source-1", "kinds": ["memory"]})
+    monkeypatch.setattr(stress_tools, "get_tool_internal", lambda tool_id: {"id": "memory", "name": "memory", "source_id": "source-1", "kinds": ["memory"], "uninstall_script": "echo uninstall {tool_id}"})
     monkeypatch.setattr(transports, "SshTransport", FakeTransport)
     result = stress_runtime.uninstall_host_tool("memory", host["id"])
     assert result["ok"] is True
+    assert "echo uninstall memory" in commands
     assert not any("custom_cpu" in path for path in result["removed_paths"])
     remaining = stress_hosts.list_hosts()[0]["tools"]["custom_by_kind"]
     assert set(remaining) == {"x86cpu"}
@@ -1337,12 +1359,133 @@ def test_deploy_tool_stops_previous_build_and_retries_cleanup(temp_db, tmp_path,
         "id": "cpu", "name": "stress-ng source CPU", "source_id": "source-1",
         "command": "{tool} --cpu", "build_command": "make -C {source} && cp {source}/stress-ng {tool}",
     }
-    result = stress_runtime.manager._deploy_custom_tool(FakeTransport(), tool)
+    steps = []
+    result = stress_runtime.manager._deploy_custom_tool(FakeTransport(), tool, on_step=lambda key, status: steps.append((key, status)))
     assert result["custom_path"] == "/tmp/xibmc-stress-tools/custom_cpu"
     assert result["installed_path"] == "/usr/local/bin/stress-ng"
     assert len(cleanup_calls) == 2
     assert any("kill -KILL" in command for command in privileged_commands)
     assert any("install -m 0755" in command for command in privileged_commands)
+    assert ("source_upload", "done") in steps
+    assert ("compile", "done") in steps
+    assert ("install_script", "skipped") in steps
+    assert ("publish", "done") in steps
+
+
+def test_deploy_tool_runs_configured_install_script(temp_db):
+    from xibmc import stress_runtime
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+    class FakeTransport:
+        def __init__(self):
+            self.commands = []
+
+        def run(self, command, timeout=0):
+            self.commands.append(command)
+            return Result()
+
+        def run_privileged(self, command, timeout=0):
+            self.commands.append(command)
+            return Result()
+
+        def put_file(self, remote, local):
+            pass
+
+    transport = FakeTransport()
+    tool = {
+        "id": "gpu", "name": "gpu_burn source GPU", "binary_path": "/tmp/gpu_burn",
+        "command": "{tool} -d {duration}", "install_script": "echo {tool_id} {tool}",
+        "install_timeout": 60,
+    }
+    steps = []
+    result = stress_runtime.manager._deploy_custom_tool(transport, tool, on_step=lambda key, status: steps.append((key, status)))
+    assert result["installed_path"] == "/usr/local/bin/gpu_burn"
+    assert "echo gpu /tmp/xibmc-stress-tools/custom_gpu" in transport.commands
+    assert ("install_script", "done") in steps
+
+
+def test_fio_source_profile_and_build(temp_db, tmp_path, monkeypatch):
+    from xibmc import stress_runtime, stress_sources, stress_tools
+
+    profile = stress_sources.infer_source_profile("fio")
+    assert profile["kinds"] == ["disk"]
+    assert "./configure" in profile["build_command"]
+    tool = stress_tools._with_source_profile({
+        "id": "fio", "name": "fio", "source_id": "source-fio",
+        "command": "{tool} -d {duration}", "build_command": "", "kind_commands": {},
+    })
+    assert "--name=stress" in tool["command"]
+    assert "./configure" in tool["build_command"]
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        exit_code = 0
+
+    class FakeTransport:
+        def __init__(self):
+            self.commands = []
+
+        def run(self, command, timeout=0):
+            self.commands.append(command)
+            return Result()
+
+        def run_privileged(self, command, timeout=0):
+            return Result()
+
+        def put_dir(self, remote, local, log=None):
+            pass
+
+    source = tmp_path / "fio"
+    source.mkdir()
+    monkeypatch.setattr(stress_sources, "get_source", lambda source_id: {"name": "fio", "path": str(source)})
+    transport = FakeTransport()
+    deployed = stress_runtime.manager._deploy_custom_tool(transport, tool)
+    assert deployed["installed_path"] == "/usr/local/bin/fio"
+    assert any("./configure" in command for command in transport.commands)
+
+
+def test_gpu_burn_requires_cuda_toolkit_before_upload(temp_db, tmp_path, monkeypatch):
+    from xibmc import stress_runtime, stress_sources
+
+    class Result:
+        stdout = ""
+        stderr = ""
+
+        def __init__(self, exit_code=0):
+            self.exit_code = exit_code
+
+    class FakeTransport:
+        def __init__(self):
+            self.uploaded = False
+
+        def run(self, command, timeout=0):
+            if "nvcc" in command:
+                return Result(1)
+            return Result()
+
+        def run_privileged(self, command, timeout=0):
+            return Result()
+
+        def put_dir(self, remote, local, log=None):
+            self.uploaded = True
+
+    source = tmp_path / "gpu-burn"
+    source.mkdir()
+    monkeypatch.setattr(stress_sources, "get_source", lambda source_id: {"name": "gpu-burn", "path": str(source)})
+    transport = FakeTransport()
+    tool = {"id": "gpu", "name": "gpu-burn", "source_id": "source-gpu", "command": "{tool} -d {duration}"}
+    try:
+        stress_runtime.manager._deploy_custom_tool(transport, tool)
+    except RuntimeError as exc:
+        assert "CUDA Toolkit" in str(exc)
+    else:
+        raise AssertionError("gpu-burn 缺少 CUDA 时应提前失败")
+    assert transport.uploaded is False
 
 
 def test_source_import_and_tool_association(client, tmp_path, monkeypatch):

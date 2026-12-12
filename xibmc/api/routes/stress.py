@@ -106,6 +106,13 @@ class ToolHostIn(BaseModel):
     host_id: str
 
 
+class ToolScriptsIn(BaseModel):
+    install_script: str | None = None
+    uninstall_script: str | None = None
+    install_timeout: int | None = None
+    uninstall_timeout: int | None = None
+
+
 class StressScanIn(BaseModel):
     targets: list[dict[str, Any]] = []
     ports: list[int] = [22, 5985]
@@ -392,6 +399,7 @@ async def _tool_request(request: Request) -> tuple[dict[str, Any], Any, Any]:
     for key in (
         "name", "description", "system_types", "dependencies", "hardware_types",
         "command", "build_command", "source_text", "kinds", "duration_min",
+        "install_script", "uninstall_script", "install_timeout", "uninstall_timeout",
         "percent", "workers", "cpu_method", "gpu_index", "result_fields",
         "builtin_tool", "source_id", "kind_commands",
         "host_id",
@@ -435,6 +443,16 @@ def delete_tool(tool_id: str) -> dict[str, Any]:
     if not stress_tools.delete_tool(tool_id):
         raise HTTPException(status_code=404, detail="工具不存在")
     return {"ok": True}
+
+
+@router.put("/tools/{tool_id}/scripts")
+def update_tool_scripts(tool_id: str, body: ToolScriptsIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "tool": stress_tools.update_tool_scripts(tool_id, body.model_dump(exclude_unset=True))}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/tools/{tool_id}/install")
