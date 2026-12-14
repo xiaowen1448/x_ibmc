@@ -1,8 +1,7 @@
 /**
  * 镜像库接口（/api/image-lib）：本地目录配置 / 可用镜像 / 联网下载 / 手动下载。
  *
- * 目录与「PXE 服务 → 镜像分发配置」共用同一个设置项（pxe.iso_dir）；
- * 登记与导入走 pxe-local 的 ISO 目录接口（登记即就绪，无需解包）。
+ * 目录与媒体配置共用同一个设置项；登记与导入走镜像库接口。
  */
 
 import { requestClient } from '#/api/request';
@@ -72,4 +71,36 @@ export async function getImageDownloadApi(): Promise<ImageDownloadState> {
 
 export async function cancelImageDownloadApi(): Promise<any> {
   return requestClient.post('/image-lib/download/cancel');
+}
+
+export async function scanIsosApi(): Promise<any> {
+  return requestClient.post('/image-lib/isos/scan');
+}
+
+export async function importIsoApi(data: { filename: string }): Promise<any> {
+  return requestClient.post('/image-lib/isos/import', data);
+}
+
+export async function reimportIsoApi(isoId: string): Promise<any> {
+  return requestClient.post(`/image-lib/isos/${isoId}/import`);
+}
+
+export async function deleteIsoApi(isoId: string, deleteFile = false): Promise<any> {
+  return requestClient.delete(`/image-lib/isos/${isoId}`, {
+    params: { delete_file: deleteFile },
+  });
+}
+
+export interface IsoRecordItem {
+  id: number;
+  filename: string;
+  display_name: string;
+  os_family: string;
+  version: string;
+  arch: string;
+  status: string;
+}
+
+export async function listIsosApi(): Promise<{ items: IsoRecordItem[] }> {
+  return requestClient.get('/image-lib/isos');
 }

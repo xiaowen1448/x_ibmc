@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from string import Template
 from typing import Any, Optional
 
 from . import config, storage
@@ -43,12 +42,8 @@ def _script_url(task_id: str) -> str:
     （PE 与 x_ibmc 不在同一网段/网卡）。这里优先用本机 PXE 服务
     按监听网卡解析出来的媒体地址，再退回配置值。
     """
-    base = ""
-    try:
-        from .pxe_local import get_config, resolve_media_base_url
-        base, _warn = resolve_media_base_url(get_config().get("nic_ip", ""))
-    except Exception:  # noqa: BLE001 - 解析失败时退回静态配置
-        base = ""
+    from .media import media_base_url
+    base = media_base_url()
     if not base or base.startswith("http://:"):
         base = f"http://{config.HOST}:{config.PORT}" if config.HOST else ""
     if not base:
@@ -391,41 +386,6 @@ def generate_preos_boot_script(
         "script_path": str(script_path),
         "script_content": content,
         "script_url": _script_url(task_id),
-    }
-
-
-def generate_pxe_preos_config(
-    kernel: str,
-    initrd: str,
-    append: str,
-) -> dict[str, Any]:
-    """生成预启动环境的 PXE 配置。
-
-    Args:
-        kernel: 内核路径
-        initrd: initrd 路径
-        append: 内核参数
-
-    Returns:
-        配置信息 {config_path, config_content}
-    """
-    from . import pxe as pxe_svc
-
-    template = Template(PXE_PREOS_CONFIG_TEMPLATE)
-    content = template.safe_substitute(
-        kernel=kernel,
-        initrd=initrd,
-        append=append,
-    )
-
-    cfg_dir = pxe_svc.iso_dir() / "pxelinux.cfg"
-    cfg_dir.mkdir(parents=True, exist_ok=True)
-    cfg_path = cfg_dir / "default"
-    cfg_path.write_text(content, encoding="utf-8")
-
-    return {
-        "config_path": str(cfg_path),
-        "config_content": content,
     }
 
 

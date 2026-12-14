@@ -2,11 +2,11 @@
 
 与「PXE 服务 → 镜像分发配置」的关系：
 - 目录用同一个设置项（``pxe.iso_dir``，见 :mod:`xibmc.pxe`），不各存一份；
-- 登记 / 提取（kernel+initrd）复用 :mod:`xibmc.pxe_local.iso_catalog`；
+- 登记复用 :mod:`xibmc.imaging.iso_catalog`；
 - 本模块只补三件现有代码没有的能力：内置官方下载源、服务端 URL 下载
   （带进度 / 取消）、把服务器本地路径的 ISO 收进镜像目录。
 
-下载是**进程内单任务**（与 :mod:`xibmc.pxe_local.bootfiles` 的引导文件下载
+下载是**进程内单任务**（与引导文件下载
 一致）：镜像动辄数 GB，并发下载会把磁盘和带宽打满，反而不利于批量装机。
 """
 
@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from . import pxe as pxe_svc
+from . import media as media_svc
 
 log = logging.getLogger("xibmc.imagelib")
 
@@ -127,7 +127,7 @@ def source_by_key(key: str) -> dict[str, Any] | None:
 
 def image_dir() -> Path:
     """当前生效的镜像目录（与 PXE 配置页同一个设置项）。"""
-    return pxe_svc.iso_dir()
+    return media_svc.iso_dir()
 
 
 def set_image_dir(path: str) -> Path:
@@ -142,13 +142,13 @@ def set_image_dir(path: str) -> Path:
         if not p.is_dir():
             raise ValueError(f"不是目录：{p}")
     from . import storage
-    storage.set_setting(pxe_svc.SET_ISO_DIR, text)
+    storage.set_setting(media_svc.SET_ISO_DIR, text)
     return image_dir()
 
 
 def list_dir_files() -> list[dict[str, Any]]:
     """镜像目录里的文件（含未登记的），带 ISO 目录登记状态。"""
-    from .pxe_local import iso_catalog
+    from .imaging import iso_catalog
 
     directory = image_dir()
     if not directory.is_dir():
@@ -262,7 +262,7 @@ class DownloadManager:
     @staticmethod
     def _finalize(filename: str) -> None:
         """下载收尾：登记进 ISO 目录（见 ISOCatalog.register_downloaded）。"""
-        from .pxe_local.iso_catalog import ISOCatalog
+        from .imaging.iso_catalog import ISOCatalog
         ISOCatalog().register_downloaded(filename)
 
     def _run(self, url: str, target: Path) -> None:

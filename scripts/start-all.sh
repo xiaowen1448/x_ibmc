@@ -8,11 +8,10 @@
 #  Usage:
 #    ./start-all.sh                    check + start (no build)
 #    ./start-all.sh --build-frontend   build the web-xibmc SPA first
-#    ./start-all.sh --build-go         build the Go PXE engine first
-#    ./start-all.sh --build-all        build both first
+#    ./start-all.sh --build-all        build the frontend first
 #    ./start-all.sh --foreground       run in this shell (Ctrl+C stops)
 #
-#  Env: XIBMC_PORT / XIBMC_HOST / XIBMC_WEB_DIST / XIBMC_GO_PXE_BIN
+#  Env: XIBMC_PORT / XIBMC_HOST / XIBMC_WEB_DIST
 #  Logs: logs/xibmc_{port}.log
 # ============================================================
 set -u
@@ -22,14 +21,12 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
 BUILD_FRONTEND=0
-BUILD_GO=0
 FOREGROUND=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --build-frontend) BUILD_FRONTEND=1 ;;
-        --build-go)       BUILD_GO=1 ;;
-        --build-all)      BUILD_FRONTEND=1; BUILD_GO=1 ;;
+        --build-all)      BUILD_FRONTEND=1 ;;
         --foreground)     FOREGROUND=1 ;;
         -h|--help)
             sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
@@ -70,19 +67,7 @@ if [ -z "${XIBMC_WEB_DIST:-}" ]; then
 fi
 echo "[OK] frontend dist: $XIBMC_WEB_DIST"
 
-# ---------- 3. Go PXE engine ----------
-if [ -z "${XIBMC_GO_PXE_BIN:-}" ]; then
-    export XIBMC_GO_PXE_BIN="$PROJECT_ROOT/_netboot_ref/bin/netboot"
-fi
-if [ -x "$XIBMC_GO_PXE_BIN" ]; then
-    echo "[OK] Go PXE engine: $XIBMC_GO_PXE_BIN"
-else
-    echo "[WARN] Go PXE engine binary missing: $XIBMC_GO_PXE_BIN"
-    echo "          PXE network services will not be available until you run:"
-    echo "            python tools_pxe/build_netboot.py"
-fi
-
-# ---------- 4. Optional builds ----------
+# ---------- 3. Optional builds ----------
 if [ "$BUILD_FRONTEND" = "1" ]; then
     echo "[..] building frontend (scripts/build-web.sh)..."
     "$PROJECT_ROOT/scripts/build-web.sh" || { echo "[ERROR] frontend build failed"; exit 1; }
@@ -90,17 +75,11 @@ if [ "$BUILD_FRONTEND" = "1" ]; then
     echo "[OK] frontend built"
 fi
 
-if [ "$BUILD_GO" = "1" ]; then
-    echo "[..] building Go PXE engine..."
-    "$PYTHON" tools_pxe/build_netboot.py || { echo "[ERROR] Go build failed"; exit 1; }
-    echo "[OK] Go PXE engine built"
-fi
-
-# ---------- 5. Stop anything already running ----------
+# ---------- 4. Stop anything already running ----------
 echo "[..] stopping any previous instance..."
 "$SCRIPT_DIR/stop.sh" "$PORT" >/dev/null 2>&1 || true
 
-# ---------- 6. Start ----------
+# ---------- 5. Start ----------
 mkdir -p logs
 export XIBMC_DATA_DIR="${XIBMC_DATA_DIR:-$PROJECT_ROOT/data}"
 

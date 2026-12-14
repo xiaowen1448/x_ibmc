@@ -81,9 +81,9 @@ def test_other_sections_unaffected(temp_db):
     ai = _autoinstall()
     assert ai["source"]["id"] == "ubuntu-server-minimal"
     assert ai["storage"]["layout"]["name"] == "lvm"
-    # 装机完成回呼 / 禁自动更新 / 清 /cdrom fstab / live 环境 mask cdrom.mount /
-    # live 环境 mask snapd.seeded / 关机看门狗 = 6 条；再加最后的 install.log
-    assert len(ai["late-commands"]) == 7
+    # 禁自动更新 / 清 /cdrom fstab / live 环境 mask cdrom.mount /
+    # live 环境 mask snapd.seeded / 关机看门狗 = 5 条；再加最后的 install.log
+    assert len(ai["late-commands"]) == 6
     assert any("snapd.seeded" in c for c in ai["late-commands"])
 
 
@@ -249,6 +249,8 @@ def test_early_commands_scripts_are_valid_shell(temp_db, extra, tmp_path):
     sh = shutil.which("sh") or shutil.which("bash")
     if not sh:
         pytest.skip("环境没有 sh/bash，跳过 shell 语法校验")
+    if "system32" in sh.lower() and sh.lower().endswith("bash.exe"):
+        pytest.skip("WSL bash 无法直接校验 Windows 路径，跳过")
 
     ai = _autoinstall(**extra)
     cmds = ai.get("early-commands") or []
@@ -256,7 +258,10 @@ def test_early_commands_scripts_are_valid_shell(temp_db, extra, tmp_path):
     for idx, script in enumerate(cmds, 1):
         f = tmp_path / f"early_{idx}.sh"
         f.write_text(script, encoding="utf-8")
-        r = subprocess.run([sh, "-n", str(f)], capture_output=True, text=True)
+        r = subprocess.run(
+            [sh, "-n", str(f)], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
         assert r.returncode == 0, (
             f"第 {idx} 段 early-commands 不是合法 shell（{sh} -n 退出码 "
             f"{r.returncode}）：{(r.stderr or r.stdout).strip()}\n"

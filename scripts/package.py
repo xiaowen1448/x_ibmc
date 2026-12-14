@@ -5,7 +5,6 @@
 
     python scripts/package.py                 # 打成当前平台的分发包
     python scripts/package.py --build-web     # 先重新构建前端 SPA
-    python scripts/package.py --build-go      # 先重新构建 Go PXE 引擎
     python scripts/package.py --with-tools    # 一并打包 tools_* 运维脚本
     python scripts/package.py --skip-zip      # 只生成目录，不压缩
 
@@ -16,14 +15,12 @@
     ├── run.bat / run.sh / stop.*    启动 / 停止
     ├── xibmc/                       Python 包
     ├── web-xibmc/dist/              新版控制台 SPA 产物
-    ├── _netboot_ref/bin/netboot*    Go PXE 引擎（可选）
-    ├── tools_pxe/                   PXE 构建与诊断脚本
     ├── requirements*.txt            依赖清单
     └── README-部署.txt              使用说明
 
 设计取舍：
 - **不打成单文件 exe**。单文件 exe 每次启动要解包到临时目录、体积大、
-  前端/Go 引擎换了要重新打包；目录分发包可以只换一个文件、也能直接
+前端换了要重新打包；目录分发包可以只换一个文件、也能直接
   ``pip install -e`` 调试。目标机只要有 Python 3.10+ 即可。
 - 依赖用 ``pip install -r requirements.txt``，目标机需要能访问 PyPI
   （或配好国内源）。要完全离线可先 ``pip download`` 到 wheels/ 目录，
@@ -46,13 +43,10 @@ OUT_DIR = ROOT / "dist-package"
 
 # 必须随包分发的 Python 侧内容（目录名 → 是否需要存在）
 PY_DIRS = ["xibmc"]
-# tools_pxe 里的构建/获取脚本（build_netboot / fetch_netbootxyz）要随包分发
-REQUIRED_TOOL_DIRS = ["tools_pxe"]
 OPTIONAL_TOOL_DIRS = ["tools_remote", "tools_system"]
 # 可选内容：存在才打进去
 OPTIONAL_DIRS = [
     ("web-xibmc/dist", "新版控制台 SPA 产物"),
-    ("_netboot_ref/bin", "Go PXE 引擎"),
 ]
 FILES = ["requirements.txt", "requirements-optional.txt", ".env.example",
          "pytest.ini", "README.md"]
@@ -151,15 +145,6 @@ def build_frontend() -> None:
     run([npm, "run", "build"], cwd=ROOT / "web-xibmc")
 
 
-def build_go() -> None:
-    go = shutil.which("go")
-    script = ROOT / "tools_pxe" / "build_netboot.py"
-    if not go or not script.is_file():
-        print("[WARN] 未找到 Go 或构建脚本，跳过 Go 引擎构建")
-        return
-    run([sys.executable, str(script)])
-
-
 def ignore(_dir: str, names: list[str]) -> set[str]:
     skipped = set(SKIP_DIR_NAMES)
     for name in names:
@@ -179,7 +164,7 @@ def stage(target: Path, with_tools: bool) -> list[str]:
     """把运行所需内容铺进分发包目录，返回打包清单文本。"""
     manifest: list[str] = []
 
-    for name in PY_DIRS + REQUIRED_TOOL_DIRS:
+    for name in PY_DIRS:
         count = copy_tree(ROOT / name, target / name)
         manifest.append(f"{name + '/':<24} {count} 个文件")
 
@@ -238,9 +223,8 @@ def zip_dir(folder: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description="x_ibmc 分发包打包")
     parser.add_argument("--build-web", action="store_true", help="先构建前端 SPA")
-    parser.add_argument("--build-go", action="store_true", help="先构建 Go PXE 引擎")
     parser.add_argument("--with-tools", action="store_true",
-                        help="一并打包 tools_* 运维脚本（默认只带 tools_pxe）")
+                        help="一并打包 tools_* 运维脚本")
     parser.add_argument("--skip-zip", action="store_true", help="只生成目录，不压缩")
     parser.add_argument("--output", default="", help="输出目录（默认 dist-package）")
     args = parser.parse_args()
@@ -258,8 +242,6 @@ def main() -> int:
         build_frontend()
     else:
         build_frontend()          # 产物不存在时会自动构建/提示
-    if args.build_go:
-        build_go()
 
     out_root = Path(args.output).resolve() if args.output else OUT_DIR
     out_root.mkdir(parents=True, exist_ok=True)

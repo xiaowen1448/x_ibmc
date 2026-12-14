@@ -9,7 +9,6 @@ import { Modal, message } from 'ant-design-vue';
 import {
   batchProvisionApi,
   createCollectTaskApi,
-  createPxeInstallTaskApi,
   createRaidTaskApi,
   listImagesApi,
   listOsCatalogApi,
@@ -22,7 +21,7 @@ const open = defineModel<boolean>('open', { default: false });
 const props = defineProps<{ bmcs: BmcItem[] }>();
 const emit = defineEmits<{ created: [] }>();
 
-type Kind = 'collect' | 'provision' | 'pxe_install' | 'raid';
+type Kind = 'collect' | 'provision' | 'raid';
 
 const kind = ref<Kind>('provision');
 const osGroups = ref<{ label: string; options: { label: string; value: string }[] }[]>([]);
@@ -46,7 +45,6 @@ function baseSchema(): VbenFormSchema[] {
           { label: '装机 provision', value: 'provision' },
           { label: '配置 RAID raid', value: 'raid' },
           { label: '获取机器配置 collect', value: 'collect' },
-          { label: 'PXE安装 pxe_install', value: 'pxe_install' },
         ],
         onChange: (value: string) => {
           kind.value = value as Kind;
@@ -62,10 +60,6 @@ function baseSchema(): VbenFormSchema[] {
         mode: 'multiple',
         options: bmcOptions.value,
         placeholder: '可多选',
-      },
-      dependencies: {
-        show: () => kind.value !== 'pxe_install',
-        triggerFields: ['kind'],
       },
     },
   ];
@@ -140,26 +134,6 @@ function kindSchema(): VbenFormSchema[] {
           },
         },
       ];
-    case 'pxe_install':
-      return [
-        {
-          component: 'Select',
-          fieldName: 'iso_name',
-          label: 'ISO 镜像',
-          componentProps: {
-            options: images.value.map((n) => ({ label: n, value: n })),
-            showSearch: true,
-          },
-        },
-        { component: 'Input', fieldName: 'kernel', label: 'Kernel 路径', rules: 'required' },
-        { component: 'Input', fieldName: 'initrd', label: 'Initrd 路径', rules: 'required' },
-        {
-          component: 'Input',
-          fieldName: 'append',
-          label: '内核附加参数',
-          componentProps: { placeholder: 'inst.repo=…' },
-        },
-      ];
     default:
       return [];
   }
@@ -195,14 +169,6 @@ const [Form, formApi] = useVbenForm({
         break;
       case 'collect':
         await createCollectTaskApi({ bmc_ids: values.bmc_ids ?? [] });
-        break;
-      case 'pxe_install':
-        await createPxeInstallTaskApi({
-          iso_name: values.iso_name,
-          kernel: values.kernel,
-          initrd: values.initrd,
-          append: values.append ?? '',
-        });
         break;
     }
     message.success('任务已创建');

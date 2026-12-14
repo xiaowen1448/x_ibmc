@@ -21,14 +21,12 @@ import {
 import {
   createInstallPlanApi,
   deleteInstallPlanApi,
-  listExtractedImagesApi,
   listInstallPlansApi,
   listIsosApi,
   setDefaultInstallPlanApi,
   updateInstallPlanApi,
   type InstallPlan,
-  type PxeIsoItem,
-  type PxeImageVersion,
+  type IsoRecordItem,
 } from '#/api';
 
 import PartitionEditor, {
@@ -96,8 +94,7 @@ const editing = ref(false);
 /** 列表加载失败时的常驻提示；空表格会被误读成「方案丢了」，必须可区分 */
 const loadError = ref('');
 
-const images = ref<PxeImageVersion[]>([]);
-const isos = ref<PxeIsoItem[]>([]);
+const isos = ref<IsoRecordItem[]>([]);
 
 const partition = reactive<PartitionModel>({
   auto: true,
@@ -140,19 +137,15 @@ const form = ref<Form>(emptyForm());
 const partitionRef = ref<InstanceType<typeof PartitionEditor>>();
 const raidRef = ref<InstanceType<typeof RaidPreForm>>();
 
-/** 已解压镜像 + ISO 目录里出现过的 os_type，用于给「适用系统」加数据提示 */
+/** ISO 目录里出现过的 os_type，用于给「适用系统」加数据提示 */
 const knownOsTypes = computed(() => {
   const set = new Set<string>();
-  for (const img of images.value) if (img.os_type) set.add(img.os_type);
   for (const iso of isos.value) if (iso.os_family) set.add(iso.os_family);
   return [...set].sort();
 });
 
 const versionOptions = computed(() => {
   const set = new Set<string>();
-  for (const img of images.value) {
-    if (img.os_type === form.value.os_type && img.version) set.add(img.version);
-  }
   for (const iso of isos.value) {
     if (iso.os_family === form.value.os_type && iso.version) set.add(iso.version);
   }
@@ -162,10 +155,9 @@ const versionOptions = computed(() => {
   ];
 });
 
-/** 安装脚本预览用的「目标镜像」选项：取已解压镜像的 os_type */
+/** 安装脚本预览用的「目标镜像」选项 */
 const scriptOsOptions = computed(() => {
   const seen = new Set<string>();
-  for (const img of images.value) if (img.os_type) seen.add(img.os_type);
   for (const iso of isos.value) if (iso.os_family) seen.add(iso.os_family);
   return [...seen].sort().map((v) => ({ label: v, value: v }));
 });
@@ -197,15 +189,13 @@ async function load() {
   loading.value = true;
   loadError.value = '';
   try {
-    const [planRes, imgRes, isoRes] = await Promise.all([
+    const [planRes, isoRes] = await Promise.all([
       listInstallPlansApi(),
-      listExtractedImagesApi(),
       listIsosApi(),
     ]);
     plans.value = planRes.items ?? [];
     bindings.value = planRes.bindings ?? {};
-    images.value = (imgRes.images ?? []) as PxeImageVersion[];
-    isos.value = (isoRes.items ?? []) as PxeIsoItem[];
+    isos.value = (isoRes.items ?? []) as IsoRecordItem[];
   } catch {
     // 拦截器的 toast 6 秒后会消失，之后只剩空表格，会被读成「方案没保存」。
     // 这里留一条常驻错误，让「加载失败」和「确实没有方案」可区分。
@@ -352,7 +342,7 @@ onMounted(load);
       type="info"
       show-icon
       message="方案按「系统镜像版本」组织：一条方案声明适用的 os_type（+ 可选版本），装机时自动选用。"
-      description="选用顺序：PXE 服务页「镜像版本选择」里绑定的方案 → 版本精确匹配 → 该系统通用方案 → 默认方案 → 全局默认值。都没配到时退回全局默认值，行为与以前一致。"
+      description="选用顺序：显式绑定的方案 → 版本精确匹配 → 该系统通用方案 → 默认方案 → 全局默认值。"
     />
 
     <Alert
@@ -408,7 +398,7 @@ onMounted(load);
     </div>
 
     <div v-if="bindings && bindingCount()" class="mt-2 text-xs text-gray-500">
-      已在「PXE 服务 → 镜像版本选择」里绑定 {{ bindingCount() }} 个系统的方案。
+      已绑定 {{ bindingCount() }} 个系统的方案。
     </div>
 
     <!-- ---------------- 方案编辑器（子窗体） ---------------- -->

@@ -338,8 +338,7 @@ def account_creds(scope: str = "ibmc", vendor: str = "") -> list[tuple[str, str]
 #   1) 请求显式传入 → 用请求值
 #   2) 否则用「默认密码」页配置的操作系统密码
 #   3) 都没有 → 出厂兜底 DEFAULT_OS_PASSWORD（保持历史行为）
-# 与 pxe_local.profiles 的全局装机默认值同源：profiles 存的是 PXE 装机档案，
-# 这里存的是凭据页维护的系统级密码，取值时以凭据页为准、profiles 兜底。
+# 取值时以凭据页维护的系统级密码为准。
 
 def get_os_password() -> str:
     """返回操作系统（装机）默认密码明文；未配置时返回空串。"""
@@ -365,20 +364,13 @@ def save_os_password(password: str | None) -> str:
 def resolve_os_password(explicit: str = "") -> str:
     """解析装机实际使用的操作系统密码。
 
-    优先级：显式传入 → 凭据页配置 → PXE 装机档案默认值 → 出厂兜底。
+    优先级：显式传入 → 凭据页配置 → 出厂兜底。
     """
     if explicit:
         return explicit
     configured = get_os_password()
     if configured:
         return configured
-    try:
-        from .pxe_local import profiles
-        archived = profiles.defaults().get("admin_password") or ""
-        if archived:
-            return archived
-    except Exception:  # noqa: BLE001 - profiles 不可用时不该阻断装机
-        pass
     return DEFAULT_OS_PASSWORD
 
 

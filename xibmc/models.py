@@ -158,7 +158,7 @@ class ProvisionRequest(BaseModel):
     network: Optional[dict] = None
     auto_cleanup: bool = False              # 安装完成后是否自动清理（卸载ISO、恢复硬盘启动）
     cleanup_delay: int = 1800               # 清理延迟时间（秒），默认30分钟
-    boot_method: str = "cd"                 # 引导方式: cd (虚拟光驱) 或 pxe (网络引导)
+    boot_method: str = "cd"                 # 引导方式: cd 虚拟光驱
     admin_password: Optional[str] = None  # 管理员密码（用于无人值守安装）；留空则用系统级默认密码
     partition: Optional[dict] = None        # 分区配置
     timezone: str = "Asia/Shanghai"         # 时区
@@ -252,43 +252,6 @@ class TaskOut(BaseModel):
     result: Optional[dict] = None
     created_at: str
     updated_at: str
-
-
-class ThreeStageInstallRequest(BaseModel):
-    """三阶段安装请求：PXE 预启动环境 + RAID 配置 + 无人值守安装"""
-    bmc_ids: list[str]
-    hostname: str
-    os_id: str
-    
-    # 预启动环境配置
-    pe_iso_name: str = "linux_pe.iso"
-    pe_kernel: str = "vmlinuz"
-    pe_initrd: str = "initrd.img"
-    pe_append: str = "root=live:CDLABEL=LINUX_PE"
-    pe_timeout: int = 600  # 预启动环境执行超时时间（秒）
-    
-    # RAID 配置
-    raid_config: dict = {
-        "level": "5",
-        "drives": ["0:0", "0:1", "0:2"],
-        "volume_name": "RAID_Volume",
-        "jbod_mode": False,
-    }
-    wait_for_raid_init: bool = True
-    
-    # 操作系统安装配置
-    iso_name: Optional[str] = None
-    iso_url: Optional[str] = None
-    iso_path: Optional[str] = None
-    admin_password: Optional[str] = None  # 留空则用「默认密码」页配置的系统级密码
-    network: Optional[dict] = None
-    partition: Optional[dict] = None
-    timezone: str = "Asia/Shanghai"
-    extra_params: Optional[dict] = None
-    
-    # 安装后清理
-    auto_cleanup: bool = False
-    cleanup_delay: int = 1800
 
 
 # --------------------------- 资产库（镜像/驱动/工具） ---------------------------

@@ -157,7 +157,7 @@ onMounted(async () => {
 
 <template>
   <Page
-    description="独立 DHCP 服务，为客户端网卡分配 IP。与 PXE 服务配置、租约和生命周期分离，同一网卡会进行冲突拦截。"
+    description="独立 DHCP 服务，为客户端网卡分配 IP，支持地址池、租约与静态绑定。"
     title="DHCP 服务"
   >
     <template #extra>
@@ -171,7 +171,7 @@ onMounted(async () => {
 
     <Alert
       class="mb-4"
-      message="同一广播域只应有一个地址发放 DHCP。若 PXE 已在同一网卡运行，本服务会拒绝启动；可更换网卡或先停止 PXE。"
+      message="同一广播域只应有一个地址发放 DHCP，启动前请确认没有其它 DHCP 服务占用该网卡。"
       type="warning"
       show-icon
     />

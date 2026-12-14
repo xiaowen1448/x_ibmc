@@ -48,7 +48,6 @@ for conn in psutil.net_connections(kind="inet"):
         pass
 PY
 fi
-pkill -f '_netboot_ref/bin/netboot' 2>/dev/null && STOPPED=1
 
 if [ "$STOPPED" = "1" ]; then echo "[OK] 已停止"; else echo "[--] 没有在运行的实例"; fi
 exit 0

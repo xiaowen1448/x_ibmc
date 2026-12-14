@@ -18,7 +18,7 @@ from typing import Any
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 
-from ... import config, credentials, discovery, pxe as pxe_svc, registry, storage, unattended, preos
+from ... import config, credentials, discovery, media as media_svc, registry, storage, unattended, preos
 from ...catalog import OS_CATALOG, by_family, family_list, get_model, model_list
 
 router = APIRouter()
@@ -88,10 +88,10 @@ async def os_catalog() -> dict[str, Any]:
 
 @router.get("/images")
 async def list_images() -> dict[str, Any]:
-    """列出 ISO 目录下可用的镜像文件（目录可在 PXE 配置页设置）。"""
-    isos = pxe_svc.list_isos()
+    """列出 ISO 目录下可用的镜像文件（目录可在媒体配置页设置）。"""
+    isos = media_svc.list_isos()
     return {
-        "dir": str(pxe_svc.iso_dir()),
+        "dir": str(media_svc.iso_dir()),
         "count": len(isos),
         "images": [{"name": i["name"], "size_gb": i["size_gb"], "path": i.get("path", "")} for i in isos],
     }
@@ -105,7 +105,7 @@ async def list_local_images(search_paths: str = "") -> dict[str, Any]:
         search_paths: 搜索路径列表（逗号分隔），默认为常见位置
     """
     paths = [p.strip() for p in search_paths.split(",") if p.strip()] if search_paths else None
-    isos = pxe_svc.list_local_isos(paths)
+    isos = media_svc.list_local_isos(paths)
     return {
         "count": len(isos),
         "images": isos,
@@ -125,7 +125,7 @@ async def copy_local_image(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="必须提供 local_path 参数")
     
     try:
-        result = pxe_svc.copy_local_iso_to_service(local_path)
+        result = media_svc.copy_local_iso_to_service(local_path)
         return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -133,27 +133,27 @@ async def copy_local_image(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"复制失败：{exc}") from exc
 
 
-# ------------------------------ PXE / 系统配置 ------------------------------
+# ------------------------------ 媒体 / 系统配置 ------------------------------
 
-@router.get("/settings/pxe")
-async def get_pxe_settings() -> dict[str, Any]:
-    """获取 PXE 配置：ISO 目录、媒体基础 URL、可用镜像列表。"""
+@router.get("/settings/media")
+async def get_media_settings() -> dict[str, Any]:
+    """获取媒体配置：ISO 目录、基础 URL、可用镜像列表。"""
     return {
-        "iso_dir": str(pxe_svc.iso_dir()),
-        "media_base_url": pxe_svc.media_base_url(),
+        "iso_dir": str(media_svc.iso_dir()),
+        "media_base_url": media_svc.media_base_url(),
         "default_iso_dir": str(config.ISO_DIR),
-        "images": pxe_svc.list_isos(),
+        "images": media_svc.list_isos(),
     }
 
 
-@router.put("/settings/pxe")
-async def set_pxe_settings(payload: dict[str, Any]) -> dict[str, Any]:
-    """保存 PXE 配置（ISO 目录、媒体基础 URL）。"""
+@router.put("/settings/media")
+async def set_media_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    """保存媒体配置（ISO 目录、基础 URL）。"""
     if "iso_dir" in payload:
-        storage.set_setting(pxe_svc.SET_ISO_DIR, str(payload.get("iso_dir") or ""))
+        storage.set_setting(media_svc.SET_ISO_DIR, str(payload.get("iso_dir") or ""))
     if "media_base_url" in payload:
-        storage.set_setting(pxe_svc.SET_MEDIA_BASE_URL, str(payload.get("media_base_url") or ""))
-    return {"ok": True, **(await get_pxe_settings())}
+        storage.set_setting(media_svc.SET_MEDIA_BASE_URL, str(payload.get("media_base_url") or ""))
+    return {"ok": True, **(await get_media_settings())}
 
 
 # ------------------------------ 默认凭据配置 ------------------------------
@@ -789,29 +789,6 @@ async def create_boot_script(payload: dict[str, Any]) -> dict[str, Any]:
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"创建引导脚本失败：{exc}") from exc
-
-
-@router.post("/preos/pxe-config")
-async def create_pxe_config(payload: dict[str, Any]) -> dict[str, Any]:
-    """创建 PXE 配置。
-    
-    Request Body:
-        kernel: 内核路径
-        initrd: initrd 路径
-        append: 内核参数
-    """
-    try:
-        result = preos.generate_pxe_preos_config(
-            kernel=payload.get("kernel", "vmlinuz"),
-            initrd=payload.get("initrd", "initrd.img"),
-            append=payload.get("append", ""),
-        )
-        return {
-            "config_path": result["config_path"],
-            "config_content": result["config_content"],
-        }
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"创建 PXE 配置失败：{exc}") from exc
 
 
 @router.post("/unattended/configs")

@@ -17,45 +17,8 @@ from .routes import media_router, router
 _NO_CACHE_SUFFIXES = (".html", ".css", ".js")
 
 
-def _restore_local_pxe() -> None:
-    """按 settings 里的开关恢复本机 PXE 服务。
-
-    上次运行中已启用（pxe_local.enabled=1）时，进程重启后应自动拉起，
-    否则运维重启服务就得再去页面手动点一次「启动」，
-    而这期间正在装机/引导的客户端会直接失败。
-    后端可能是本机自包含（local）或 Go 引擎（go），由 settings 的
-    ``pxe_local.backend`` 决定；远程 SSH 后端不在此恢复（需要时手工连）。
-    恢复失败只记录到服务日志，不阻断控制台启动。
-    """
-    try:
-        from ..pxe_local import backend as pxe_backend
-        from ..pxe_local.service import get_config
-        if not get_config().get("enabled"):
-            return
-        engine = pxe_backend.select_backend()
-        if engine.running:
-            return
-        kind = engine.kind
-        result = engine.start()
-        mgr_log = getattr(engine, "_log", None)
-        if callable(mgr_log):
-            mgr_log(
-                "info" if result.get("ok") else "error",
-                f"应用启动时自动恢复 PXE 服务（{kind}）：{result.get('message', '')}",
-            )
-        else:
-            import logging
-            logging.getLogger("xibmc").info(
-                "自动恢复 PXE 服务（%s）：%s", kind, result.get("message", "")
-            )
-    except Exception as exc:  # noqa: BLE001 - 恢复失败不应拖垮整个控制台
-        import logging
-        logging.getLogger("xibmc").warning("自动恢复本机 PXE 服务失败：%s", exc)
-
-
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    _restore_local_pxe()
     # 日志拉取执行器：进程重启时把中断的任务复位为失败，避免前端永远转圈
     try:
         from ..logpull import start as start_logpull

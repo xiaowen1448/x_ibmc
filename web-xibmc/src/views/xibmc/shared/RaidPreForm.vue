@@ -3,7 +3,7 @@ import { ref } from 'vue';
 
 import { Button, Input, Select, message } from 'ant-design-vue';
 
-import { previewPlanRaidApi, previewRaidScriptApi } from '#/api';
+import { previewPlanRaidApi, previewRaidScriptApi } from '#/api/core/installPlans';
 
 /**
  * RAID %pre 表单 + 预览（装机方案用）。

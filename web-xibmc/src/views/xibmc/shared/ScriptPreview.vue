@@ -71,7 +71,7 @@ async function run(action: 'preview' | 'save') {
     }
     const res = await saveInstallScriptApi(buildBody());
     message.success(res.message ?? `已写入 ${res.filename ?? ''}`);
-    await downloadFile(`/pxe/unattended/${res.filename}`, {
+    await downloadFile(`/api/unattended/${res.filename}`, {
       filename: res.filename ?? 'install-script.txt',
     });
   } catch (error) {

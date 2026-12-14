@@ -443,28 +443,3 @@ def test_no_username_keeps_root_only():
         os_id="centos-7.9", hostname="node1", admin_password="Admin@123",
         persist=False)
     assert "user --name" not in ks["config_content"]
-
-
-# ------------------------- 磁盘上现成的种子文件也不能是坏结构 -------------------------
-
-def test_repo_unattended_seeds_are_well_formed():
-    """无人值守目录里的 autoinstall 种子，storage.config 必须是列表。
-
-    现场教训：``ubuntu-24.04-user-data`` 曾把每个分区的键平铺在同一层级，
-    YAML 解析成字典，subiquity 报
-    ``apply_autoinstall_config: string indices must be integers``
-    并掉进调试 shell（PXE 引导 Ubuntu Server 24.04 后没有自动安装）。
-    """
-    from xibmc.pxe_local import service
-    from xibmc.pxe_local.menu_template import _seed_structure_error
-
-    if not service.UNATTENDED_ROOT.is_dir():
-        pytest.skip("本地没有无人值守目录")
-    checked = 0
-    for path in sorted(service.UNATTENDED_ROOT.iterdir()):
-        if not path.is_file() or "user-data" not in path.name:
-            continue
-        checked += 1
-        assert not _seed_structure_error(path.name), path.name
-    if not checked:
-        pytest.skip("没有 autoinstall 种子文件")

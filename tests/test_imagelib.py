@@ -19,7 +19,7 @@ if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 from xibmc import imagelib, storage                      # noqa: E402
-from xibmc import pxe as pxe_svc                         # noqa: E402
+from xibmc import media as media_svc                     # noqa: E402
 from xibmc.api.app import create_app                     # noqa: E402
 
 
@@ -42,7 +42,7 @@ def image_dir(tmp_path, monkeypatch, temp_db):
     """
     root = tmp_path / "iso"
     root.mkdir()
-    monkeypatch.setattr(pxe_svc, "iso_dir", lambda: root)
+    monkeypatch.setattr(media_svc, "iso_dir", lambda: root)
     # 下载管理器是进程级单例，每个用例都重置
     monkeypatch.setattr(imagelib, "_manager", imagelib.DownloadManager())
     return root
@@ -75,10 +75,10 @@ def test_image_dir_setting_roundtrip(temp_db, tmp_path, monkeypatch):
     target = tmp_path / "custom-iso"
     saved = imagelib.set_image_dir(str(target))
     assert saved == target and target.is_dir()
-    assert pxe_svc.iso_dir() == target
+    assert media_svc.iso_dir() == target
     # 空串 = 恢复默认
     imagelib.set_image_dir("")
-    assert pxe_svc.iso_dir() == pxe_svc.config.ISO_DIR
+    assert media_svc.iso_dir() == media_svc.config.ISO_DIR
 
 
 def test_image_dir_rejects_unusable_path(temp_db, tmp_path):
@@ -101,7 +101,7 @@ def test_list_dir_files_marks_unregistered(temp_db, image_dir):
     assert files[0]["registered"] is False
     assert files[0]["size"] == 2048
 
-    from xibmc.pxe_local import iso_catalog
+    from xibmc.imaging import iso_catalog
     iso_catalog.ISOCatalog().register_iso("ubuntu-24.04-live-server-amd64.iso")
     again = imagelib.list_dir_files()[0]
     assert again["registered"] is True
@@ -121,7 +121,7 @@ def test_dir_api(temp_db, image_dir, client):
     other = image_dir.parent / "other-iso"
     put = client.put("/api/image-lib/dir", json={"iso_dir": str(other)}).json()
     assert put["ok"]
-    assert storage.get_setting(pxe_svc.SET_ISO_DIR, "") == str(other)
+    assert storage.get_setting(media_svc.SET_ISO_DIR, "") == str(other)
     client.put("/api/image-lib/dir", json={"iso_dir": ""})
 
 
@@ -287,9 +287,9 @@ def test_copy_local_rejects_escape(image_dir, client, tmp_path):
 def test_settings_roundtrip_via_api(image_dir, client):
     """目录设置与 PXE 配置页共用同一个 settings 键。"""
     other = image_dir.parent / "shared-iso"
-    res = client.put("/api/settings/pxe", json={"iso_dir": str(other)}).json()
-    assert storage.get_setting(pxe_svc.SET_ISO_DIR, "") == str(other)
-    assert res["default_iso_dir"] == str(pxe_svc.config.ISO_DIR)
+    res = client.put("/api/settings/media", json={"iso_dir": str(other)}).json()
+    assert storage.get_setting(media_svc.SET_ISO_DIR, "") == str(other)
+    assert res["default_iso_dir"] == str(media_svc.config.ISO_DIR)
     # 恢复，避免影响其它用例
-    client.put("/api/settings/pxe", json={"iso_dir": ""})
-    assert storage.get_setting(pxe_svc.SET_ISO_DIR, "") == ""
+    client.put("/api/settings/media", json={"iso_dir": ""})
+    assert storage.get_setting(media_svc.SET_ISO_DIR, "") == ""

@@ -50,8 +50,6 @@ const KIND_LABELS: Record<string, string> = {
   media: '虚拟媒体',
   bios: 'BIOS',
   firmware: '固件',
-  three_stage_install: '三阶段安装',
-  pxe_provision: 'PXE 装机',
   opengauss_install: 'openGauss 安装',
 };
 

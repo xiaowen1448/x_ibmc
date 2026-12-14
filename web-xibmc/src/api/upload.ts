@@ -2,10 +2,8 @@
  * 文件上传助手。
  *
  * x_ibmc 有三类上传，路径前缀不同：
- * - `/api/media/iso/upload`：ISO 上传（旧前端 catalog.js 用的是根路径 `/media/iso/upload`，
- *   与 pxe-local.js 的 `/api/media/iso/upload` 不一致；两者后端都注册了，这里统一走 /api）；
- * - `/api/pxe-local/files/{role}`：安装源文件（images / unattended / soft）；
- * - `/api/pxe-local/machines/import`：机器档案 Excel/CSV 导入。
+ * - `/media/iso/upload`：ISO 上传；
+ * ISO 上传使用根路径 `/media/iso/upload`。
  */
 
 import { requestClient } from '#/api/request';
@@ -50,17 +48,9 @@ export async function uploadIso(
   return uploadFile('/media/iso/upload', file, { onProgress });
 }
 
-export async function uploadPxeFile(
-  role: 'images' | 'unattended' | 'soft',
+export async function uploadImageFile(
   file: File,
   onProgress?: (percent: number) => void,
 ): Promise<any> {
-  return uploadFile(`/pxe-local/files/${role}`, file, { onProgress });
-}
-
-export async function importMachines(
-  file: File,
-  onProgress?: (percent: number) => void,
-): Promise<any> {
-  return uploadFile('/pxe-local/machines/import', file, { onProgress });
+  return uploadFile('/media/iso/upload', file, { onProgress });
 }

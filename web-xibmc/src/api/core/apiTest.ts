@@ -108,19 +108,6 @@ export async function testBootOrderApi(data: any): Promise<any> {
   return requestClient.post('/test/boot-order', data);
 }
 
-export async function testBootOrderSetApi(
-  data: any): Promise<any> {
-  return requestClient.post('/test/boot-order-set', data);
-}
-
 export async function testScreenshotApi(data: any): Promise<any> {
   return requestClient.post('/test/screenshot', data);
-}
-
-export async function getTestPxeStatusApi(): Promise<any> {
-  return requestClient.get('/test/pxe/status');
-}
-
-export async function generateTestPxeApi(data: any): Promise<any> {
-  return requestClient.post('/test/pxe/generate', data);
 }

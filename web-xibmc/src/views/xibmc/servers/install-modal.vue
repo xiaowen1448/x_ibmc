@@ -71,7 +71,6 @@ const [Form, formApi] = useVbenForm({
       componentProps: {
         options: [
           { label: '虚拟光驱（CD）', value: 'cd' },
-          { label: '网络引导（PXE）', value: 'pxe' },
         ],
       },
     },

@@ -1,7 +1,7 @@
 """镜像库 REST 接口：本地目录配置 / 可用镜像 / 联网下载 / 手动下载。
 
 挂 ``/api`` 前缀。目录设置与「PXE 服务 → 镜像分发配置」共用同一个 settings
-键，登记与提取复用 pxe_local.iso_catalog，前端页面是 ``/xibmc/images``。
+键，登记复用 imaging.iso_catalog，前端页面是 ``/xibmc/images``。
 """
 
 from __future__ import annotations
@@ -12,11 +12,66 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from ... import imagelib, pxe as pxe_svc
+from ... import imagelib, media as media_svc
+from ...imaging import eiso, iso_catalog
 
 log = logging.getLogger("xibmc.api.routes.imagelib")
 
 router = APIRouter()
+
+
+@router.get("/image-lib/isos")
+async def list_isos() -> dict[str, Any]:
+    return {"ok": True, "items": [record.to_dict() for record in iso_catalog.ISOCatalog().list_isos()]}
+
+
+@router.post("/image-lib/isos/scan")
+async def scan_isos() -> dict[str, Any]:
+    added = iso_catalog.ISOCatalog().scan_directory()
+    eiso.reset_index()
+    return {"ok": True, "added": len(added), "items": [record.to_dict() for record in added]}
+
+
+@router.post("/image-lib/isos/import")
+async def import_iso(payload: dict[str, Any]) -> dict[str, Any]:
+    catalog = iso_catalog.ISOCatalog()
+    filename = str((payload or {}).get("filename") or "").strip()
+    if not filename:
+        raise HTTPException(status_code=400, detail="缺少 filename")
+    try:
+        record = catalog.register_iso(filename)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    eiso.reset_index()
+    return {"ok": True, "item": record.to_dict()}
+
+
+@router.post("/image-lib/isos/{iso_id}/import")
+async def reimport_iso(iso_id: int) -> dict[str, Any]:
+    try:
+        record = iso_catalog.ISOCatalog().import_iso(iso_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    eiso.reset_index()
+    return {"ok": True, "item": record.to_dict()}
+
+
+@router.delete("/image-lib/isos/{iso_id}")
+async def delete_iso(iso_id: int, delete_file: bool = False) -> dict[str, Any]:
+    catalog = iso_catalog.ISOCatalog()
+    record = catalog.get(iso_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"ISO 不存在：{iso_id}")
+    if delete_file:
+        target = (media_svc.iso_dir() / record.filename).resolve()
+        try:
+            target.relative_to(media_svc.iso_dir().resolve())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="非法镜像路径") from exc
+        target.unlink(missing_ok=True)
+    catalog.delete_iso(iso_id, cleanup_files=False)
+    eiso.reset_index()
+    return {"ok": True, "deleted": iso_id}
 
 
 @router.get("/image-lib/sources")
@@ -33,8 +88,8 @@ async def read_image_dir() -> dict[str, Any]:
     return {
         "ok": True,
         "dir": str(directory),
-        "default_dir": str(pxe_svc.config.ISO_DIR),
-        "media_base_url": pxe_svc.media_base_url(),
+        "default_dir": str(media_svc.config.ISO_DIR),
+        "media_base_url": media_svc.media_base_url(),
         "count": len(files),
         "total_size": sum(f["size"] for f in files),
         "files": files,

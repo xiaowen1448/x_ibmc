@@ -21,6 +21,9 @@ from string import Template
 from . import config, storage
 from .passhash import hash_password as _hash_password
 
+UNATTENDED_ROOT = config.DATA_DIR / "unattended"
+UNATTENDED_ROOT.mkdir(parents=True, exist_ok=True)
+
 # 无人值守配置存储目录
 UNATTENDED_DIR = config.DATA_DIR / "unattended"
 UNATTENDED_DIR.mkdir(parents=True, exist_ok=True)
@@ -476,13 +479,8 @@ def _default_base_url(target_ip: str = "") -> str:
     地址（可能是 WiFi / 办公网），PXE 客户端路由不到，回呼会带着
     ``|| true`` 静默失败，控制台永远等不到"已装机"。
     """
-    try:
-        from .pxe_local import service as pxe_service
-        base = str(pxe_service.get_config().get("media_base_url") or "").strip()
-        if base:
-            return base.rstrip("/")
-    except Exception:  # noqa: BLE001 - PXE 配置读不到就按老逻辑推断
-        pass
+    from .media import media_base_url
+    return media_base_url()
     from .orchestrator import _select_source_ip
     return f"http://{_select_source_ip(target_ip)}:{config.PORT}"
 
@@ -859,7 +857,7 @@ def _updates_value(extra: dict[str, Any]) -> str:
 # 「卡在 installing kernel 很久不动」。换环境/换国家时改这里即可。
 #
 # 第一候选固定是**控制台自己的 apt 反向代理**（``<控制台基址>/apt/``，路由见
-# api/routes/local_pxe.py 的 serve_apt_mirror）。原因：PXE 客户端所在的网段
+# 内网安装客户端所在的网段
 # 常常没有外网出口（网关就是控制台，Windows 默认不转发），基础安装能靠
 # ``fallback: offline-install`` 用 ISO 兜底，但 ``packages:`` 里的包必须 apt
 # 联网下载——桌面版的 ubuntu-desktop 不在 live-server ISO 里，客户端出不去网
@@ -914,24 +912,6 @@ def _security_mirror(extra: dict[str, Any], base_url: str = "") -> str:
     """
     raw = str((extra or {}).get("apt_security_mirror") or "").strip()
     return raw or _apt_mirrors(extra, base_url)[0]
-
-
-def _install_done_late_command(hostname: str, base_url: str) -> str:
-    """autoinstall 的装机完成回呼（与 kickstart %post 的回呼一致）。
-
-    带上序列号 POST 到 ``/pxe/install-done``，控制台据此把该机器标记为
-    已装机；``|| true`` 保证回呼失败不影响安装本身。
-    返回值是 **YAML 单引号标量**（内部单引号按 YAML 规则双写）。
-    """
-    base = (base_url or "").rstrip("/") or _default_base_url()
-    cmd = (
-        "curl -s -m 10 -X POST "
-        '-H "X-System-Serial-Number: $(cat /sys/class/dmi/id/product_serial 2>/dev/null)" '
-        '-H "Content-Type: application/json" '
-        f'-d \'{{"status":"installed","hostname":"{hostname}"}}\' '
-        f'"{base}/pxe/install-done" || true'
-    )
-    return "'" + cmd.replace("'", "''") + "'"
 
 
 def _cdrom_fstab_cleanup_command() -> str:
@@ -1377,7 +1357,7 @@ def _generate_autoinstall_config(
     #      几秒种完，安装器直接可用了。
     # 所以桌面由 apt 提供（canonical/autoinstall-desktop 官方示例同款：
     # ``packages: [ubuntu-desktop]``）；控制台 apt 代理（``<基址>/apt/``）已
-    # 缓存 ubuntu-desktop 元包及依赖（data/pxe/apt-cache），内网可装。
+    # 缓存 ubuntu-desktop 元包及依赖，内网可装。
     # ubuntu-restricted-extras 不要列：它会拉 ttf-mscorefonts-installer，
     # 那个包的 postinst 要交互接受 EULA，autoinstall 下直接卡住不动。
     # os_id 只用于判桌面版：函数签名里没有它，用 os_info 的 id 字段代替
@@ -1508,7 +1488,6 @@ def _generate_autoinstall_config(
     username: {username or 'ubuntu'}
     password: "{pw_hash}"
 {wipe_block}  late-commands:
-    - {_install_done_late_command(hostname, base_url)}
     - 'curtin in-target --target=/target -- sh -c "systemctl disable --now unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2>/dev/null; rm -f /etc/apt/apt.conf.d/20auto-upgrades" || true'
     - {_cdrom_fstab_cleanup_command()}
     - {_live_env_cdrom_mask_command()}

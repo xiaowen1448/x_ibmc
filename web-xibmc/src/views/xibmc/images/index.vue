@@ -32,7 +32,7 @@ import {
   type ImageLibFile,
   type ImageSource,
 } from '#/api';
-import { uploadPxeFile } from '#/api/upload';
+import { uploadImageFile } from '#/api/upload';
 
 import { confirmDialog } from '../shared/confirm';
 import CopyText from '../shared/CopyText.vue';
@@ -247,7 +247,7 @@ const copying = ref(false);
 async function uploadIso(file: File) {
   uploadPercent.value = 0;
   try {
-    await uploadPxeFile('images', file, (p) => {
+    await uploadImageFile(file, (p) => {
       uploadPercent.value = p;
     });
     message.success('上传完成');
@@ -311,7 +311,7 @@ onUnmounted(() => {
         class="mb-3"
         type="info"
         show-icon
-        message="镜像目录与「PXE 服务 → 镜像分发配置」共用同一项配置。新文件先「扫描并登记」或行内「登记并导入」——直启架构下登记即就绪，内核与安装源由 eiso 按需读，不需要解包。"
+        message="镜像目录与「配置 → 媒体配置」共用同一项配置。新文件先「扫描并登记」或行内「登记并导入」，登记后即可用于虚拟媒体挂载。"
       />
 
       <div class="mb-3 flex flex-wrap items-center gap-3 text-xs text-gray-500">

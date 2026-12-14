@@ -14,6 +14,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from ... import config, storage
+from ...hardware_import import parse_hardware_workbook
 
 router = APIRouter(prefix="/implementation", tags=["implementation"])
 
@@ -31,8 +32,12 @@ FIELDS = [
 ]
 
 
-def _clean_row(row: dict[str, Any]) -> dict[str, str]:
-    return {key: str(row.get(key) or "").strip() for key, _label in FIELDS}
+def _clean_row(row: dict[str, Any]) -> dict[str, Any]:
+    cleaned = {key: str(row.get(key) or "").strip() for key, _label in FIELDS}
+    hardware = row.get("hardware")
+    if isinstance(hardware, dict) and hardware:
+        cleaned["hardware"] = hardware
+    return cleaned
 
 
 @router.get("/records")
@@ -73,6 +78,31 @@ async def preview_excel(file: UploadFile = File(...)) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="仅支持 .xlsx / .xls 文件")
     raw = await file.read()
     try:
+        hardware = parse_hardware_workbook(raw)
+        if hardware is not None:
+            summary = hardware["summary"]
+            item = {key: "" for key, _label in FIELDS}
+            item.update({
+                "device_model": str(summary.get("model") or ""),
+                "serial_number": str(summary.get("serial") or ""),
+                "implementation_type": "硬件信息导入",
+                "status": "已导入",
+                "notes": hardware.get("title") or "",
+                "hardware": hardware,
+            })
+            return {
+                "ok": True,
+                "headers": ["硬件详情", "CPU明细", "内存条明细", "硬盘明细", "GPU明细", "RAID卡明细", "网卡明细"],
+                "items": [item],
+                "hardware": {
+                    "format": hardware["format"],
+                    "summary": summary,
+                    "sheets": [
+                        {"name": sheet["name"], "count": len(sheet["rows"])}
+                        for sheet in hardware["sheets"]
+                    ],
+                },
+            }
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
         sheet = workbook[workbook.sheetnames[0]]
         rows = list(sheet.iter_rows(values_only=True))

@@ -1,13 +1,12 @@
 # x_ibmc · 批量带外服务器编排与无人值守装机系统
 
-BMC 资产台账 + RAID 配置 + **多系统无人值守装机** + PXE 网络启动 + GPU 驱动安装 + openGauss 数据库安装 + 远端日志拉取。
+BMC 资产台账 + RAID 配置 + **多系统无人值守装机** + GPU 驱动安装 + openGauss 数据库安装 + 远端日志拉取。
 
-一套系统覆盖 Ubuntu / Debian / CentOS / Rocky / AlmaLinux / openEuler / Kylin / Fedora / openSUSE / SLES / VMware ESXi / Windows 的 PXE 引导与自动安装。
+一套系统覆盖 Ubuntu / Debian / CentOS / Rocky / AlmaLinux / openEuler / Kylin / Fedora / openSUSE / SLES / VMware ESXi / Windows 的虚拟媒体安装与自动安装。
 
 - **前端**：`web-xibmc/`（Vue3 + TypeScript + ant-design-vue，基于 vue-vben-admin 的 `@vben/*` 包，源码已并入本项目）
 - **控制台 / 业务 API**：Python 3.10+ / FastAPI
-- **PXE 网络引擎**：Go 1.25+（netboot：DHCP/ProxyDHCP + TFTP + HTTP Boot + SMB）+ Python 自带的 DHCP/TFTP 服务
-- **客户端第一阶段固件**：官方 iPXE 二进制（`boot.ipxe.org`，`pxe_local/bootfiles.py` 在线获取）；netboot.xyz 自家固件与上游菜单集可选落地（`tools_pxe/fetch_netbootxyz.py` → `data/pxe/netbootxyz/`）
+- **独立网络服务**：Python 自带的 DHCP / TFTP 服务
 
 > 目录逐项说明见 [`docs/目录结构.md`](docs/目录结构.md)；使用步骤见 [`docs/使用手册.md`](docs/使用手册.md)。
 
@@ -29,23 +28,18 @@ scripts\start-all.bat
 
 ---
 
-## 首次使用需要先构建两样东西
+## 首次使用需要先构建前端
 
 ```bash
 # 1. 前端界面（web-xibmc SPA，源码就在本项目里）
 scripts\build-web.bat          # Windows
 ./scripts/build-web.sh         # Linux
 
-# 2. Go PXE 引擎（PXE 网络层，可选）
-cd D:/xiaowen_1448/x_ibmc
 python -m pip install -r requirements.txt
-python tools_pxe/build_netboot.py
 ```
 
-> Go 引擎那步可以跳过：缺 Go 二进制则 PXE 只能切到 `local` / `remote` 后端
-> （`local` 后端自带 DHCP/TFTP/eiso，功能完整）。
 > 前端产物 `web-xibmc/dist` 是控制台唯一界面，缺失时启动脚本会报错退出。
-> 懒人模式：`scripts\start-all.bat --build-all` 会把两样都构建再启动。
+> 懒人模式：`scripts\start-all.bat --build-all` 会先构建前端再启动。
 >
 > 前端源码位于 `web-xibmc/`，它通过 `node_modules` 符号链接复用
 > `D:/xiaowen_1448/vue-vben-admin` 的 `@vben/*` 包（该仓库保持原样、不被修改）。
@@ -149,10 +143,8 @@ ISO **登记即就绪**（探测 ISO 内部引导文件带缓存），菜单直�
 | 启动（前台看日志） | `scripts\start-all.bat --foreground` | `./scripts/start-all.sh --foreground` |
 | 停止 | `scripts\stop.bat` | `./scripts/stop.sh` |
 | 重启 | `scripts\restart.bat` | `./scripts/restart.sh` |
-| 快速重启（不动 PXE） | `scripts\restart-quick.bat` | — |
+| 快速重启 | `scripts\restart-quick.bat` | — |
 | 构建前端 | `scripts\build-web.bat` | `./scripts/build-web.sh` |
-| 构建 Go 引擎 | `python tools_pxe\build_netboot.py` | `python3 tools_pxe/build_netboot.py` |
-| 获取 netboot.xyz 产物 | `python tools_pxeetch_netbootxyz.py` | 上游菜单集 + netboot.xyz 固件 → `data/pxe/netbootxyz/` |
 | 跑测试 | `python -m pytest tests/ -q` | 同左 |
 | 前端开发服务器 | `cd web-xibmc && npm run dev`（端口 5666） | 同左 |
 
@@ -173,12 +165,11 @@ scripts\package.bat
 ```
 
 产物在 `dist-package/`：`x_ibmc-<版本>-<系统>-<架构>.zip`（含 Python 包、前端产物、
-Go PXE 引擎、依赖清单与安装脚本）。常用参数：
+依赖清单与安装脚本）。常用参数：
 
 | 参数 | 作用 |
 |---|---|
 | `--build-web` | 先重新构建前端 SPA（产物已存在时自动跳过） |
-| `--build-go` | 先重新构建 Go PXE 引擎 |
 | `--with-tools` | 一并打包 `tools_remote` / `tools_system` 运维脚本 |
 | `--skip-zip` | 只生成目录不压缩 |
 
@@ -209,16 +200,13 @@ sudo ./install.sh --service
 
 ```
 x_ibmc/
-├── xibmc/            Python 源码（api/ pxe_local/ logpull/ adapters/ catalog/ discovery/）
+├── xibmc/            Python 源码（api/ imaging/ network_services/ logpull/ adapters/ catalog/ discovery/）
 ├── web-xibmc/        控制台前端源码（Vue3 SPA，构建产物 dist/ 由 FastAPI serve）
 ├── tests/            pytest 测试（46 个文件 / 748 条用例）
 ├── scripts/          启动 / 停止 / 重启 / 构建 / 打包脚本
 ├── docs/             使用手册、启动手册、目录结构、架构说明
-├── tools_pxe/        Go 引擎构建与 PXE 现场诊断工具
 ├── tools_remote/     远程主机运维脚本（SSH）
 ├── tools_system/     远程主机系统修复脚本
-├── _netboot_ref/     Go PXE 引擎源码（上游 netboot 快照）
-├── data/pxe/netbootxyz/  netboot.xyz 产物（上游菜单集 menus/ + 自家固件）
 ├── 接口文档/          厂商带外接口笔记
 ├── data/             运行期数据（数据库 / ISO / 应答文件）
 ├── logs/             运行日志
@@ -234,8 +222,6 @@ x_ibmc/
 | [`docs/使用手册.md`](docs/使用手册.md) | **从这里开始**：使用步骤、菜单说明、常见问题 |
 | [`docs/启动手册.md`](docs/启动手册.md) | 环境要求、后台运行、开机自启、打包发布、systemd |
 | [`docs/目录结构.md`](docs/目录结构.md) | 逐目录/逐文件说明 + 可清理清单 |
-| [`docs/UI重构与Go引擎.md`](docs/UI重构与Go引擎.md) | 新架构、Python/Go 分工、改动清单、回滚方式 |
-| [`docs/PXE重构进度.md`](docs/PXE重构进度.md) | PXE 侧重构过程记录（现场问题与结论） |
 | [`docs/日志拉取.md`](docs/日志拉取.md) | 日志拉取通道选型与使用 |
 | [`接口文档/`](接口文档/) | 厂商带外接口文档 |
 
@@ -249,11 +235,9 @@ x_ibmc/
 | `XIBMC_PORT` | `8787` | 控制台端口 |
 | `XIBMC_DATA_DIR` | `./data` | 数据目录 |
 | `XIBMC_WEB_DIST` | `./web-xibmc/dist` | 前端产物目录 |
-| `XIBMC_MEDIA_BASE_URL` | 按客户端网段动态解析 | 菜单里公布的 HTTP 根地址 |
+| `XIBMC_MEDIA_BASE_URL` | 自动探测 | BMC 访问本机 ISO 的 HTTP 根地址 |
 | `XIBMC_ISO_DIR` | `./data/images` | ISO 目录（旧布局） |
 | `XIBMC_SECRET` | `change-me-xibmc` | **凭据加密密钥，生产必须改且改后不要再次变更** |
-| `XIBMC_GO_PXE_BIN` | `./_netboot_ref/bin/netboot` | Go PXE 引擎二进制 |
-| `XIBMC_NETBOOTXYZ_DIR` | `./data/pxe/netbootxyz` | netboot.xyz 产物目录（菜单集 / 固件） |
 | `XIBMC_VERIFY_TLS` | `0` | BMC 证书校验：0=跳过，1=校验 |
 
 完整列表见 [`.env.example`](.env.example)。

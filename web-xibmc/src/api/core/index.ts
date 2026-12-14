@@ -4,7 +4,6 @@ export * from './settings';
 export * from './discovery';
 export * from './installPlans';
 export * from './imageLib';
-export * from './pxeLocal';
 export * from './logPull';
 export * from './support';
 export * from './apiTest';

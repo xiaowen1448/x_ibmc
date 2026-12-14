@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ... import credentials, discovery, hardware as hardware_svc, pxe as pxe_svc, report as report_svc
+from ... import credentials, discovery, hardware as hardware_svc, media as media_svc, report as report_svc
 from ...adapters.base import ConfirmRequired, NotSupported
 from ...adapters.redfish import AuthError, _brief, infer_transfer_protocol
 from ...registry import build
@@ -128,13 +128,6 @@ class TestControllerUpdateRequest(TestRequest):
     maintain_pd_fail_history: str | None = None
     consistency_check_enabled: str | None = None
     consistency_check_period_hours: int | None = None
-
-
-class PxeGenerateRequest(BaseModel):
-    iso_name: str
-    kernel: str = ""
-    initrd: str = ""
-    append: str = ""
 
 
 class ScanRequest(BaseModel):
@@ -274,8 +267,6 @@ async def test_connect(req: TestRequest) -> dict[str, Any]:
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"{exc.__class__.__name__}: {_brief(exc)}") from exc
-
-
 @router.post("/inventory")
 async def test_inventory(req: TestRequest) -> dict[str, Any]:
     """库存测试：采集 CPU / 内存 / 硬盘 / RAID 卡 / 网卡 / PCIe / 电源 / 传感器。"""
@@ -291,8 +282,6 @@ async def test_inventory(req: TestRequest) -> dict[str, Any]:
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"{exc.__class__.__name__}: {_brief(exc)}") from exc
-
-
 @router.post("/hardware")
 async def test_hardware(req: TestRequest) -> dict[str, Any]:
     """采集整机硬件详情：基本信息、标准化硬件视图和原始库存。"""
@@ -315,7 +304,6 @@ async def test_hardware(req: TestRequest) -> dict[str, Any]:
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"{exc.__class__.__name__}: {_brief(exc)}") from exc
-
 
 @router.post("/hardware/export")
 async def test_hardware_export(req: TestRequest) -> StreamingResponse:
@@ -411,10 +399,10 @@ async def test_mount_iso(req: MountIsoRequest) -> dict[str, Any]:
     """
     copied: dict[str, Any] = {}
     if req.iso_name:
-        iso_url = pxe_svc.iso_url(req.iso_name)
+        iso_url = media_svc.iso_url(req.iso_name)
     elif req.iso_path:
         try:
-            copied = pxe_svc.copy_local_iso_to_service(req.iso_path)
+            copied = media_svc.copy_local_iso_to_service(req.iso_path)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         iso_url = copied["url"]
@@ -777,25 +765,3 @@ async def test_screenshot(req: TestRequest) -> dict[str, Any]:
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"{exc.__class__.__name__}: {_brief(exc)}") from exc
-
-
-# ------------------------------ PXE / ISO 服务 ------------------------------
-
-@router.get("/pxe/status")
-async def test_pxe_status() -> dict[str, Any]:
-    """PXE 服务状态：可用 ISO 列表、媒体基础 URL。"""
-    return {"ok": True, **pxe_svc.service_status()}
-
-
-@router.post("/pxe/generate")
-async def test_pxe_generate(req: PxeGenerateRequest) -> dict[str, Any]:
-    """生成 PXE 启动配置（pxelinux.cfg/default）。"""
-    if not req.iso_name:
-        raise HTTPException(status_code=400, detail="iso_name 不能为空")
-    cfg = pxe_svc.generate_pxe_config(
-        iso_name=req.iso_name,
-        kernel=req.kernel,
-        initrd=req.initrd,
-        append=req.append,
-    )
-    return {"ok": True, **cfg}

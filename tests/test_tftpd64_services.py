@@ -14,7 +14,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 from xibmc import storage
 from xibmc.api.app import create_app
 from xibmc.dns_server import DnsService, encode_name
-from xibmc.pxe_local.tftp import TFTPService
+from xibmc.network_services.tftp import TFTPService
 from xibmc.sntp_server import SntpService
 from xibmc.syslog_server import SyslogService
 from xibmc import tftp_client

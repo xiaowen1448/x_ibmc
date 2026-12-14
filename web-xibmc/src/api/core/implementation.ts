@@ -13,11 +13,31 @@ export interface ImplementationRecord {
   implemented_at: string;
   notes: string;
   attachments: Record<string, { name: string; size: number; path: string; url: string }>;
+  hardware?: HardwareImport | null;
   created_at: string;
   updated_at: string;
 }
 
-export type ImplementationPayload = Omit<ImplementationRecord, 'id' | 'attachments' | 'created_at' | 'updated_at'>;
+export interface HardwareImport {
+  format: string;
+  title: string;
+  summary: {
+    model: string;
+    serial: string;
+    host: string;
+    cpu_count: number | string;
+    memory_gb: number | string;
+    disk_count: number | string;
+    gpu_count: number | string;
+    counts: Record<string, number>;
+  };
+  fields: Record<string, any>;
+  sheets: { name: string; headers: string[]; rows: Record<string, any>[] }[];
+}
+
+export type ImplementationPayload = Omit<ImplementationRecord, 'id' | 'attachments' | 'created_at' | 'updated_at' | 'hardware'> & {
+  hardware?: HardwareImport | null;
+};
 
 export async function listImplementationRecordsApi(keyword = ''): Promise<ImplementationRecord[]> {
   const res = await requestClient.get<{ items: ImplementationRecord[] }>('/implementation/records', {
@@ -46,6 +66,7 @@ export async function deleteImplementationRecordApi(id: string): Promise<void> {
 export async function previewImplementationExcelApi(file: File): Promise<{
   headers: string[];
   items: ImplementationPayload[];
+  hardware?: { format: string; summary: HardwareImport['summary']; sheets: { name: string; count: number }[] };
 }> {
   const form = new FormData();
   form.append('file', file);

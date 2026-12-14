@@ -27,7 +27,6 @@ import {
   testBiosApi,
   testBootApi,
   testBootOrderApi,
-  testBootOrderSetApi,
   testConnectApi,
   testConsoleApi,
   testFirmwareApi,
@@ -239,7 +238,6 @@ async function doPower(action: string) {
 
 async function doBoot(device: string) {
   const label: Record<string, string> = {
-    pxe: '启动到 PXE',
     cd: '启动到光驱',
     hdd: '启动到硬盘',
     none: '清除一次性启动项',
@@ -272,12 +270,6 @@ async function doStorage() {
 
 async function doBootOrder() {
   await run('读取引导顺序', () => testBootOrderApi(payload()));
-}
-
-async function doBootOrderSet() {
-  await run('设置引导顺序 PXE→光驱→硬盘', () =>
-    testBootOrderSetApi(payload({ order: ['Pxe', 'Cd', 'Hdd'] })),
-  );
 }
 
 async function doConsole() {
@@ -562,7 +554,6 @@ async function importAll() {
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="w-20 text-xs text-gray-500">启动项</span>
-          <Button :disabled="busy || !target" size="small" @click="doBoot('pxe')">PXE</Button>
           <Button :disabled="busy || !target" size="small" @click="doBoot('cd')">光驱</Button>
           <Button :disabled="busy || !target" size="small" @click="doBoot('hdd')">硬盘</Button>
           <Button :disabled="busy || !target" size="small" @click="doBoot('none')">清除</Button>
@@ -570,7 +561,6 @@ async function importAll() {
         <div class="flex flex-wrap items-center gap-2">
           <span class="w-20 text-xs text-gray-500">引导顺序</span>
           <Button :disabled="busy || !target" size="small" @click="doBootOrder">读取</Button>
-          <Button :disabled="busy || !target" size="small" @click="doBootOrderSet">设为 PXE→光驱→硬盘</Button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="w-20 text-xs text-gray-500">媒体 / 配置</span>

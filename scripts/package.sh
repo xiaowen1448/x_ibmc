@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 #  x_ibmc 打包入口（Linux）
-#  用法: ./package.sh [--build-web] [--build-go] [--with-tools] [--skip-zip]
+#  用法: ./package.sh [--build-web] [--with-tools] [--skip-zip]
 #  产物: dist-package/x_ibmc-<版本>-linux-<架构>.zip
 # ============================================================
 set -e

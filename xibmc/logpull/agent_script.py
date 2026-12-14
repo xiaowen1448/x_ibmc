@@ -160,14 +160,12 @@ exit 0
 
 
 def _server(server: str = "") -> str:
-    """上传地址：优先用调用方给的，其次本机 PXE 解析出来的可达地址。"""
+    """上传地址：优先用调用方给的，其次使用本机媒体地址。"""
     if server:
         return str(server).rstrip("/")
     try:
-        from ..pxe_local import get_config, resolve_media_base_url
-        base, _warn = resolve_media_base_url(get_config().get("nic_ip", ""))
-        if base:
-            return base.rstrip("/")
+        from ..media import media_base_url
+        return media_base_url()
     except Exception:  # noqa: BLE001 - 解析失败时退回静态配置
         pass
     from .. import config

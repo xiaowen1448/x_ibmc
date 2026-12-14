@@ -22,13 +22,11 @@ import { useLogStream } from '#/composables/useLogStream';
 
 import {
   getCredentialsApi,
-  getTestPxeStatusApi,
   listBmcsApi,
   listImagesApi,
   testBiosApi,
   testBootApi,
   testBootOrderApi,
-  testBootOrderSetApi,
   testConnectApi,
   testConsoleApi,
   testFirmwareApi,
@@ -60,7 +58,6 @@ const isoName = ref('');
 const isoUrl = ref('');
 const busy = ref(false);
 const screenshot = ref('');
-const pxeStatus = ref<Record<string, any> | null>(null);
 
 const { entries, append, clear } = useLogStream();
 
@@ -159,7 +156,6 @@ const groups = computed<Group[]>(() => [
   {
     title: '启动项（一次性）',
     items: [
-      { label: 'PXE', run: () => run('启动到 PXE', () => testBootApi(payload({ device: 'pxe' }))) },
       { label: '光驱', run: () => run('启动到光驱', () => testBootApi(payload({ device: 'cd' }))) },
       { label: '硬盘', run: () => run('启动到硬盘', () => testBootApi(payload({ device: 'hdd' }))) },
       { label: '清除', run: () => run('清除一次性启动项', () => testBootApi(payload({ device: 'none' }))) },
@@ -169,24 +165,10 @@ const groups = computed<Group[]>(() => [
     title: 'BIOS 引导顺序',
     items: [
       { label: '读取顺序', run: () => run('读取引导顺序', () => testBootOrderApi(payload())) },
-      {
-        label: '设为 PXE→光驱→硬盘',
-        run: () =>
-          run('设置引导顺序 PXE→光驱→硬盘', () =>
-            testBootOrderSetApi(payload({ order: ['Pxe', 'Cd', 'Hdd'] })),
-          ),
-      },
-      {
-        label: '设为 硬盘→PXE→光驱',
-        run: () =>
-          run('设置引导顺序 硬盘→PXE→光驱', () =>
-            testBootOrderSetApi(payload({ order: ['Hdd', 'Pxe', 'Cd'] })),
-          ),
-      },
     ],
   },
   {
-    title: '虚拟媒体 / PXE',
+    title: '虚拟媒体',
     items: [
       {
         label: '挂载 ISO',
@@ -202,14 +184,6 @@ const groups = computed<Group[]>(() => [
         },
       },
       { label: '卸载', run: () => run('卸载虚拟媒体', () => testUnmountIsoApi(payload())) },
-      {
-        label: 'PXE 服务状态',
-        run: async () => {
-          const res = await run('读取 PXE 服务状态', () => getTestPxeStatusApi());
-          if (res) pxeStatus.value = res;
-          return res;
-        },
-      },
     ],
   },
   {
@@ -356,14 +330,6 @@ onMounted(load);
           <div class="flex justify-center rounded bg-black p-2">
             <Image :src="`data:image/png;base64,${screenshot}`" :preview="false" class="max-h-96" />
           </div>
-        </Card>
-
-        <Card v-if="pxeStatus" size="small" title="PXE 服务状态">
-          <Descriptions bordered :column="1" size="small">
-            <DescriptionsItem v-for="(value, key) in pxeStatus" :key="key" :label="String(key)">
-              {{ typeof value === 'object' ? JSON.stringify(value) : value }}
-            </DescriptionsItem>
-          </Descriptions>
         </Card>
 
         <Card size="small" title="测试日志">

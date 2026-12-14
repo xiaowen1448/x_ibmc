@@ -14,7 +14,7 @@ export interface AssetItem {
   created_at: string;
 }
 
-export interface PxeSettings {
+export interface MediaSettings {
   iso_dir: string;
   media_base_url: string;
   default_iso_dir: string;
@@ -105,17 +105,17 @@ export async function deleteAssetApi(assetId: string): Promise<{ deleted: boolea
   return requestClient.delete<{ deleted: boolean }>(`/assets/${assetId}`);
 }
 
-// ---------------- PXE 配置 ----------------
+// ---------------- 媒体配置 ----------------
 
-export async function getPxeSettingsApi(): Promise<PxeSettings> {
-  return requestClient.get<PxeSettings>('/settings/pxe');
+export async function getMediaSettingsApi(): Promise<MediaSettings> {
+  return requestClient.get<MediaSettings>('/settings/media');
 }
 
-export async function savePxeSettingsApi(data: {
+export async function saveMediaSettingsApi(data: {
   iso_dir?: string;
   media_base_url?: string;
-}): Promise<PxeSettings> {
-  return requestClient.put<PxeSettings>('/settings/pxe', data);
+}): Promise<MediaSettings> {
+  return requestClient.put<MediaSettings>('/settings/media', data);
 }
 
 // ---------------- 厂商默认凭据 ----------------
@@ -235,9 +235,6 @@ export async function createBootScriptApi(data: any): Promise<any> {
   return requestClient.post('/preos/boot-scripts', data);
 }
 
-export async function createPxeConfigApi(data: any): Promise<any> {
-  return requestClient.post('/preos/pxe-config', data);
-}
 
 export async function listPreosScriptsApi(): Promise<any> {
   return requestClient.get('/preos/scripts');

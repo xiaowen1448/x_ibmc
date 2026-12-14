@@ -13,7 +13,7 @@ import ipaddress
 from typing import Any, Awaitable, Callable
 from urllib.parse import quote
 
-from . import config, credentials, discovery, pxe as pxe_svc, registry, storage
+from . import config, credentials, discovery, media as media_svc, registry, storage
 from .adapters.base import NotSupported
 from .adapters.redfish import AuthError, _brief
 from .catalog import match_model
@@ -199,58 +199,6 @@ async def _run(task_id: str, bmc_ids: list[str], op: OpFactory) -> None:
         _RUNNING.pop(task_id, None)
 
 
-async def _run_pxe(task_id: str, params: dict[str, Any]) -> None:
-    """PXE 安装任务执行体：生成 PXE 引导配置，分发 ISO 供无 iBMC 机器网络装机。
-
-    与 _run 不同，此流程不依赖任何 BMC，仅操作本机 PXE 配置与 ISO 服务。
-    """
-    try:
-        storage.update_task(task_id, status="running", progress=10)
-        iso_name = params.get("iso_name") or ""
-        kernel = params.get("kernel") or ""
-        initrd = params.get("initrd") or ""
-        append = params.get("append") or ""
-
-        if not iso_name:
-            raise ValueError("PXE 安装需要指定 ISO 镜像")
-
-        # 校验 ISO 存在
-        iso_path = pxe_svc.iso_dir() / iso_name
-        if not iso_path.is_file():
-            raise ValueError(f"ISO 镜像不存在：{iso_name}（目录 {pxe_svc.iso_dir()}）")
-
-        storage.update_task(task_id, progress=40, message=f"正在生成 PXE 配置：{iso_name}")
-
-        # 生成 pxelinux.cfg/default
-        cfg = pxe_svc.generate_pxe_config(iso_name, kernel=kernel, initrd=initrd, append=append)
-
-        storage.update_task(task_id, progress=80, message="PXE 配置已生成，等待目标机器网络引导…")
-
-        result = {
-            "iso": cfg["iso"],
-            "iso_url": cfg["iso_url"],
-            "config_path": cfg["config_path"],
-            "pxe_content": cfg["content"],
-            "media_base_url": pxe_svc.media_base_url(),
-            "note": "请手动上电目标机器并设置网络启动（PXE），机器将从该 ISO 引导安装。",
-        }
-        storage.update_task(
-            task_id,
-            status="success",
-            progress=100,
-            message=f"PXE 配置已就绪：{iso_name}，{pxe_svc.media_base_url()}",
-            result={"pxe": result},
-        )
-    except asyncio.CancelledError:
-        storage.update_task(task_id, status="stopped", message="任务已人工停止")
-        raise
-    except Exception as exc:  # noqa: BLE001
-        storage.update_task(task_id, status="failed", progress=100,
-                            message=f"PXE 配置失败：{exc.__class__.__name__}: {exc}")
-    finally:
-        _RUNNING.pop(task_id, None)
-
-
 def submit(kind: str, bmc_ids: list[str], params: dict[str, Any], op: OpFactory) -> dict[str, Any]:
     """创建任务并异步执行，立即返回任务记录。"""
     task = storage.add_task(kind, bmc_ids, params)
@@ -267,11 +215,8 @@ def start(task_id: str) -> dict[str, Any]:
     if handle and not handle.done():
         return task
     storage.update_task(task_id, status="pending", progress=0, message="", result=None)
-    if task["kind"] == "pxe_install":
-        _RUNNING[task_id] = asyncio.create_task(_run_pxe(task_id, task["params"]))
-    else:
-        op = _build_op(task["kind"], task["params"])
-        _RUNNING[task_id] = asyncio.create_task(_run(task_id, task["targets"], op))
+    op = _build_op(task["kind"], task["params"])
+    _RUNNING[task_id] = asyncio.create_task(_run(task_id, task["targets"], op))
     fresh = storage.get_task(task_id)
     assert fresh is not None
     return fresh
@@ -392,16 +337,16 @@ def _op_provision(params: dict[str, Any]) -> OpFactory:
 
         if iso_path:
             # 本地文件路径，复制到服务目录
-            from . import pxe as pxe_svc
-            copy_result = pxe_svc.copy_local_iso_to_service(iso_path)
+            from . import media as media_svc
+            copy_result = media_svc.copy_local_iso_to_service(iso_path)
             actual_iso_url = copy_result["url"]
             resolved_name = copy_result["name"]
         elif resolved_name and not actual_iso_url:
             # ISO 目录中的文件
-            from . import pxe as pxe_svc
+            from . import media as media_svc
             # 根据 BMC IP 动态选择服务地址
             bmc_ip = getattr(adapter, "host", "")
-            actual_iso_url = pxe_svc.iso_url(resolved_name, bmc_ip)
+            actual_iso_url = media_svc.iso_url(resolved_name)
         
         if not actual_iso_url:
             raise ValueError("必须提供 iso_name、iso_url 或 iso_path 之一")
@@ -452,24 +397,6 @@ def _op_provision(params: dict[str, Any]) -> OpFactory:
                 result["boot_parameter"] = unattended_info["boot_parameter"]
                 result["note"] = f"CD 引导启动参数: {unattended_info['boot_parameter']}"
                 
-        elif boot_method == "pxe":
-            # PXE 网络引导
-            from . import pxe as pxe_svc
-            
-            # 生成 PXE 配置，注入无人值守参数
-            append_params = ""
-            if unattended_info and unattended_info.get("boot_parameter"):
-                append_params = unattended_info["boot_parameter"]
-            
-            pxe_config = pxe_svc.generate_pxe_config(
-                iso_name=resolved_name or "install.iso",
-                append=append_params,
-            )
-            
-            result["pxe_config"] = pxe_config
-            result["phase"] = "pxe_boot_prepared"
-            
-            await adapter.set_boot("pxe", once=True)
         else:
             raise ValueError(f"不支持的引导方式：{boot_method}")
         
@@ -520,10 +447,6 @@ def _build_op(kind: str, params: dict[str, Any]) -> OpFactory:
         return _op_collect
     if kind == "provision":
         return _op_provision(params)
-    if kind == "pxe_provision":
-        # 物理机批量装机（带外建 RAID → PXE 引导 → 等 %post 回调）
-        from . import provision
-        return provision.build_op(params)
     if kind == "firmware":
         url = params["url"]
         return lambda a: a.update_firmware(url)
@@ -585,23 +508,12 @@ def provision(bmc_ids: list[str], params: dict[str, Any]) -> dict[str, Any]:
     if not iso_url:
         if not iso_name:
             raise ValueError("装机需要提供 iso_name（ISO 目录内文件）或 iso_url")
-        if not (pxe_svc.iso_dir() / iso_name).exists():
-            raise ValueError(f"ISO 镜像不存在：{iso_name}（目录 {pxe_svc.iso_dir()}）")
+        if not (media_svc.iso_dir() / iso_name).exists():
+            raise ValueError(f"ISO 镜像不存在：{iso_name}（目录 {media_svc.iso_dir()}）")
         iso_url = _iso_url(iso_name)
 
     full = {**params, "iso_url": iso_url}
     return submit("provision", bmc_ids, full, _build_op("provision", full))
-
-
-def pxe_install(params: dict[str, Any]) -> dict[str, Any]:
-    """PXE 批量装机任务：生成 PXE 引导配置，分发 ISO 供无 iBMC 机器网络安装。
-
-    不依赖任何 BMC，目标机器需手动上电并从网络（PXE）引导。
-    ISO 由本机 /media/iso/{name} 提供，pxelinux.cfg/default 写入 ISO 目录。
-    """
-    task = storage.add_task("pxe_install", [], params)
-    _RUNNING[task["id"]] = asyncio.create_task(_run_pxe(task["id"], params))
-    return task
 
 
 async def _open_adapter(record: dict[str, Any]) -> Any:

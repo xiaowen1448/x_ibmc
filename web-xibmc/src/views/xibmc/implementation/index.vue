@@ -33,6 +33,7 @@ import {
   uploadImplementationFileApi,
   type ImplementationPayload,
   type ImplementationRecord,
+  type HardwareImport,
 } from '#/api';
 import { openDownload } from '#/api/download';
 
@@ -66,6 +67,11 @@ const form = reactive<ImplementationPayload>(emptyForm());
 const importOpen = ref(false);
 const importHeaders = ref<string[]>([]);
 const importItems = ref<ImplementationPayload[]>([]);
+const importHardware = ref<{
+  format: string;
+  summary: HardwareImport['summary'];
+  sheets: { name: string; count: number }[];
+} | null>(null);
 const importColumns = [
   { title: '项目名称', dataIndex: 'project_name', width: 150 },
   { title: '客户名称', dataIndex: 'customer_name', width: 150 },
@@ -74,6 +80,7 @@ const importColumns = [
   { title: '操作系统', dataIndex: 'os_version', width: 130 },
   { title: '状态', dataIndex: 'status', width: 100 },
   { title: '负责人', dataIndex: 'owner', width: 110 },
+  { title: '硬件信息', dataIndex: 'hardware', width: 180 },
 ];
 
 const previewOpen = ref(false);
@@ -93,6 +100,7 @@ const columns = [
   { title: '负责人', dataIndex: 'owner', width: 110 },
   { title: '实施日期', dataIndex: 'implemented_at', width: 120 },
   { title: '附件', dataIndex: 'attachments', width: 100 },
+  { title: '硬件信息', dataIndex: 'hardware', width: 150 },
   { title: '操作', dataIndex: 'actions', width: 210, fixed: 'right' as const },
 ];
 
@@ -160,6 +168,7 @@ async function previewExcelFile(file: File) {
   const res = await previewImplementationExcelApi(file);
   importHeaders.value = res.headers ?? [];
   importItems.value = res.items ?? [];
+  importHardware.value = res.hardware ?? null;
   importOpen.value = true;
 }
 
@@ -299,9 +308,19 @@ onMounted(loadRecords);
       </Form>
     </Drawer>
 
-    <Modal v-model:open="importOpen" title="Excel 导入预览" width="1100px" :footer="null">
-      <Alert class="mb-3" :message="'共解析 ' + importItems.length + ' 条，表头：' + importHeaders.join(' / ')" type="info" show-icon />
-      <Table :columns="importColumns" :data-source="importItems" :pagination="false" row-key="serial_number" size="small" :scroll="{ x: 1000 }" />
+    <Modal v-model:open="importOpen" title="Excel 导入预览" :width="importHardware ? 1400 : 1100" :footer="null">
+      <Alert class="mb-3" :message="importHardware ? `识别到硬件详情：${importHardware.summary.model || '未知型号'} / ${importHardware.summary.serial || '未知序列号'}，共 ${importHardware.sheets.length || Object.keys(importHardware.summary.counts).length} 类明细` : '共解析 ' + importItems.length + ' 条，表头：' + importHeaders.join(' / ')" type="info" show-icon />
+      <Space v-if="importHardware" class="mb-3" wrap>
+        <Tag v-for="sheet in importHardware.sheets" :key="sheet.name" color="blue">{{ sheet.name }} · {{ sheet.count }}</Tag>
+      </Space>
+      <Table :columns="importColumns" :data-source="importItems" :pagination="false" row-key="serial_number" size="small" :scroll="{ x: 1100 }">
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.dataIndex === 'hardware'">
+            <Tag v-if="record.hardware" color="blue">已解析 {{ Object.keys(record.hardware.summary?.counts ?? {}).length }} 类明细</Tag>
+            <span v-else>—</span>
+          </template>
+        </template>
+      </Table>
       <div class="mt-4 flex justify-end gap-2">
         <Button @click="importOpen = false">取消</Button>
         <Button type="primary" @click="saveImport">保存导入</Button>
@@ -322,6 +341,21 @@ onMounted(loadRecords);
           <DescriptionsItem label="实施日期">{{ previewRecord.implemented_at || '—' }}</DescriptionsItem>
           <DescriptionsItem :span="2" label="备注">{{ previewRecord.notes || '—' }}</DescriptionsItem>
         </Descriptions>
+
+        <Card v-if="previewRecord.hardware" size="small" title="硬件信息" class="mb-4">
+          <Descriptions bordered :column="2" size="small" class="mb-3">
+            <DescriptionsItem label="设备型号">{{ previewRecord.hardware.summary?.model || '—' }}</DescriptionsItem>
+            <DescriptionsItem label="序列号">{{ previewRecord.hardware.summary?.serial || '—' }}</DescriptionsItem>
+            <DescriptionsItem label="CPU">{{ previewRecord.hardware.summary?.cpu_count ?? '—' }}</DescriptionsItem>
+            <DescriptionsItem label="内存(GB)">{{ previewRecord.hardware.summary?.memory_gb ?? '—' }}</DescriptionsItem>
+            <DescriptionsItem label="硬盘">{{ previewRecord.hardware.summary?.disk_count ?? '—' }}</DescriptionsItem>
+            <DescriptionsItem label="GPU">{{ previewRecord.hardware.summary?.gpu_count ?? '—' }}</DescriptionsItem>
+          </Descriptions>
+          <Card v-for="sheet in previewRecord.hardware.sheets" :key="sheet.name" size="small" :title="`${sheet.name}（${sheet.rows.length} 条）`" class="mb-3">
+            <Table :columns="sheet.headers.map((header, index) => ({ title: header, dataIndex: String(index) }))" :data-source="sheet.rows.slice(0, 50).map((row) => Object.fromEntries(sheet.headers.map((header, index) => [String(index), row[header]])))" :pagination="false" size="small" :scroll="{ x: 900 }" />
+            <div v-if="sheet.rows.length > 50" class="mt-2 text-xs text-gray-400">仅展示前 50 条，完整数据已保存。</div>
+          </Card>
+        </Card>
 
         <Card v-if="previewRecord.attachments?.word" size="small" title="Word 预览" class="mb-4">
           <template #extra>

@@ -6,10 +6,6 @@ REM  Default port 8787, env var XIBMC_PORT or arg override
 REM
 REM  Stops, in order:
 REM    1. the FastAPI console listening on %PORT%
-REM    2. the Go PXE engine (netboot) child process, if any
-REM  Step 2 matters: taskkill /F on the console does not run the
-REM  graceful shutdown, so netboot can survive as an orphan and
-REM  keep ports 67/69/4011/8788 busy.
 REM ============================================================
 
 setlocal EnableDelayedExpansion
@@ -36,8 +32,5 @@ for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%PORT% " ^| findstr LISTENI
 if "!FOUND!"=="0" (
     echo No process listening on port %PORT%
 )
-
-echo Stopping Go PXE engine ^(netboot^)...
-python tools_pxe\stop_go_engine.py
 
 endlocal

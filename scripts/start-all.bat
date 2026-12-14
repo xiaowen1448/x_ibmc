@@ -8,11 +8,10 @@ REM
 REM  Usage:
 REM    start-all.bat                    check + start (no build)
 REM    start-all.bat --build-frontend   build the vben SPA first
-REM    start-all.bat --build-go         build the Go PXE engine first
-REM    start-all.bat --build-all        build both first
+REM    start-all.bat --build-all        build the frontend first
 REM    start-all.bat --foreground       run in this window (Ctrl+C stops)
 REM
-REM  Env: XIBMC_PORT / XIBMC_HOST / XIBMC_WEB_DIST / XIBMC_GO_PXE_BIN
+REM  Env: XIBMC_PORT / XIBMC_HOST / XIBMC_WEB_DIST
 REM  Logs: logs\xibmc_{port}.log
 REM ============================================================
 
@@ -21,14 +20,12 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0\.."
 
 set "BUILD_FRONTEND=0"
-set "BUILD_GO=0"
 set "FOREGROUND=0"
 
 :parse_args
 if "%~1"=="" goto args_done
 if /i "%~1"=="--build-frontend" set "BUILD_FRONTEND=1"
-if /i "%~1"=="--build-go"       set "BUILD_GO=1"
-if /i "%~1"=="--build-all"      (set "BUILD_FRONTEND=1" & set "BUILD_GO=1")
+if /i "%~1"=="--build-all"      set "BUILD_FRONTEND=1"
 if /i "%~1"=="--foreground"     set "FOREGROUND=1"
 shift
 goto parse_args
@@ -68,17 +65,7 @@ if "%XIBMC_WEB_DIST%"=="" (
 )
 echo [OK] frontend dist: %XIBMC_WEB_DIST%
 
-REM ---------- 3. Go PXE engine ----------
-if "%XIBMC_GO_PXE_BIN%"=="" set "XIBMC_GO_PXE_BIN=%~dp0..\_netboot_ref\bin\netboot.exe"
-if exist "%XIBMC_GO_PXE_BIN%" (
-    echo [OK] Go PXE engine: %XIBMC_GO_PXE_BIN%
-) else (
-    echo [WARN] Go PXE engine binary missing: %XIBMC_GO_PXE_BIN%
-    echo          PXE network services will not be available until you run:
-    echo            python tools_pxe\build_netboot.py
-)
-
-REM ---------- 4. Optional builds ----------
+REM ---------- 3. Optional builds ----------
 if "%BUILD_FRONTEND%"=="1" (
     echo [..] building frontend ^(scripts\build-web.bat^)...
     call "%~dp0build-web.bat"
@@ -91,22 +78,11 @@ if "%BUILD_FRONTEND%"=="1" (
     echo [OK] frontend built
 )
 
-if "%BUILD_GO%"=="1" (
-    echo [..] building Go PXE engine...
-    python tools_pxe\build_netboot.py
-    if errorlevel 1 (
-        echo [ERROR] Go build failed
-        pause
-        exit /b 1
-    )
-    echo [OK] Go PXE engine built
-)
-
-REM ---------- 5. Stop anything already running ----------
+REM ---------- 4. Stop anything already running ----------
 echo [..] stopping any previous instance...
 call "%~dp0stop.bat" %PORT% >nul 2>&1
 
-REM ---------- 6. Start ----------
+REM ---------- 5. Start ----------
 echo.
 echo   Listen : %HOST%:%PORT%
 echo   UI     : %XIBMC_WEB_DIST%

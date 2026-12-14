@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS implementation_records (
     implemented_at      TEXT DEFAULT '',
     notes               TEXT DEFAULT '',
     attachments         TEXT DEFAULT '{}',
+    hardware_json       TEXT DEFAULT '{}',
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
@@ -269,6 +270,9 @@ def init_db() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(support_cases)").fetchall()}
         if "attachments" not in cols:
             conn.execute("ALTER TABLE support_cases ADD COLUMN attachments TEXT DEFAULT '[]'")
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(implementation_records)").fetchall()}
+        if "hardware_json" not in cols:
+            conn.execute("ALTER TABLE implementation_records ADD COLUMN hardware_json TEXT DEFAULT '{}'")
 
 
 def save_stress_run(run: dict[str, Any]) -> None:
@@ -1462,7 +1466,7 @@ def support_case_filters() -> dict[str, list[str]]:
 
 _IMPLEMENTATION_COLS = (
     "id, project_name, customer_name, device_model, serial_number, os_version, "
-    "implementation_type, status, owner, implemented_at, notes, attachments, "
+    "implementation_type, status, owner, implemented_at, notes, attachments, hardware_json, "
     "created_at, updated_at"
 )
 
@@ -1481,6 +1485,7 @@ def _to_implementation(row: sqlite3.Row) -> dict[str, Any]:
         "implemented_at": row["implemented_at"] or "",
         "notes": row["notes"] or "",
         "attachments": json.loads(row["attachments"] or "{}"),
+        "hardware": json.loads(row["hardware_json"] or "{}") or None,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -1525,11 +1530,12 @@ def add_implementation_record(data: dict[str, Any]) -> dict[str, Any]:
         conn.execute(
             "INSERT INTO implementation_records(id, project_name, customer_name, device_model, "
             "serial_number, os_version, implementation_type, status, owner, implemented_at, "
-            "notes, attachments, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "notes, attachments, hardware_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 record_id,
                 *values,
                 json.dumps(data.get("attachments") or {}, ensure_ascii=False),
+                json.dumps(data.get("hardware") or {}, ensure_ascii=False),
                 now,
                 now,
             ),
@@ -1543,11 +1549,14 @@ def update_implementation_record(record_id: str, data: dict[str, Any]) -> Option
     fields: dict[str, Any] = {"updated_at": _now()}
     for key in (
         "project_name", "customer_name", "device_model", "serial_number", "os_version",
-        "implementation_type", "status", "owner", "implemented_at", "notes", "attachments",
+        "implementation_type", "status", "owner", "implemented_at", "notes", "attachments", "hardware",
     ):
         if key in data:
             value = data[key]
-            fields[key] = json.dumps(value or {}, ensure_ascii=False) if key == "attachments" else str(value or "")
+            if key in {"attachments", "hardware"}:
+                fields[key] = json.dumps(value or {}, ensure_ascii=False)
+            else:
+                fields[key] = str(value or "")
     cols = ", ".join(f"{key} = ?" for key in fields)
     with _db() as conn:
         conn.execute(

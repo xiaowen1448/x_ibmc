@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
 REM  x_ibmc 打包入口（Windows）
-REM  用法: package.bat [--build-web] [--build-go] [--with-tools] [--skip-zip]
+REM  用法: package.bat [--build-web] [--with-tools] [--skip-zip]
 REM  产物: dist-package\x_ibmc-<版本>-win-<架构>.zip
 REM ============================================================
 setlocal

@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from xibmc.pxe_local import image_versions as iv
-from xibmc.pxe_local.service import IMAGES_ROOT
+from xibmc import config
+from xibmc.imaging import image_versions as iv
+
+IMAGES_ROOT = config.DATA_DIR / "images"
 
 
 # ---------------------------------------------------------------- key 编解码

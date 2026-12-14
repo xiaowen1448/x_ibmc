@@ -6,8 +6,7 @@
   tasks.py     RAID / 装机 / 采集任务 + 任务查询与启停
   assets.py    镜像 / 驱动 / 工具资产库
   reports.py   硬件配置 / SN 报表导出（.xlsx）
-  local_pxe.py 本机自包含 PXE 服务（DHCP/TFTP/iPXE 菜单）
-  auto_install.py 操作系统自动安装：按 OS 家族配无人值守脚本 + 菜单↔ISO 对应核查
+  install_plans.py 装机方案、默认参数与安装脚本预览
   media.py     ISO 文件服务（挂到根路径）
   imagelib.py  镜像库：本地目录 / 可用镜像 / 联网与手动下载
   log_pull.py  远端 Linux/Windows 日志拉取与推送上传
@@ -20,27 +19,21 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from . import (assets, auto_install, bmcs, dhcp, discovery, eiso, gpu, imagelib, implementation,
-               local_pxe, log_pull, media, opengauss, pxe_provision, reports,
+from . import (assets, bmcs, dhcp, discovery, gpu, imagelib, implementation,
+               install_plans, log_pull, media, opengauss, reports,
                stress, support, system, tasks, test, tftp, tftpd64)
 
 router = APIRouter()
-for _sub in (system, discovery, bmcs, tasks, assets, test, gpu, reports, local_pxe,
-             auto_install, pxe_provision, imagelib, log_pull, stress, support,
+for _sub in (system, discovery, bmcs, tasks, assets, test, gpu, reports, install_plans,
+             imagelib, log_pull, stress, support,
              opengauss, implementation, dhcp, tftp, tftpd64):
     router.include_router(_sub.router)
 
 # 需要挂在根路径（无 /api 前缀）的服务：
 # - system.index : SPA 入口（服务端替换品牌标题），必须早于 StaticFiles 挂载
 # - media        : BMC 拉取 ISO（虚拟媒体）
-# - local_pxe    : PXE 客户端拉取 iPXE 菜单脚本与引导相关文件
-# - eiso         : ISO 内部文件按需分发（替代整盘解包，虚拟寻址）
 media_router = APIRouter()
 media_router.include_router(system.index_router)
 media_router.include_router(media.router)
-# eiso 必须早于 local_pxe.serve_router：后者有 /pxe/{role}/{path:path}
-# 通配路由，会把 /pxe/eiso/... 吞掉（role=eiso → 未知资源目录 404）
-media_router.include_router(eiso.serve_router)
-media_router.include_router(local_pxe.serve_router)
 
 __all__ = ["router", "media_router"]

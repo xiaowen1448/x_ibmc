@@ -6,9 +6,6 @@
 #
 #  停止顺序：
 #    1. 监听 %PORT% 的 FastAPI 控制台
-#    2. Go PXE 引擎（netboot）子进程
-#  第 2 步必要：kill -9 控制台不会走优雅停机，netboot 会变成
-#  孤儿进程继续占用 67/69/4011/8788，下次启动报端口占用。
 # ============================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,6 +53,3 @@ if [ -n "$PID" ]; then
 else
     echo "未找到监听端口 $PORT 的进程"
 fi
-
-echo "正在停止 Go PXE 引擎 (netboot)..."
-$PYTHON tools_pxe/stop_go_engine.py

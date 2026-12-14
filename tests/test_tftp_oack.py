@@ -19,7 +19,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from xibmc.pxe_local.tftp import TFTPService          # noqa: E402
+from xibmc.network_services.tftp import TFTPService   # noqa: E402
 
 OP_RRQ, OP_DATA, OP_ACK, OP_OACK, OP_ERROR = 1, 3, 4, 6, 5
 FILE_BYTES = bytes(range(256)) * 4                    # 1024 字节

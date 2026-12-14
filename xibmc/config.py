@@ -79,36 +79,6 @@ SUPPORT_DIR.mkdir(parents=True, exist_ok=True)
 IMPLEMENTATION_DIR = Path(os.environ.get("XIBMC_IMPLEMENTATION_DIR", DATA_DIR / "implementation"))
 IMPLEMENTATION_DIR.mkdir(parents=True, exist_ok=True)
 
-# ---------------- Go PXE 引擎（netboot） ----------------
-# PXE 网络层（DHCP/ProxyDHCP、TFTP、HTTP Boot、SMB）由 Go 二进制 netboot 承担，
-# 源码在仓库 _netboot_ref/（上游 sky22333/netboot 快照），用
-# `python tools_pxe/build_netboot.py` 构建。Python 只负责托管进程与调用它的
-# /api/v1 管理接口，自身不再起 DHCP/TFTP。
-GO_PXE_SRC = Path(os.environ.get("XIBMC_GO_PXE_SRC", BASE_DIR / "_netboot_ref"))
-GO_PXE_BIN = Path(
-    os.environ.get(
-        "XIBMC_GO_PXE_BIN",
-        GO_PXE_SRC / "bin" / ("netboot.exe" if os.name == "nt" else "netboot"),
-    )
-)
-# 管理端只绑回环：外部访问一律经 Python 的 /api/pxe-local/go/* 代理
-GO_PXE_HOST = os.environ.get("XIBMC_GO_PXE_HOST", "127.0.0.1")
-GO_PXE_PORT = int(os.environ.get("XIBMC_GO_PXE_PORT", "9777"))
-# Go 侧数据目录（sqlite / 日志），与 Python 的 data/pxe 共享以便共用引导文件
-GO_PXE_DATA_DIR = Path(os.environ.get("XIBMC_GO_PXE_DATA_DIR", DATA_DIR / "pxe"))
-# HTTP Boot 监听端口（Go 侧 httpboot.addr）
-GO_PXE_HTTP_PORT = int(os.environ.get("XIBMC_GO_PXE_HTTP_PORT", "8788"))
-
-# ---------------- netboot.xyz 引导层（第一阶段固件与菜单产物） ----------------
-# 第一阶段固件一律用官方 iPXE 二进制（boot.ipxe.org 下载，见
-# pxe_local/bootfiles.py）；netboot.xyz 的菜单/引导产物（iPXE 二进制 +
-# 上游菜单）由 tools_pxe/fetch_netbootxyz.py 落到 data/pxe/netbootxyz/，
-# 服务端按需引用，不再从源码构建改版 ROM。
-NETBOOTXYZ_DIR = Path(os.environ.get("XIBMC_NETBOOTXYZ_DIR",
-                                     DATA_DIR / "pxe" / "netbootxyz"))
-# 启动探活超时（秒）
-GO_PXE_START_TIMEOUT = float(os.environ.get("XIBMC_GO_PXE_START_TIMEOUT", "20"))
-
 # 远端日志拉取（Linux SSH / Windows SSH+WinRM）
 LOG_PULL_DIR = Path(os.environ.get("XIBMC_LOG_PULL_DIR", DATA_DIR / "logpull"))
 LOG_PULL_DIR.mkdir(parents=True, exist_ok=True)
@@ -264,23 +234,3 @@ HARDWARE_COLLECT_TIMEOUT = float(os.environ.get("XIBMC_HARDWARE_COLLECT_TIMEOUT"
 # RAID 阵列异步操作（建卷/删除/初始化）的任务轮询超时（秒）。
 # 大阵列的 FullInit 可能跑很久，故默认值明显大于普通请求超时。
 RAID_TASK_TIMEOUT = int(os.environ.get("XIBMC_RAID_TASK_TIMEOUT", "300"))
-
-# PXE 服务器配置
-# 远程 PXE 服务器地址（如果为空则使用本机）
-PXE_SERVER_HOST = os.environ.get("XIBMC_PXE_SERVER_HOST", "")
-PXE_SERVER_PORT = int(os.environ.get("XIBMC_PXE_SERVER_PORT", "22"))
-PXE_SERVER_USER = os.environ.get("XIBMC_PXE_SERVER_USER", "")
-PXE_SERVER_PASS = os.environ.get("XIBMC_PXE_SERVER_PASS", "")
-
-# PXE 服务器路径配置
-PXE_TFTP_ROOT = os.environ.get("XIBMC_PXE_TFTP_ROOT", "/var/lib/tftpboot")
-PXE_HTTP_ROOT = os.environ.get("XIBMC_PXE_HTTP_ROOT", "/var/www/html/xibmc")
-PXE_CONFIG_DIR = os.environ.get("XIBMC_PXE_CONFIG_DIR", "/var/lib/tftpboot/pxelinux.cfg")
-PXE_IMAGES_DIR = os.environ.get("XIBMC_PXE_IMAGES_DIR", "/var/lib/tftpboot/images")
-PXE_UNATTENDED_DIR = os.environ.get("XIBMC_PXE_UNATTENDED_DIR", "/var/www/html/xibmc/unattended")
-
-# PXE 网络配置
-PXE_DHCP_RANGE_START = os.environ.get("XIBMC_PXE_DHCP_START", "192.168.10.200")
-PXE_DHCP_RANGE_END = os.environ.get("XIBMC_PXE_DHCP_END", "192.168.10.250")
-PXE_GATEWAY = os.environ.get("XIBMC_PXE_GATEWAY", "192.168.10.1")
-PXE_DNS_SERVERS = os.environ.get("XIBMC_PXE_DNS", "8.8.8.8,8.8.4.4")

@@ -1,4 +1,4 @@
-"""独立 DHCP 服务管理，与 PXE 服务隔离配置、租约和生命周期。"""
+"""独立 DHCP 服务管理。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import time
 from typing import Any
 
 from . import config, storage
-from .pxe_local.dhcp import DHCPService, LeaseStore
+from .network_services.dhcp import DHCPService, LeaseStore
 
 SET_ENABLED = "dhcp_server.enabled"
 SET_BIND_IP = "dhcp_server.bind_ip"
@@ -222,16 +222,6 @@ class DhcpServerManager:
         storage.set_setting(SET_STATE, json.dumps(state, ensure_ascii=False))
 
     def pxe_conflict(self, bind_ip: str) -> str:
-        from .pxe_local import backend
-
-        try:
-            manager = backend.select_backend()
-            if manager.running:
-                cfg = manager.config()
-                if str(cfg.get("nic_ip") or "") == bind_ip:
-                    return f"PXE 服务正在 {bind_ip} 上运行，独立 DHCP 不能使用同一网卡"
-        except Exception:
-            pass
         return ""
 
     def start(self) -> dict[str, Any]:

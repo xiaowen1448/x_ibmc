@@ -5,11 +5,10 @@ import { $t } from '#/locales';
 /**
  * x_ibmc 控制台路由。
  * 「总览」是系统主页（介绍本系统做什么 + 各模块入口 + 实时状态）。
- * 菜单自上而下顺序：总览 / 服务器配置 / 镜像库 / PXE服务端 /
+ * 菜单自上而下顺序：总览 / 服务器配置 / 镜像库 / 网络服务 /
  *   任务 / 配置 / 压力测试 / 记录 / 售后技术支持。
  * 注意：vben 的菜单按 meta.order **升序**排列（order 小的显示在上方），
  * 因此本文件中越靠上的菜单 order 越小；数组书写顺序与显示顺序保持一致。
- * 旧版「PXE服务端」内的本机/远程模式 chips 在这里展开为二级菜单。
  */
 const xibmcRoutes: RouteRecordRaw[] = [
   {
@@ -41,36 +40,6 @@ const xibmcRoutes: RouteRecordRaw[] = [
     name: 'XibmcImages',
     path: '/xibmc/images',
     component: () => import('#/views/xibmc/images/index.vue'),
-  },
-  {
-    meta: {
-      icon: 'lucide:server',
-      order: 930,
-      title: $t('page.xibmc.pxe'),
-    },
-    name: 'XibmcPxe',
-    path: '/xibmc/pxe',
-    redirect: '/xibmc/pxe/service',
-    children: [
-      {
-        meta: { title: $t('page.xibmc.pxeService') },
-        name: 'XibmcPxeService',
-        path: '/xibmc/pxe/service',
-        component: () => import('#/views/xibmc/pxe/service/index.vue'),
-      },
-      {
-        meta: { title: $t('page.xibmc.pxeMenu') },
-        name: 'XibmcPxeMenu',
-        path: '/xibmc/pxe/menu',
-        component: () => import('#/views/xibmc/pxe/menu/index.vue'),
-      },
-      {
-        meta: { title: $t('page.xibmc.pxeClients') },
-        name: 'XibmcPxeClients',
-        path: '/xibmc/pxe/clients',
-        component: () => import('#/views/xibmc/pxe/clients/index.vue'),
-      },
-    ],
   },
   {
     meta: {

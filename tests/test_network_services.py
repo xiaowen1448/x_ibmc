@@ -12,7 +12,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 from xibmc import storage
 from xibmc.api.app import create_app
 from xibmc.dhcp_server import DhcpServerManager, validate_config, validate_static_bindings
-from xibmc.pxe_local.dhcp import DHCPService
+from xibmc.network_services.dhcp import DHCPService
 from xibmc.tftp_server import TftpServerManager
 
 
@@ -80,20 +80,6 @@ def test_dhcp_manager_saves_isolated_config(temp_db, monkeypatch):
     assert saved["port"] == 67
     assert manager.config()["pool_start"] == "192.168.50.200"
     assert manager.static_bindings() == {}
-
-
-def test_dhcp_rejects_pxe_same_nic(temp_db, monkeypatch):
-    from xibmc.pxe_local import backend
-
-    class RunningPxe:
-        running = True
-
-        def config(self):
-            return {"nic_ip": "192.168.50.10"}
-
-    monkeypatch.setattr(backend, "select_backend", lambda: RunningPxe())
-    assert "同一网卡" in DhcpServerManager().pxe_conflict("192.168.50.10")
-    assert DhcpServerManager().pxe_conflict("192.168.60.10") == ""
 
 
 def test_tftp_manager_saves_isolated_root(temp_db, monkeypatch):

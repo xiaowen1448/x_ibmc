@@ -6,12 +6,11 @@ import { IconifyIcon } from '@vben/icons';
 
 import { useRouter } from 'vue-router';
 
-import { Button, Card, Col, Empty, Input, Row, Space, Tag } from 'ant-design-vue';
+import { Button, Card, Col, Empty, Input, Row, Space } from 'ant-design-vue';
 
 import { brandTitle, getBrand } from '#/brand';
 
 import {
-  getPxeLocalStatusApi,
   listBmcsApi,
   listSupportCasesApi,
   listTasksApi,
@@ -26,7 +25,7 @@ interface ModuleEntry {
   desc: string;
   icon: string;
   path: string;
-  category: 'assets' | 'pxe' | 'operations' | 'support';
+  category: 'assets' | 'network' | 'operations' | 'support';
   accent: 'blue' | 'violet' | 'cyan' | 'amber' | 'emerald';
 }
 
@@ -35,7 +34,7 @@ type ModuleCategory = 'all' | ModuleEntry['category'];
 const CATEGORIES: { label: string; value: ModuleCategory }[] = [
   { label: '全部模块', value: 'all' },
   { label: '资产与配置', value: 'assets' },
-  { label: '网络启动', value: 'pxe' },
+  { label: '网络服务', value: 'network' },
   { label: '任务与运维', value: 'operations' },
   { label: '支持与记录', value: 'support' },
 ];
@@ -52,26 +51,18 @@ const MODULES: ModuleEntry[] = [
   },
   {
     title: '镜像库',
-    desc: 'ISO 登记与分发，eiso 按需读 ISO 内部文件，PXE 引导即取即用',
+    desc: 'ISO 登记、镜像文件管理与虚拟媒体挂载',
     icon: 'lucide:hard-drive-download',
     path: '/xibmc/images',
     category: 'assets',
     accent: 'cyan',
   },
   {
-    title: 'PXE 服务',
-    desc: 'DHCP / ProxyDHCP、TFTP、HTTP Boot，一键启停',
-    icon: 'lucide:settings',
-    path: '/xibmc/pxe/service',
-    category: 'pxe',
-    accent: 'emerald',
-  },
-  {
     title: 'DHCP 服务',
-    desc: '独立 DHCP 地址池、网关、DNS、租约与静态绑定，与 PXE 网卡冲突自动拦截',
+    desc: '独立 DHCP 地址池、网关、DNS、租约与静态绑定',
     icon: 'lucide:network',
     path: '/xibmc/dhcp',
-    category: 'pxe',
+    category: 'network',
     accent: 'blue',
   },
   {
@@ -79,28 +70,12 @@ const MODULES: ModuleEntry[] = [
     desc: 'tftpd64 风格多协议控制台：TFTP、DHCP、DNS、SNTP、Syslog 与 TFTP 客户端',
     icon: 'lucide:folder-sync',
     path: '/xibmc/tftp',
-    category: 'pxe',
-    accent: 'cyan',
-  },
-  {
-    title: '启动菜单',
-    desc: 'iPXE 引导菜单、镜像版本与装机方案绑定、无人值守应答文件',
-    icon: 'lucide:list',
-    path: '/xibmc/pxe/menu',
-    category: 'pxe',
-    accent: 'blue',
-  },
-  {
-    title: '客户端与监控',
-    desc: 'DHCP 租约、TFTP/NFS 传输明细、装机进度与回呼状态',
-    icon: 'lucide:monitor',
-    path: '/xibmc/pxe/clients',
-    category: 'pxe',
+    category: 'network',
     accent: 'cyan',
   },
   {
     title: '配置',
-    desc: '镜像 / 驱动 / 工具库、默认密码、界面品牌、PXE、机型与 GPU 目录',
+    desc: '镜像 / 驱动 / 工具库、默认密码、界面品牌、媒体、机型与 GPU 目录',
     icon: 'lucide:settings',
     path: '/xibmc/config',
     category: 'assets',
@@ -149,7 +124,6 @@ const filteredModules = computed(() => {
 
 const stats = ref({
   bmcTotal: 0,
-  pxeRunning: false,
   busyTasks: 0,
   caseTotal: 0,
   loaded: false,
@@ -160,15 +134,13 @@ const logoSrc = brand?.logo_url || '/logo.svg';
 
 async function loadStats() {
   try {
-    const [bmcs, pxe, tasks, cases] = await Promise.all([
+    const [bmcs, tasks, cases] = await Promise.all([
       listBmcsApi().catch(() => []),
-      getPxeLocalStatusApi().catch(() => null),
       listTasksApi({ limit: 200 }).catch(() => []),
       listSupportCasesApi({ limit: 1 }).catch(() => ({ total: 0 })),
     ]);
     stats.value = {
       bmcTotal: bmcs.length,
-      pxeRunning: Boolean(pxe?.running),
       busyTasks: tasks.filter(
         (t) => t.status === 'running' || t.status === 'pending',
       ).length,
@@ -205,11 +177,11 @@ onMounted(loadStats);
             <h1 class="hero-title">{{ brandTitle() }}</h1>
             <p class="hero-summary">
               批量带外服务器编排系统 —— BMC 资产台账 · RAID 配置 · 无人值守装机 ·
-              PXE 网络启动 · GPU 驱动安装 · 远端日志拉取
+              GPU 驱动安装 · 远端日志拉取
             </p>
             <div class="hero-tags">
               <span>BMC / iBMC</span>
-              <span>PXE 无人值守</span>
+              <span>无人值守装机</span>
               <span>批量任务编排</span>
               <span>内网部署</span>
             </div>
@@ -238,22 +210,6 @@ onMounted(loadStats);
               {{ stats.loaded ? stats.bmcTotal : '—' }}
             </div>
             <div class="stat-hint">BMC 资产台账中的服务器总数</div>
-          </Card>
-        </Col>
-        <Col :xs="12" :lg="6">
-          <Card :bordered="false" class="stat-card">
-            <div class="stat-heading">
-              <span>本机 PXE 服务</span>
-              <span class="stat-icon stat-icon--emerald">
-                <IconifyIcon icon="lucide:radio-tower" />
-              </span>
-            </div>
-            <div class="stat-value stat-value--status">
-              <Tag :color="stats.pxeRunning ? 'green' : 'default'">
-                {{ stats.loaded ? (stats.pxeRunning ? '运行中' : '已停止') : '—' }}
-              </Tag>
-            </div>
-            <div class="stat-hint">DHCP / TFTP / HTTP Boot 服务状态</div>
           </Card>
         </Col>
         <Col :xs="12" :lg="6">

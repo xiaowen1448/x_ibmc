@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 
-from ... import config, pxe as pxe_svc
+from ... import config, media as media_svc
 
 router = APIRouter()
 
@@ -50,7 +50,7 @@ async def serve_iso(name: str, request: Request) -> Any:
     """把 ISO 目录下的文件提供给 BMC / 安装器拉取（虚拟媒体、inst.repo）。
 
     仅允许 ISO 目录内的文件，取 basename 防路径穿越。
-    ISO 目录可通过 PXE 配置页动态设置。
+    ISO 目录可通过媒体配置动态设置。
 
     **必须支持 HEAD**：dracut 的 ``inst.repo`` 处理逻辑先用 HEAD 判断这个 URL
     是"一个文件"还是"一个目录"。FastAPI 的 ``@router.get`` 只注册 GET，
@@ -62,7 +62,7 @@ async def serve_iso(name: str, request: Request) -> Any:
     from fastapi.responses import FileResponse
 
     safe = Path(name).name
-    iso_dir = pxe_svc.iso_dir().resolve()
+    iso_dir = media_svc.iso_dir().resolve()
     iso = (iso_dir / safe).resolve()
     try:
         iso.relative_to(iso_dir)
@@ -87,7 +87,7 @@ async def upload_iso(file: UploadFile = File(...)) -> dict[str, Any]:
     - 写盘异常时清理半成品文件
     """
     name = _safe_iso_name(file.filename)
-    iso_root = pxe_svc.iso_dir().resolve()
+    iso_root = media_svc.iso_dir().resolve()
     iso_root.mkdir(parents=True, exist_ok=True)
 
     max_bytes = int(config.ISO_UPLOAD_MAX_GB * 1024 ** 3)
@@ -146,7 +146,7 @@ async def upload_iso(file: UploadFile = File(...)) -> dict[str, Any]:
     return {
         "name": real.name,
         "path": str(real),
-        "url": pxe_svc.iso_url(real.name),
+        "url": media_svc.iso_url(real.name),
         "size": size,
         "size_gb": round(size / 1024 ** 3, 2),
     }

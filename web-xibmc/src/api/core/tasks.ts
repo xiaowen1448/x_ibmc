@@ -1,4 +1,4 @@
-/** 任务队列相关接口（/api/tasks、/api/pxe-install）。 */
+/** 任务队列相关接口（/api/tasks）。 */
 
 import { requestClient } from '#/api/request';
 
@@ -6,14 +6,12 @@ export type TaskKind =
   | 'provision'
   | 'raid'
   | 'collect'
-  | 'pxe_install'
   | 'power'
   | 'boot'
   | 'media'
   | 'bios'
   | 'firmware'
-  | 'three_stage_install'
-  | 'pxe_provision';
+  | 'opengauss_install';
 
 export interface TaskItem {
   id: string;
@@ -70,13 +68,4 @@ export async function createCollectTaskApi(data: {
   bmc_ids: string[];
 }): Promise<TaskItem> {
   return requestClient.post<TaskItem>('/collect', data);
-}
-
-export async function createPxeInstallTaskApi(data: {
-  iso_name: string;
-  kernel: string;
-  initrd: string;
-  append: string;
-}): Promise<TaskItem> {
-  return requestClient.post<TaskItem>('/pxe-install', data);
 }

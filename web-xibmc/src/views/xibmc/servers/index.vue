@@ -303,7 +303,6 @@ const INSTALL_META: Record<string, { label: string; color: string }> = {
   cd_boot_prepared: { label: '已挂载 ISO', color: 'blue' },
   installing: { label: '安装中', color: 'blue' },
   completed: { label: '已完成', color: 'green' },
-  pxe_boot_prepared: { label: '已设 PXE 引导', color: 'blue' },
 };
 
 const installStates = ref<Record<string, InstallState>>({});

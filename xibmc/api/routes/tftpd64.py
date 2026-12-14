@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from ... import dns_server, sntp_server, syslog_server, tftp_client, tftp_server
-from ...pxe_local.tftp import safe_resolve
+from ...network_services.tftp import safe_resolve
 
 router = APIRouter(prefix="/tftpd64", tags=["tftpd64"])
 

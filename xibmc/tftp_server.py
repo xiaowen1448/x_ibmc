@@ -1,4 +1,4 @@
-"""独立只读 TFTP 服务，默认目录和端口与 PXE 服务分离。"""
+"""独立 TFTP 服务。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config, storage
-from .pxe_local.tftp import TFTPService, safe_resolve
+from .network_services.tftp import TFTPService, safe_resolve
 
 SET_ENABLED = "tftp_server.enabled"
 SET_BIND_IP = "tftp_server.bind_ip"
@@ -96,16 +96,6 @@ class TftpServerManager:
         return {**self.config(), "needs_restart": self.running}
 
     def pxe_conflict(self, bind_ip: str, port: int) -> str:
-        from .pxe_local import backend
-
-        try:
-            manager = backend.select_backend()
-            if manager.running:
-                cfg = manager.config()
-                if str(cfg.get("nic_ip") or "") == bind_ip and int(cfg.get("tftp_port") or 69) == port:
-                    return f"PXE TFTP 已在 {bind_ip}:{port} 运行，请更换独立 TFTP 端口或网卡"
-        except Exception:
-            pass
         return ""
 
     def start(self) -> dict[str, Any]:
