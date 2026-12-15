@@ -70,8 +70,8 @@ BRAND_DIR.mkdir(parents=True, exist_ok=True)
 BRAND_LOGO_MAX_BYTES = int(os.environ.get("XIBMC_BRAND_LOGO_MAX_BYTES", str(2 * 1024 ** 2)))
 
 # 界面品牌默认值（未自定义时使用）
-BRAND_DEFAULT_TITLE = os.environ.get("XIBMC_BRAND_TITLE", "x_ibmc 批量带外控制台")
-BRAND_DEFAULT_NAME = os.environ.get("XIBMC_BRAND_NAME", "x_ibmc")
+BRAND_DEFAULT_TITLE = os.environ.get("XIBMC_BRAND_TITLE", "Admin")
+BRAND_DEFAULT_NAME = os.environ.get("XIBMC_BRAND_NAME", "Admin")
 
 SUPPORT_DIR = Path(os.environ.get("XIBMC_SUPPORT_DIR", DATA_DIR / "support"))
 SUPPORT_DIR.mkdir(parents=True, exist_ok=True)

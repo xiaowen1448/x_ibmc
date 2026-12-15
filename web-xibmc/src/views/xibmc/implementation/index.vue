@@ -65,6 +65,8 @@ const pendingExcel = ref<File | null>(null);
 const form = reactive<ImplementationPayload>(emptyForm());
 
 const importOpen = ref(false);
+const importMode = ref<'implementation' | 'hardware'>('implementation');
+const importInput = ref<HTMLInputElement | null>(null);
 const importHeaders = ref<string[]>([]);
 const importItems = ref<ImplementationPayload[]>([]);
 const importHardware = ref<{
@@ -90,17 +92,7 @@ const previewExcel = ref<{ name: string; rows: any[][]; total_rows: number }[]>(
 const previewLoading = ref(false);
 
 const columns = [
-  { title: '项目名称', dataIndex: 'project_name', width: 160 },
-  { title: '客户名称', dataIndex: 'customer_name', width: 150 },
-  { title: '设备型号', dataIndex: 'device_model', width: 170 },
-  { title: '序列号', dataIndex: 'serial_number', width: 170 },
-  { title: '操作系统', dataIndex: 'os_version', width: 130 },
-  { title: '实施类型', dataIndex: 'implementation_type', width: 120 },
-  { title: '状态', dataIndex: 'status', width: 100 },
-  { title: '负责人', dataIndex: 'owner', width: 110 },
-  { title: '实施日期', dataIndex: 'implemented_at', width: 120 },
-  { title: '附件', dataIndex: 'attachments', width: 100 },
-  { title: '硬件信息', dataIndex: 'hardware', width: 150 },
+  ...importColumns,
   { title: '操作', dataIndex: 'actions', width: 210, fixed: 'right' as const },
 ];
 
@@ -166,6 +158,7 @@ async function remove(record: ImplementationRecord) {
 
 async function previewExcelFile(file: File) {
   const res = await previewImplementationExcelApi(file);
+  importMode.value = res.hardware ? 'hardware' : 'implementation';
   importHeaders.value = res.headers ?? [];
   importItems.value = res.items ?? [];
   importHardware.value = res.hardware ?? null;
@@ -199,35 +192,32 @@ onMounted(loadRecords);
 
 <template>
   <Page
-    description="实施信息台账：支持 Excel 批量导入、Word/Excel 附件、在线预览、编辑保存与导出。"
+    description="硬件配置信息台账：支持硬件配置导入、Word/Excel 附件、在线预览、编辑保存与导出。"
     title="实施信息表"
   >
     <template #extra>
-      <Space wrap>
+      <Space>
         <Button :loading="loading" @click="loadRecords">刷新</Button>
+        <Button @click="importInput?.click()">硬件配置导入</Button>
         <Button @click="openDownload('/implementation/export.xlsx')">导出 Excel</Button>
         <Button type="primary" @click="openEdit()">新增记录</Button>
       </Space>
     </template>
 
-    <Card class="mb-4" size="small" title="Excel 批量导入">
-      <Alert
-        class="mb-3"
-        message="首行使用中文表头：项目名称、客户名称、设备型号、序列号、操作系统、实施类型、状态、负责人、实施日期、备注。"
-        type="info"
-        show-icon
-      />
-      <input
-        accept=".xlsx,.xls"
-        type="file"
-        @change="(e) => {
-          const file = (e.target as HTMLInputElement).files?.[0];
-          if (file) previewExcelFile(file);
-        }"
-      />
-    </Card>
+    <input
+      ref="importInput"
+      accept=".xlsx,.xls"
+      class="hidden"
+      type="file"
+      @change="(event) => {
+        const input = event.target as HTMLInputElement;
+        const file = input.files?.[0];
+        if (file) previewExcelFile(file);
+        input.value = '';
+      }"
+    />
 
-    <Card size="small" title="实施记录">
+    <Card size="small" title="硬件配置信息记录">
       <template #extra>
         <Input.Search
           v-model:value="keyword"
@@ -252,12 +242,11 @@ onMounted(loadRecords);
               {{ record.status || '—' }}
             </Tag>
           </template>
-          <template v-else-if="column.dataIndex === 'attachments'">
-            <Space :size="4">
-              <Tag v-if="record.attachments?.word" color="blue">Word</Tag>
-              <Tag v-if="record.attachments?.excel" color="green">Excel</Tag>
-              <span v-if="!record.attachments?.word && !record.attachments?.excel">—</span>
-            </Space>
+          <template v-else-if="column.dataIndex === 'hardware'">
+            <Tag v-if="record.hardware" color="blue">
+              已解析 {{ Object.keys(record.hardware.summary?.counts ?? {}).length }} 类明细
+            </Tag>
+            <span v-else>—</span>
           </template>
           <template v-else-if="column.dataIndex === 'actions'">
             <Space :size="4" wrap>
@@ -308,7 +297,7 @@ onMounted(loadRecords);
       </Form>
     </Drawer>
 
-    <Modal v-model:open="importOpen" title="Excel 导入预览" :width="importHardware ? 1400 : 1100" :footer="null">
+    <Modal v-model:open="importOpen" :title="importMode === 'hardware' ? '硬件配置导入预览' : 'Excel 导入预览'" :width="importHardware ? 1400 : 1100" :footer="null">
       <Alert class="mb-3" :message="importHardware ? `识别到硬件详情：${importHardware.summary.model || '未知型号'} / ${importHardware.summary.serial || '未知序列号'}，共 ${importHardware.sheets.length || Object.keys(importHardware.summary.counts).length} 类明细` : '共解析 ' + importItems.length + ' 条，表头：' + importHeaders.join(' / ')" type="info" show-icon />
       <Space v-if="importHardware" class="mb-3" wrap>
         <Tag v-for="sheet in importHardware.sheets" :key="sheet.name" color="blue">{{ sheet.name }} · {{ sheet.count }}</Tag>

@@ -1,6 +1,7 @@
 import json
 import time
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -966,6 +967,8 @@ def test_login_system_detection_and_specified_distro_priority(temp_db):
         os_family = "linux"
 
         def run(self, command, timeout=0):
+            if command == "uname -m":
+                return SimpleNamespace(exit_code=0, stdout="x86_64\n", stderr="")
             return Result()
 
     host = stress_hosts.save_host({
@@ -981,6 +984,7 @@ def test_login_system_detection_and_specified_distro_priority(temp_db):
     assert restored["detected_distro"] == "openeuler"
     assert restored["os_version"] == "22.03"
     assert restored["system_type"] == "linux"
+    assert restored["arch"] == "x86_64"
     stress_hosts.update_status(host["id"], "connected", "登录成功")
     stress_runtime.apply_detected_system(host, Transport())
     assert stress_hosts.list_hosts()[0]["connection_status"] == "connected"
@@ -991,6 +995,14 @@ def test_login_system_detection_and_specified_distro_priority(temp_db):
     })
     stress_runtime.apply_detected_system(specified, Transport())
     assert stress_hosts.list_hosts()[1]["distro"] == "ubuntu"
+
+
+def test_arch_normalization():
+    from xibmc import stress_runtime
+
+    assert stress_runtime._normalize_arch("AMD64") == "x86_64"
+    assert stress_runtime._normalize_arch("arm64") == "aarch64"
+    assert stress_runtime._normalize_arch("aarch64") == "aarch64"
 
 
 def test_remote_stop_terminates_process_groups(temp_db, monkeypatch):

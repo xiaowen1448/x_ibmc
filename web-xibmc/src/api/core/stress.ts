@@ -35,6 +35,7 @@ export interface StressHost {
   detected_distro: string;
   detected_system: string;
   os_version: string;
+  arch: string;
   transport: 'ssh' | 'winrm';
   note: string;
   connection_status: 'not_logged_in' | 'connecting' | 'connected' | 'disconnected';
@@ -54,8 +55,8 @@ export interface StressHost {
   tool: string;
   exe_path: string;
   parameter_id: string;
-  gpu_install_enabled: boolean;
-  gpu_profile_id: string;
+  gpu_install_enabled?: boolean;
+  gpu_profile_id?: string;
 }
 
 export type StressHostPayload = Partial<StressHost> & { password?: string };
@@ -174,7 +175,7 @@ export interface StressInstallJob {
   id: string;
   host_id: string;
   tool_id: string;
-  status: 'running' | 'done' | 'failed';
+  status: 'running' | 'paused' | 'stopped' | 'done' | 'failed';
   progress: number;
   current_step: string;
   logs: string[];
@@ -189,6 +190,7 @@ export interface StressInstallJob {
   error: string;
   created_at: number;
   updated_at: number;
+  component_progress?: Record<string, { downloaded: number; total: number; percent: number; status: string; package?: GpuPackage }>;
 }
 
 export interface ButtonScriptConfig {
@@ -308,6 +310,10 @@ export async function listOperationLogsApi(limit = 200): Promise<{ logs: Operati
   return requestClient.get('/stress/operation-logs', { params: { limit } });
 }
 
+export async function recordStressOperationApi(data: { action: string; host_id?: string; status?: number; message?: string }): Promise<any> {
+  return requestClient.post('/stress/operation-logs', data);
+}
+
 export async function listStressSourcesApi(): Promise<{ sources: StressSource[] }> {
   return requestClient.get('/stress/sources');
 }
@@ -337,24 +343,30 @@ export interface GpuPackage {
   size_bytes: number;
   modified_at: number;
   directory: string;
+  valid: boolean;
+  integrity_error: string;
 }
 
 export interface GpuJob {
   id: string;
-  kind: 'install' | 'download';
+  kind: 'install' | 'uninstall' | 'download';
   host_id: string;
-  status: 'running' | 'done' | 'failed';
+  status: 'running' | 'paused' | 'stopped' | 'done' | 'failed';
   progress: number;
   logs: string[];
-  steps: { key: string; title: string; status: string; started_at: number; finished_at: number }[];
+  steps: { key: string; title: string; status: 'pending' | 'running' | 'done' | 'failed' | 'skipped'; started_at: number; finished_at: number }[];
   error: string;
   created_at: number;
   finished_at: number;
+  updated_at: number;
   profile?: GpuProfile;
+  components?: ('driver' | 'cuda')[];
+  name?: string;
   package?: GpuPackage;
   filename?: string;
   system_version?: string;
   tools?: Record<string, any>;
+  component_progress?: Record<string, { downloaded: number; total: number; percent: number; status: string; package?: GpuPackage }>;
 }
 
 export async function listGpuProfilesApi(): Promise<{ profiles: GpuProfile[] }> {
@@ -363,6 +375,30 @@ export async function listGpuProfilesApi(): Promise<{ profiles: GpuProfile[] }> 
 
 export async function saveGpuProfileApi(data: Omit<GpuProfile, 'id' | 'tested' | 'chapters'>): Promise<any> {
   return requestClient.post('/stress/gpu/profiles', data);
+}
+
+export async function updateGpuProfileApi(profileId: string, data: Omit<GpuProfile, 'id' | 'tested' | 'chapters'>): Promise<any> {
+  return requestClient.put(`/stress/gpu/profiles/${encodeURIComponent(profileId)}`, data);
+}
+
+export async function deleteGpuProfileApi(profileId: string): Promise<any> {
+  return requestClient.delete(`/stress/gpu/profiles/${encodeURIComponent(profileId)}`);
+}
+
+export async function listOfficialGpuVersionsApi(refresh = false): Promise<{ driver_versions: string[]; cuda_versions: string[]; cuda_archives: Record<string, string>; systems: { id: string; label: string; versions: { id: string; label: string; available?: boolean }[] }[]; updated_at: number; compatibility_summary?: { compatible: boolean; message: string } }> {
+  return requestClient.get('/stress/gpu/official-versions', { params: { refresh }, timeout: 60_000 });
+}
+
+export async function getOfficialGpuCacheApi(): Promise<{ driver_versions?: string[]; cuda_versions?: string[]; systems?: { id: string; label: string; versions: { id: string; label: string; available?: boolean }[] }[]; updated_at?: number }> {
+  return requestClient.get('/stress/gpu/official-cache');
+}
+
+export async function resolveOfficialGpuUrlsApi(driverVersion: string, cudaVersion: string, arch = 'x86_64'): Promise<{ driver_url: string; cuda_url: string }> {
+  return requestClient.post('/stress/gpu/official-resolve', { driver_version: driverVersion, cuda_version: cudaVersion, arch }, { timeout: 60_000 });
+}
+
+export async function checkGpuCompatibilityApi(driverVersion: string, cudaVersion: string): Promise<{ compatible: boolean; verified: boolean; minimum_driver: string; message: string }> {
+  return requestClient.post('/stress/gpu/compatibility', { driver_version: driverVersion, cuda_version: cudaVersion });
 }
 
 export async function listGpuPackagesApi(): Promise<{ packages: GpuPackage[]; directories: string[] }> {
@@ -387,6 +423,26 @@ export async function downloadGpuPackageApi(profileId: string, component: 'drive
   return requestClient.post('/stress/gpu/download', { profile_id: profileId, component, system_version: systemVersion });
 }
 
+export async function downloadGpuPackagesApi(profileId: string, systemVersion = 'generic'): Promise<{ job_id: string }> {
+  return requestClient.post('/stress/gpu/download-combined', { profile_id: profileId, system_version: systemVersion });
+}
+
+export async function pauseGpuDownloadApi(jobId: string): Promise<any> {
+  return requestClient.post(`/stress/gpu/download-jobs/${encodeURIComponent(jobId)}/pause`);
+}
+
+export async function resumeGpuDownloadApi(jobId: string): Promise<any> {
+  return requestClient.post(`/stress/gpu/download-jobs/${encodeURIComponent(jobId)}/resume`);
+}
+
+export async function stopGpuDownloadApi(jobId: string): Promise<any> {
+  return requestClient.post(`/stress/gpu/download-jobs/${encodeURIComponent(jobId)}/stop`);
+}
+
+export async function cleanGpuDownloadApi(jobId: string): Promise<any> {
+  return requestClient.post(`/stress/gpu/download-jobs/${encodeURIComponent(jobId)}/clean`);
+}
+
 export async function installHostGpuApi(hostId: string, data: {
   profile_id: string;
   driver_id: string;
@@ -395,6 +451,26 @@ export async function installHostGpuApi(hostId: string, data: {
   reboot_after: boolean;
 }): Promise<{ job_id: string }> {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-install`, data);
+}
+
+export async function autoInstallHostGpuApi(hostId: string): Promise<{ job_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-auto-install`);
+}
+
+export async function uninstallHostGpuApi(hostId: string): Promise<{ job_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-uninstall`);
+}
+
+export async function detectHostGpuApi(hostId: string): Promise<any> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-detect`, undefined, { timeout: 120_000 });
+}
+
+export async function getGpuJobApi(jobId: string): Promise<GpuJob> {
+  return requestClient.get(`/stress/gpu/jobs/${encodeURIComponent(jobId)}`);
+}
+
+export async function deleteGpuJobApi(jobId: string, deleteFiles = true): Promise<any> {
+  return requestClient.delete(`/stress/gpu/jobs/${encodeURIComponent(jobId)}`, { params: { delete_files: deleteFiles } });
 }
 
 export async function listGpuJobsApi(hostId = ''): Promise<{ jobs: GpuJob[] }> {
@@ -415,6 +491,10 @@ export async function updateStressSourceTypesApi(sourceId: string, kinds: Stress
 
 export async function disconnectStressHostApi(hostId: string): Promise<any> {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/disconnect`);
+}
+
+export async function testStressHostConnectionApi(hostId: string): Promise<any> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/test-connection`, undefined, { timeout: 60_000 });
 }
 
 export async function startStressHostTaskApi(hostId: string): Promise<{ ok: boolean; run_id: string }> {

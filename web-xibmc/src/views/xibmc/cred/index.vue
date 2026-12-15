@@ -86,7 +86,6 @@ const columns = [
   { dataIndex: 'username', title: '用户名', width: 180 },
   { dataIndex: 'system_type', title: '系统类别', width: 130 },
   { dataIndex: 'distro', title: '系统版本', width: 150 },
-  { dataIndex: 'note', title: '备注' },
   { dataIndex: 'password', title: '密码', width: 220 },
   { dataIndex: 'action', title: '操作', width: 160 },
 ];

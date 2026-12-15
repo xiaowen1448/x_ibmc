@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 
-import { Alert, Button, Card, Checkbox, Descriptions, Form, Input, InputNumber, Modal, Popconfirm, Table, Tag, message } from 'ant-design-vue';
+import { Button, Card, Checkbox, Descriptions, Form, Input, InputNumber, Modal, Popconfirm, Table, Tag, message } from 'ant-design-vue';
 
 import { listButtonScriptsApi, resetButtonScriptApi, saveButtonScriptApi, type ButtonScriptConfig } from '#/api';
 
@@ -64,9 +64,6 @@ onMounted(load);
 <template>
   <Card size="small" title="按钮功能配置">
     <template #extra><Button :loading="loading" @click="load">刷新</Button></template>
-    <Alert class="mb-3" type="info" show-icon message="这里配置测试主机页面按钮的实际执行逻辑">
-      <template #description>安装、卸载、检测可替换内置流程；启动和停止在内置流程前增加检查或清理。所有自定义脚本默认关闭，启用后立即对后续按钮操作生效。</template>
-    </Alert>
     <Table :columns="columns" :data-source="rows" :loading="loading" :pagination="false" row-key="action" size="small">
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'label'">
@@ -96,7 +93,7 @@ onMounted(load);
           <Checkbox v-model:checked="form.enabled">启用自定义脚本（关闭时使用内置流程）</Checkbox>
         </Form.Item>
         <Form.Item label="实现脚本" extra="脚本以远程 Linux Bash 执行，自动使用 root 或 sudo；占位符在传递前按 Shell 参数转义。">
-          <Input.TextArea v-model:value="form.script" :rows="18" class="font-mono text-xs" spellcheck="false" />
+          <Input.TextArea v-model:value="form.script" :rows="18" class="font-mono text-xs" spellcheck="false" :style="{ resize: 'both', width: '100%', minHeight: '320px', maxHeight: '70vh', overflow: 'auto' }" />
         </Form.Item>
         <Form.Item label="执行超时（秒）">
           <InputNumber v-model:value="form.timeout" :min="1" :max="86400" class="!w-48" />

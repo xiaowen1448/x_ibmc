@@ -17,11 +17,12 @@ export const overridesPreferences = defineOverridesPreferences({
     // 内部运维工具：无需 refresh token 相关交互
     enableRefreshToken: false,
     defaultHomePath: '/xibmc/overview',
-    name: 'x_ibmc',
+    name: 'Admin',
   },
   // 默认图标用随包发布的本地文件：控制台跑在内网，框架自带的 unpkg 地址
   // 不可达时左上角会是裂图。自定义 logo 见 src/brand.ts（/api/settings/ui）。
   logo: {
+    enable: true,
     source: '/logo.svg',
   },
   copyright: {

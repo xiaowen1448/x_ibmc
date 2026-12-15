@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +23,11 @@ def test_all_host_buttons_have_default_function_scripts(client):
     assert [item["action"] for item in configs] == ["install", "uninstall", "check", "stop_install", "start", "stop"]
     assert all(not item["enabled"] for item in configs)
     assert all(item["script"].startswith("set -euo pipefail") for item in configs)
+    install = next(item for item in configs if item["action"] == "install")
+    uninstall = next(item for item in configs if item["action"] == "uninstall")
+    assert "apt-get" in install["script"] and "dnf" in install["script"]
+    assert "gpu_burn" in install["script"] and "nvcc" in install["script"]
+    assert "remove_package" in uninstall["script"] and "/usr/local/bin" in uninstall["script"]
 
 
 def test_button_script_crud_and_reset(client):
@@ -41,6 +47,15 @@ def test_placeholders_are_shell_quoted():
     script, timeout = stress_button_scripts.render_script("check", host, {"tool": "name with spaces"})
     assert "'name with spaces'" in script
     assert timeout == 120
+
+
+def test_legacy_example_script_is_upgraded_to_detailed_default(client):
+    storage.set_setting(stress_button_scripts._KEY, json.dumps({
+        "install": {"enabled": True, "script": "set -euo pipefail\n# 示例：验证工具已由自定义脚本安装\ncommand -v {tool}\n", "timeout": 30},
+    }))
+    config = stress_button_scripts.get_config("install")
+    assert "apt-get" in config["script"]
+    assert config["enabled"] is True and config["timeout"] == 30
 
 
 def test_execute_uploads_script_and_uses_privileged_shell(client, monkeypatch):

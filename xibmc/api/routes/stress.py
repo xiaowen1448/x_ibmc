@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from ... import config, gpu_profiles, operation_logs, stress_button_scripts, stress_hosts, stress_sources, stress_tasks, stress_tools
 from ...stress_runtime import TOOL_LABELS, install_manager, linux_command, manager as runtime_manager, parameter_summary, resolve_host_tools, tool_installed_path
-from ...stress_runtime import check_host_tools, check_tool_availability, cleanup_host_run, disconnect_host, get_host_metrics, login_host, normalize_request, scan_stress_hosts, uninstall_host_tool
+from ...stress_runtime import check_host_tools, check_tool_availability, cleanup_host_run, disconnect_host, get_host_metrics, login_host, normalize_request, scan_stress_hosts, test_host_connection, uninstall_host_tool
 
 router = APIRouter(prefix="/stress", tags=["stress"])
 
@@ -27,6 +27,15 @@ router = APIRouter(prefix="/stress", tags=["stress"])
 @router.get("/operation-logs")
 def list_operation_logs(limit: int = 200) -> dict[str, Any]:
     return {"logs": operation_logs.list_logs(limit)}
+
+
+@router.post("/operation-logs")
+def create_operation_log(body: dict[str, Any]) -> dict[str, Any]:
+    operation_logs.record(
+        "UI", str(body.get("action") or "button"), int(body.get("status") or 200),
+        0, str(body.get("message") or ""),
+    )
+    return {"ok": True}
 
 
 class StressHostIn(BaseModel):
@@ -38,6 +47,7 @@ class StressHostIn(BaseModel):
     os: str = "linux"
     system_type: str = "linux"
     distro: str = "generic"
+    arch: str = ""
     transport: str = "ssh"
     note: str = ""
     kinds: list[str] = ["x86cpu", "memory", "gpu"]
@@ -130,6 +140,8 @@ class GpuProfileIn(BaseModel):
     driver_url: str
     cuda_url: str
     reference: str = ""
+    systems: list[str] = []
+    gpu_models: list[str] = []
 
 
 class GpuInstallIn(BaseModel):
@@ -331,6 +343,55 @@ def create_gpu_profile(body: GpuProfileIn) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.put("/gpu/profiles/{profile_id}")
+def edit_gpu_profile(profile_id: str, body: GpuProfileIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "profile": gpu_profiles.update_profile(profile_id, body.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/gpu/profiles/{profile_id}")
+def delete_gpu_profile(profile_id: str) -> dict[str, Any]:
+    try:
+        if not gpu_profiles.delete_profile(profile_id):
+            raise ValueError("自定义组合不存在或不可删除")
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/gpu/official-versions")
+def list_official_gpu_versions(refresh: bool = False) -> dict[str, Any]:
+    try:
+        return gpu_profiles.official_versions(refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"获取 NVIDIA 官方版本失败：{exc}") from exc
+
+
+@router.get("/gpu/official-cache")
+def get_official_gpu_cache() -> dict[str, Any]:
+    return gpu_profiles.official_cache()
+
+
+@router.post("/gpu/official-resolve")
+def resolve_official_gpu_urls(body: dict[str, str]) -> dict[str, Any]:
+    try:
+        return gpu_profiles.resolve_official_urls(
+            body.get("driver_version") or "", body.get("cuda_version") or "",
+            body.get("arch") or "x86_64",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"解析 NVIDIA 官方下载地址失败：{exc}") from exc
+
+
+@router.post("/gpu/compatibility")
+def check_gpu_compatibility(body: dict[str, str]) -> dict[str, Any]:
+    return gpu_profiles.check_compatibility(body.get("driver_version") or "", body.get("cuda_version") or "")
+
+
 @router.get("/gpu/packages")
 def list_gpu_packages() -> dict[str, Any]:
     return {"packages": gpu_profiles.list_packages(), "directories": [str(path) for path in gpu_profiles.package_directories()]}
@@ -371,6 +432,37 @@ def download_gpu_package(body: dict[str, str]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/gpu/download-combined")
+def download_gpu_packages(body: dict[str, str]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job_id": gpu_profiles.manager.download_combined(
+            body.get("profile_id") or "", body.get("system_version") or "generic",
+        )}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/gpu/download-jobs/{job_id}/pause")
+def pause_gpu_download(job_id: str) -> dict[str, Any]:
+    if not gpu_profiles.manager.pause_download(job_id):
+        raise HTTPException(status_code=400, detail="当前没有可暂停的下载任务")
+    return {"ok": True, "job_id": job_id}
+
+
+@router.post("/gpu/download-jobs/{job_id}/resume")
+def resume_gpu_download(job_id: str) -> dict[str, Any]:
+    if not gpu_profiles.manager.resume_download(job_id):
+        raise HTTPException(status_code=400, detail="当前没有可继续的下载任务")
+    return {"ok": True, "job_id": job_id}
+
+
+@router.post("/gpu/download-jobs/{job_id}/stop")
+def stop_gpu_download(job_id: str) -> dict[str, Any]:
+    if not gpu_profiles.manager.stop_download(job_id):
+        raise HTTPException(status_code=400, detail="当前没有可停止的下载任务")
+    return {"ok": True, "job_id": job_id}
+
+
 @router.post("/hosts/{host_id}/gpu-install")
 def install_host_gpu(host_id: str, body: GpuInstallIn) -> dict[str, Any]:
     try:
@@ -379,6 +471,32 @@ def install_host_gpu(host_id: str, body: GpuInstallIn) -> dict[str, Any]:
             body.components, reboot_after=body.reboot_after,
         )}
     except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hosts/{host_id}/gpu-auto-install")
+def auto_install_host_gpu(host_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job_id": gpu_profiles.manager.start_auto(host_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hosts/{host_id}/gpu-uninstall")
+def uninstall_host_gpu(host_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job_id": gpu_profiles.manager.start_uninstall(host_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hosts/{host_id}/gpu-detect")
+def detect_host_gpu(host_id: str) -> dict[str, Any]:
+    try:
+        return gpu_profiles.detect_host_gpu(host_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -393,6 +511,26 @@ def get_gpu_job(job_id: str) -> dict[str, Any]:
     if not job:
         raise HTTPException(status_code=404, detail="GPU 任务不存在")
     return job
+
+
+@router.delete("/gpu/jobs/{job_id}")
+def delete_gpu_job(job_id: str, delete_files: bool = True) -> dict[str, Any]:
+    try:
+        if not gpu_profiles.manager.delete_job(job_id, delete_files):
+            raise ValueError("GPU 任务不存在")
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/gpu/download-jobs/{job_id}/clean")
+def clean_gpu_download(job_id: str) -> dict[str, Any]:
+    try:
+        if not gpu_profiles.manager.clean_download_files(job_id):
+            raise ValueError("下载任务不存在")
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/sources")
@@ -461,6 +599,16 @@ def start_host_task(host_id: str) -> dict[str, Any]:
         run_id = runtime_manager.start(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hosts/{host_id}/test-connection")
+def test_connection(host_id: str) -> dict[str, Any]:
+    try:
+        return test_host_connection(host_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True, "run_id": run_id}
 
 
@@ -521,6 +669,7 @@ def export_host_result(host_id: str) -> Response:
     export_dir = config.DATA_DIR / "stress_results"
     export_dir.mkdir(parents=True, exist_ok=True)
     (export_dir / filename).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    operation_logs.record("EXPORT", f"host:{host_id}", 200, 0, f"测试结果已导出：{filename}")
     return Response(
         content=json.dumps(payload, ensure_ascii=False, indent=2),
         media_type="application/json",

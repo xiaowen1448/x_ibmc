@@ -10,6 +10,7 @@ export * from './apiTest';
 export * from './gpu';
 export * from './ipmiClient';
 export * from './dismClient';
+export * from './osConfig';
 export * from './opengauss';
 export * from './implementation';
 export * from './dhcp';

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ... import hardware, orchestrator, registry, storage
+from ... import hardware, operation_logs, orchestrator, registry, storage
 from ...adapters.base import NotSupported
 from ...adapters.redfish import AuthError, _brief
 from ...models import (
@@ -111,6 +111,13 @@ async def get_hardware(bmc_id: str) -> dict[str, Any]:
         }
     except Exception as exc:  # noqa: BLE001
         _raise_adapter_error(exc)
+
+
+@router.get("/bmcs/{bmc_id}/logs")
+async def get_bmc_logs(bmc_id: str, limit: int = 200) -> dict[str, Any]:
+    require_bmc(bmc_id)
+    logs = [item for item in operation_logs.list_logs(2000) if bmc_id in str(item.get("path") or "") or bmc_id in str(item.get("message") or "")]
+    return {"logs": logs[:limit]}
 
 
 # ------------------------------ 电源 / 启动项 ------------------------------

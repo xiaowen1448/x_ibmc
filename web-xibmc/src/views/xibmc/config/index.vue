@@ -63,8 +63,8 @@ const brand = ref<BrandForm>({
   title: '',
   logo_url: '',
   has_logo: false,
-  default_name: 'x_ibmc',
-  default_title: '',
+  default_name: 'Admin',
+  default_title: 'Admin',
 });
 const brandSaving = ref(false);
 const brandLogoUploading = ref(false);

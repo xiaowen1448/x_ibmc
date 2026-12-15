@@ -7,12 +7,12 @@ import {
   Button,
   Card,
   Alert,
-  Checkbox,
   Drawer,
   Form,
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
   Progress,
   Radio,
   Select,
@@ -30,11 +30,15 @@ import { usePolling } from '#/composables/usePolling';
 import {
   deleteStressHostApi,
   disconnectStressHostApi,
+  testStressHostConnectionApi,
   exportStressHostResultApi,
   getStressRuntimeRunApi,
   getStressHostCredentialApi,
   listOperationLogsApi,
+  recordStressOperationApi,
   listStressInstallJobsApi,
+  listGpuJobsApi,
+  deleteGpuJobApi,
   stopStressInstallJobApi,
   listStressRuntimeRunsApi,
   listStressSourcesApi,
@@ -45,6 +49,9 @@ import {
   listStressHostsApi,
   loginStressHostApi,
   installStressHostToolsApi,
+  autoInstallHostGpuApi,
+  uninstallHostGpuApi,
+  getGpuJobApi,
   checkStressHostToolsApi,
   uninstallStressToolApi,
   getStressHostMetricsApi,
@@ -57,6 +64,7 @@ import {
   type StressHost,
   type OperationLog,
   type StressInstallJob,
+  type GpuJob,
   type StressKind,
   type StressMetric,
   type StressRuntimeRun,
@@ -85,6 +93,7 @@ const LOCAL_HOST: StressHost = {
   detected_distro: '',
   detected_system: '',
   os_version: '',
+  arch: '',
   transport: 'ssh',
   note: '直接在当前控制台服务端执行',
   connection_status: 'connected',
@@ -104,8 +113,6 @@ const LOCAL_HOST: StressHost = {
   tool: 'auto',
   exe_path: '',
   parameter_id: '',
-  gpu_install_enabled: false,
-  gpu_profile_id: 'nvidia-570-cuda128',
 };
 
 interface ExecutionLogTask {
@@ -122,6 +129,7 @@ interface ExecutionLogTask {
   steps?: StressInstallJob['steps'];
   tools?: Record<string, any>;
   error?: string;
+  deletable?: boolean;
 }
 
 const activeTab = ref('hosts');
@@ -139,8 +147,6 @@ const hostEdit = ref({
   systemType: 'linux' as 'linux' | 'windows' | 'adaptive',
   distro: 'adaptive',
   accountId: '',
-  gpuInstallEnabled: false,
-  gpuProfileId: 'nvidia-570-cuda128',
 });
 const credentialLoading = ref(false);
 const hosts = ref<StressHost[]>([LOCAL_HOST]);
@@ -164,9 +170,13 @@ const starting = ref(false);
 const taskStopping = ref(false);
 const installingHostId = ref('');
 const checkingHostId = ref('');
+const testingHostId = ref('');
+const gpuInstallingHostId = ref('');
+const gpuUninstallingHostId = ref('');
 const uninstallingHostTool = ref('');
 const operationLogs = ref<OperationLog[]>([]);
 const installJobs = ref<StressInstallJob[]>([]);
+const gpuJobs = ref<GpuJob[]>([]);
 const runtimeRuns = ref<StressRuntimeRun[]>([]);
 const logDetailOpen = ref(false);
 const logDetailLoading = ref(false);
@@ -182,6 +192,13 @@ const selectedHost = computed(() => hosts.value.find((item) => item.id === selec
 const isLocal = computed(() => selectedHostId.value === 'local');
 const running = computed(() => ['pending', 'running'].includes(currentRun.value?.status ?? ''));
 const monitorMetric = computed(() => hostMetric.value ?? currentRun.value?.metrics?.at(-1) ?? null);
+function gpuJobTarget(job: GpuJob) {
+  if (job.kind !== 'download') return job.profile?.name || job.filename || '';
+  const component = job.components?.length === 1 ? job.components[0] : '';
+  if (component === 'driver') return `NVIDIA ${job.profile?.driver_version || ''}`.trim();
+  if (component === 'cuda') return `CUDA ${job.profile?.cuda_version || ''}`.trim();
+  return job.name || job.profile?.name || job.filename || '';
+}
 const executionTasks = computed<ExecutionLogTask[]>(() => {
   const runTasks: ExecutionLogTask[] = runtimeRuns.value.filter((run) => Boolean(run.host_id)).map((run) => ({
     id: run.id,
@@ -215,8 +232,67 @@ const executionTasks = computed<ExecutionLogTask[]>(() => {
       error: job.error,
     };
   });
-  return [...runTasks, ...installTasks].sort((left, right) => right.startedAt - left.startedAt);
+  const gpuTasks: ExecutionLogTask[] = gpuJobs.value.map((job) => {
+    const host = hosts.value.find((item) => item.id === job.host_id);
+    const action = job.kind === 'uninstall' ? 'GPU 驱动 / CUDA 卸载' : job.kind === 'download' ? 'GPU 安装包下载' : 'GPU 驱动 / CUDA 安装';
+    const target = gpuJobTarget(job);
+    return {
+      id: job.id,
+      kind: 'install',
+      name: `${host?.name || job.host_id || 'GPU 环境'} · ${action}${target ? ` · ${target}` : ''}`,
+      target: host?.host || job.host_id,
+      status: job.status,
+      statusText: job.status === 'done' ? '已完成' : job.status === 'failed' ? '失败' : job.status === 'paused' ? '已暂停' : job.status === 'stopped' ? '已停止' : '执行中',
+      color: job.status === 'done' ? 'success' : job.status === 'failed' ? 'error' : job.status === 'paused' || job.status === 'stopped' ? 'warning' : 'processing',
+      startedAt: job.created_at,
+      finishedAt: job.finished_at || job.updated_at || job.created_at,
+      logs: job.logs,
+      steps: job.steps,
+      tools: job.tools,
+      error: job.error,
+      deletable: true,
+    };
+  });
+  const operationTasks: ExecutionLogTask[] = operationLogs.value.filter((log) => log.method === 'UI' || log.status >= 400).map((log) => {
+    const success = log.status >= 200 && log.status < 400;
+    return {
+      id: log.id,
+      kind: 'operation',
+      name: operationLabel(log),
+      target: log.path,
+      status: success ? 'done' : 'failed',
+      statusText: success ? (log.method === 'UI' ? '已执行' : '成功') : '失败',
+      color: success ? 'success' : 'error',
+      startedAt: log.timestamp,
+      finishedAt: log.timestamp,
+      logs: [`${log.method} ${log.path}`, log.message].filter(Boolean),
+      error: success ? '' : log.message,
+    };
+  });
+  return [...runTasks, ...installTasks, ...gpuTasks, ...operationTasks].sort((left, right) => right.startedAt - left.startedAt);
 });
+
+function operationLabel(log: OperationLog) {
+  if (log.method === 'UI') return log.message || log.path;
+  const path = log.path || '';
+  const labels: [RegExp, string][] = [
+    [/gpu-auto-install/, '安装 GPU 驱动 / CUDA'],
+    [/gpu-uninstall/, '卸载 GPU 驱动 / CUDA'],
+    [/gpu-detect/, '检测 GPU 环境'],
+    [/test-connection/, '测试主机连接'],
+    [/install-tools/, '安装压力测试工具'],
+    [/check-tools/, '检测压力测试工具'],
+    [/\/login$/, '登录主机'],
+    [/\/disconnect$/, '登出主机'],
+    [/\/start$/, '启动压力测试任务'],
+    [/\/stop$/, '停止压力测试任务'],
+    [/install-jobs.*\/stop/, '停止安装任务'],
+    [/\/uninstall$/, '卸载测试工具'],
+    [/\/export$/, '导出测试结果'],
+    [/^UI$/, '页面按钮操作'],
+  ];
+  return labels.find(([pattern]) => pattern.test(path))?.[1] || log.message || `${log.method} ${path}`;
+}
 const logDetailStepCurrent = computed(() => {
   const steps = logDetailTask.value?.steps ?? [];
   const activeIndex = steps.findIndex((item) => item.status === 'running' || item.status === 'failed');
@@ -302,11 +378,9 @@ const hostColumns = [
   { title: '任务名称', dataIndex: 'name', key: 'name', width: 190 },
   { title: 'IP 地址 / 主机名', dataIndex: 'host', key: 'host', width: 210 },
   { title: '连接类型', dataIndex: 'transport', key: 'transport', width: 110 },
-  { title: '系统类型', dataIndex: 'system_info', key: 'system_info', width: 180 },
   { title: '任务状态', dataIndex: 'task_status', key: 'task_status', width: 120 },
   { title: '压力测试参数', dataIndex: 'parameter_summary', key: 'parameter_summary', width: 280 },
   { title: '关联源码', dataIndex: 'source', key: 'source', width: 160 },
-  { title: 'NVIDIA 安装', key: 'gpu_install', width: 130 },
   { title: '工具配置', dataIndex: 'tool_config', key: 'tool_config', width: 300 },
   { title: '操作', key: 'action', width: 480 },
 ];
@@ -354,11 +428,6 @@ function displayInstallLog(line: string) {
   return `${prefix}系统仓库未提供 stress-ng，Python 备用引擎已就绪，继续尝试源码编译安装`;
 }
 
-function transportLabel(host: StressHost) {
-  if (host.id === 'local') return '本地客户端';
-  return host.transport === 'winrm' ? 'WinRM' : 'SSH';
-}
-
 function installStepStatus(status: StressInstallJob['steps'][number]['status']) {
   if (status === 'done' || status === 'skipped') return 'finish' as const;
   if (status === 'failed') return 'error' as const;
@@ -386,7 +455,6 @@ function sourceLinksFor(hostKinds: StressKind[], toolId: string) {
 function hostSourceSummary(host: StressHost) {
   const links = sourceLinksFor(host.kinds ?? [], host.tool ?? '');
   const names = links.map((item) => item.sourceName);
-  if (host.gpu_install_enabled) names.push(`NVIDIA 驱动 / CUDA（${host.gpu_profile_id}）`);
   return names.length ? names.join('、') : '未关联源码';
 }
 
@@ -400,11 +468,17 @@ function hostParameterSummary(host: StressHost) {
 }
 
 function hostSystemLabel(host: StressHost) {
-  if (host.system_type === 'adaptive' && !host.detected_system) return '自适应（待登录识别）';
+  const archLabel = host.arch ? ` · ${host.arch}` : '';
+  const systemLabel = host.system_type === 'windows'
+    ? 'Windows'
+    : host.system_type === 'linux'
+      ? 'Linux'
+      : host.detected_system || '自适应';
+  if (host.system_type === 'adaptive' && !host.detected_system) return `${systemLabel}（待登录识别）${archLabel}`;
   const specified = host.distro && !['adaptive', 'generic'].includes(host.distro);
   const distro = specified ? host.distro : host.detected_distro || host.distro;
   const label = distroLabels[distro] || host.detected_system || distro || '未识别';
-  return `${label}${host.os_version ? ` ${host.os_version}` : ''}`.trim();
+  return `${systemLabel} · ${label}${host.os_version ? ` ${host.os_version}` : ''}${archLabel}`.trim();
 }
 
 function hostParameterTools(host: StressHost) {
@@ -431,6 +505,17 @@ function hostParameterTools(host: StressHost) {
     groups.set(sourceId, current);
   }
   return [...groups.values()];
+}
+
+function hostNeedsGpuEnvironment(host: StressHost) {
+  const selected = toolConfigs.value.find((item) => item.id === host.tool);
+  const candidates = selected
+    ? [selected]
+    : toolConfigs.value.filter((item) => item.source_id && item.kinds.some((kind) => (host.kinds ?? []).includes(kind)));
+  return candidates.some((tool) => {
+    const source = stressSources.value.find((item) => item.id === tool.source_id);
+    return /cuda/i.test(`${tool.dependencies || ''} ${source?.dependencies || ''}`) && tool.kinds.includes('gpu');
+  });
 }
 
 function runtimePayload() {
@@ -497,14 +582,18 @@ async function loadOperationLogs() {
 async function loadInstallJobs() {
   try {
     const previous = new Map(installJobs.value.map((item) => [item.id, item.status]));
-    const nextJobs = (await listStressInstallJobsApi()).jobs ?? [];
+    const previousGpu = new Map(gpuJobs.value.map((item) => [item.id, item.status]));
+    const [installResult, gpuResult] = await Promise.all([listStressInstallJobsApi(), listGpuJobsApi()]);
+    const nextJobs = installResult.jobs ?? [];
+    gpuJobs.value = gpuResult.jobs ?? [];
     const finished = nextJobs.some((item) => ['done', 'failed'].includes(item.status) && previous.get(item.id) === 'running');
     installJobs.value = nextJobs;
     if (installingHostId.value) {
       const current = installJobs.value.find((item) => item.host_id === installingHostId.value && item.status === 'running');
       if (!current) installingHostId.value = '';
     }
-    if (finished) await Promise.all([loadHosts(), loadTools(), loadOperationLogs()]);
+    const gpuFinished = gpuJobs.value.some((item) => ['done', 'failed'].includes(item.status) && previousGpu.get(item.id) === 'running');
+    if (finished || gpuFinished) await Promise.all([loadHosts(), loadTools(), loadOperationLogs()]);
   } catch {
     /* 拦截器已提示 */
   }
@@ -574,18 +663,8 @@ function changeEditSystemType(value: 'linux' | 'windows' | 'adaptive') {
   }
 }
 
-function openGpuSheet(host: StressHost) {
-  selectedHostId.value = host.id;
-  activeTab.value = 'gpu';
-  paramsOpen.value = false;
-}
-
-async function toggleHostGpu(host: StressHost, checked: boolean) {
-  await updateStressHostApi(host.id, { gpu_install_enabled: checked });
-  await loadHosts();
-}
-
 async function login(host: StressHost) {
+  await recordUiOperation('login-host', host, '登录主机');
   try {
     message.loading({ content: '正在登录并安装压力测试工具', key: 'stress-login', duration: 0 });
     await loginStressHostApi(host.id);
@@ -599,6 +678,7 @@ async function login(host: StressHost) {
 }
 
 async function installTools(host: StressHost) {
+  await recordUiOperation('install-tools', host, '安装压力测试工具');
   installingHostId.value = host.id;
   try {
     message.loading({ content: '正在通过 SSH 安装压力测试工具', key: 'stress-tools', duration: 0 });
@@ -615,7 +695,38 @@ async function installTools(host: StressHost) {
   }
 }
 
+async function runGpuEnvironmentJob(host: StressHost, action: 'install' | 'uninstall') {
+  await recordUiOperation(action === 'install' ? 'install-gpu' : 'uninstall-gpu', host, action === 'install' ? '安装 GPU 驱动 / CUDA' : '卸载 GPU 驱动 / CUDA');
+  const loadingRef = action === 'install' ? gpuInstallingHostId : gpuUninstallingHostId;
+  loadingRef.value = host.id;
+  try {
+    const result = action === 'install'
+      ? await autoInstallHostGpuApi(host.id)
+      : await uninstallHostGpuApi(host.id);
+    message.success({ content: action === 'install' ? 'GPU 驱动 / CUDA 自动安装已启动' : 'GPU 驱动 / CUDA 卸载已启动', key: `gpu-${action}`, duration: 0 });
+    const deadline = Date.now() + 30 * 60 * 1000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const job = await getGpuJobApi(result.job_id);
+      if (job.status === 'done') {
+        message.success({ content: action === 'install' ? 'GPU 驱动 / CUDA 安装完成' : 'GPU 驱动 / CUDA 卸载完成', key: `gpu-${action}` });
+        break;
+      }
+      if (job.status === 'failed') {
+        message.error({ content: job.error || 'GPU 环境操作失败', key: `gpu-${action}` });
+        break;
+      }
+    }
+  } catch (error: any) {
+    message.error({ content: error?.message ?? 'GPU 环境操作失败', key: `gpu-${action}` });
+  } finally {
+    loadingRef.value = '';
+    await loadHosts();
+  }
+}
+
 async function checkInstalledTools(host: StressHost) {
+  await recordUiOperation('check-tools', host, '检测压力测试工具与 GPU 环境');
   checkingHostId.value = host.id;
   try {
     const result = await checkStressHostToolsApi(host.id);
@@ -642,6 +753,7 @@ async function uninstallParameterTools(host: StressHost, toolIds: string[], labe
     title: `卸载 ${label}？`,
     content: '将删除目标主机上的对应工具文件；同源码被其他工具使用时保留共享二进制。',
     onOk: async () => {
+      await recordUiOperation('uninstall-tools', host, `卸载测试工具：${label}`);
       const key = `${host.id}:${toolIds.join(',')}`;
       uninstallingHostTool.value = key;
       try {
@@ -657,9 +769,24 @@ async function uninstallParameterTools(host: StressHost, toolIds: string[], labe
 }
 
 async function disconnect(host: StressHost) {
+  await recordUiOperation('logout-host', host, '登出主机');
   await disconnectStressHostApi(host.id);
   message.success('已断开');
   await loadHosts();
+}
+
+async function testConnection(host: StressHost) {
+  await recordUiOperation('test-connection', host, '测试主机连接');
+  testingHostId.value = host.id;
+  try {
+    const result = await testStressHostConnectionApi(host.id);
+    message.success(result.host?.find((item: StressHost) => item.id === host.id)?.message || '连接测试成功');
+  } catch (error: any) {
+    message.error(error?.message ?? '连接测试失败');
+  } finally {
+    testingHostId.value = '';
+    await loadHosts();
+  }
 }
 
 async function removeHost(host: StressHost) {
@@ -667,6 +794,7 @@ async function removeHost(host: StressHost) {
     title: `删除主机 ${host.host}？`,
     content: '只会删除压力测试主机档案，不影响目标服务器。',
     onOk: async () => {
+      await recordUiOperation('delete-host', host, '删除测试主机');
       await deleteStressHostApi(host.id);
       if (selectedHostId.value === host.id) selectedHostId.value = 'local';
       await loadHosts();
@@ -674,7 +802,26 @@ async function removeHost(host: StressHost) {
   });
 }
 
+async function recordUiOperation(action: string, host: StressHost, message: string, status = 200) {
+  try {
+    await recordStressOperationApi({ action, host_id: host.id, status, message });
+    await loadOperationLogs();
+  } catch {
+    /* 审计记录失败不阻断主操作 */
+  }
+}
+
+async function exportHostResult(host: StressHost) {
+  try {
+    await exportStressHostResultApi(host.id);
+    await recordUiOperation('export-result', host, '测试结果已导出');
+  } catch (error: any) {
+    await recordUiOperation('export-result', host, error?.message ?? '测试结果导出失败', 500);
+  }
+}
+
 async function fillParameters(host: StressHost) {
+  await recordUiOperation('edit-host', host, '打开主机和参数编辑');
   selectedHostId.value = host.id;
   hostEdit.value = {
     name: host.name,
@@ -686,8 +833,6 @@ async function fillParameters(host: StressHost) {
     systemType: host.system_type,
     distro: host.distro,
     accountId: '',
-    gpuInstallEnabled: Boolean(host.gpu_install_enabled),
-    gpuProfileId: host.gpu_profile_id || 'nvidia-570-cuda128',
   };
   selectedParameterId.value = host.parameter_id || toolPresets.value.find((item) => item.tool === host.tool)?.id || '';
   kinds.value = [...(host.kinds ?? ['x86cpu', 'memory', 'gpu'])];
@@ -770,9 +915,8 @@ async function saveParameters() {
         : hostEdit.value.systemType,
       system_type: hostEdit.value.systemType,
       distro: hostEdit.value.distro,
-      gpu_install_enabled: hostEdit.value.gpuInstallEnabled,
-      gpu_profile_id: hostEdit.value.gpuProfileId,
     });
+    await recordUiOperation('save-host', selectedHost.value, '保存主机和测试参数');
     await loadHosts();
   }
   paramsOpen.value = false;
@@ -805,19 +949,26 @@ async function viewExecutionTask(task: ExecutionLogTask) {
   }
 }
 
+async function deleteExecutionTask(task: ExecutionLogTask) {
+  await deleteGpuJobApi(task.id, true);
+  message.success('GPU 任务及对应下载文件已删除');
+  await loadInstallJobs();
+}
+
 async function refreshLogDetail() {
   if (logDetailTask.value?.kind === 'run' && ['pending', 'running'].includes(logDetailTask.value.status)) {
     await viewExecutionTask(logDetailTask.value);
     return;
   }
-  if (logDetailTask.value?.kind === 'install' && logDetailTask.value.status === 'running') {
-    const job = installJobs.value.find((item) => item.id === logDetailTask.value?.id);
+  if (logDetailTask.value?.kind === 'install' && ['running', 'paused', 'stopped'].includes(logDetailTask.value.status)) {
+    const job = installJobs.value.find((item) => item.id === logDetailTask.value?.id)
+      ?? gpuJobs.value.find((item) => item.id === logDetailTask.value?.id);
     if (job) {
       logDetailTask.value = {
         ...logDetailTask.value,
         status: job.status,
-        statusText: job.status === 'done' ? '已完成' : job.status === 'failed' ? '失败' : '安装中',
-        color: job.status === 'done' ? 'success' : job.status === 'failed' ? 'error' : 'processing',
+        statusText: job.status === 'done' ? '已完成' : job.status === 'failed' ? '失败' : job.status === 'paused' ? '已暂停' : job.status === 'stopped' ? '已停止' : '安装中',
+        color: job.status === 'done' ? 'success' : job.status === 'failed' ? 'error' : job.status === 'paused' || job.status === 'stopped' ? 'warning' : 'processing',
         finishedAt: job.updated_at,
         logs: job.logs,
         steps: job.steps,
@@ -833,6 +984,11 @@ watch(installJobs, async () => {
     await refreshLogDetail();
   }
 }, { deep: true });
+watch(gpuJobs, async () => {
+  if (logDetailOpen.value && logDetailTask.value?.kind === 'install') {
+    await refreshLogDetail();
+  }
+}, { deep: true });
 
 async function startSelected() {
   if (isLocal.value && !kinds.value.length) {
@@ -840,6 +996,7 @@ async function startSelected() {
     return;
   }
   starting.value = true;
+  await recordUiOperation('start-task', selectedHost.value, '启动压力测试任务');
   try {
     const result = isLocal.value
       ? await startStressRuntimeApi(runtimePayload())
@@ -857,6 +1014,7 @@ async function startSelected() {
 
 async function stopSelected() {
   starting.value = true;
+  await recordUiOperation('stop-task', selectedHost.value, '停止压力测试任务');
   try {
     if (isLocal.value && currentRun.value) await stopStressRuntimeRunApi(currentRun.value.id);
     else if (!isLocal.value) await stopStressHostTaskApi(selectedHostId.value);
@@ -876,6 +1034,7 @@ async function stopInstallForHost(host: StressHost) {
   const job = installJobForHost(host);
   if (!job) return;
   taskStopping.value = true;
+  await recordUiOperation('stop-install', host, '停止安装任务');
   try {
     await stopStressInstallJobApi(job.id);
     message.success('安装已停止');
@@ -887,6 +1046,7 @@ async function stopInstallForHost(host: StressHost) {
 }
 
 async function openHostMonitor(host: StressHost = selectedHost.value) {
+  await recordUiOperation('open-monitor', host, '打开实时监控');
   selectedHostId.value = host.id;
   if (host.id === 'local') {
     message.warning('请选择远程测试主机');
@@ -950,17 +1110,19 @@ onMounted(async () => {
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'host'">
             <span class="font-mono">{{ record.host }}</span>
+            <div class="text-xs text-gray-400">{{ hostSystemLabel(record as StressHost) }}</div>
           </template>
           <template v-else-if="column.key === 'name'">
             <div><Radio :checked="selectedHostId === record.id" @change="selectedHostId = record.id" /><span class="ml-2">{{ record.name }}</span></div>
-            <div class="text-xs text-gray-400">
-              {{ record.system_type === 'windows' ? 'Windows' : 'Linux' }} · {{ distroLabels[record.distro] || record.distro || '通用' }}
-            </div>
           </template>
           <template v-else-if="column.key === 'transport'">
-            <Tag :color="record.id === 'local' ? 'blue' : 'geekblue'">{{ transportLabel(record as StressHost) }}</Tag>
+            <div class="flex items-center gap-1">
+              <span class="text-xs">{{ record.transport === 'winrm' ? 'WinRM' : 'SSH' }}</span>
+              <Button size="small" type="link" :loading="testingHostId === record.id" title="点击实际测试连接" @click="testConnection(record as StressHost)">
+                <span :class="record.connection_status === 'connected' ? 'text-green-600' : 'text-red-600'">{{ record.connection_status === 'connected' ? '已连接' : '未连接' }}</span>
+              </Button>
+            </div>
           </template>
-          <template v-else-if="column.key === 'system_info'">{{ hostSystemLabel(record as StressHost) }}</template>
           <template v-else-if="column.key === 'task_status'">
             <Tag :color="taskStatusMeta[record.task_status]?.color || 'default'">
               {{ taskStatusMeta[record.task_status]?.label || record.task_status || '已就绪' }}
@@ -973,11 +1135,11 @@ onMounted(async () => {
             {{ hostParameterSummary(record as StressHost) }}
           </template>
           <template v-else-if="column.key === 'source'">{{ hostSourceSummary(record as StressHost) }}</template>
-          <template v-else-if="column.key === 'gpu_install'">
-            <Checkbox :checked="Boolean(record.gpu_install_enabled)" :disabled="record.system_type === 'windows' || record.transport !== 'ssh'" @change="toggleHostGpu(record as StressHost, $event.target.checked)">启用</Checkbox>
-            <Button class="mt-1" size="small" type="link" @click="openGpuSheet(record as StressHost)">GPU 表格</Button>
-          </template>
           <template v-else-if="column.key === 'tool_config'">
+            <div v-if="hostNeedsGpuEnvironment(record as StressHost)" class="mb-2">
+              <Button :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="gpuInstallingHostId === record.id" size="small" type="primary" @click="runGpuEnvironmentJob(record as StressHost, 'install')">安装 GPU 驱动 / CUDA</Button>
+              <Button :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="gpuUninstallingHostId === record.id" danger size="small" type="link" @click="runGpuEnvironmentJob(record as StressHost, 'uninstall')">卸载 GPU 驱动 / CUDA</Button>
+            </div>
             <div v-for="tool in hostParameterTools(record as StressHost)" :key="tool.key">
               <div class="py-1">
                 <div class="flex flex-wrap items-center gap-1 text-xs">
@@ -999,10 +1161,10 @@ onMounted(async () => {
               <Button size="small" type="link" @click="openHostMonitor(record as StressHost)">实时监控</Button>
               <Button :disabled="record.task_status === '运行中' || record.task_status === '安装工具中'" :loading="starting && selectedHostId === record.id" size="small" type="link" @click="selectedHostId = record.id; startSelected()">启动任务</Button>
               <Button :disabled="record.task_status !== '运行中'" danger size="small" type="link" @click="selectedHostId = record.id; stopSelected()">停止任务</Button>
-              <Button :disabled="record.task_status === '运行中'" size="small" type="link" @click="exportStressHostResultApi(record.id)">导出测试结果</Button>
+              <Button :disabled="record.task_status === '运行中'" size="small" type="link" @click="exportHostResult(record as StressHost)">导出测试结果</Button>
               <template v-if="record.id !== 'local'">
                 <Button v-if="record.connection_status !== 'connected'" size="small" type="link" @click="login(record as StressHost)">登录</Button>
-                <Button v-else size="small" type="link" @click="disconnect(record as StressHost)">断开连接</Button>
+                <Button v-else size="small" type="link" @click="disconnect(record as StressHost)">登出</Button>
                 <Button danger size="small" type="link" @click="removeHost(record as StressHost)">删除</Button>
               </template>
             </Space>
@@ -1020,12 +1182,6 @@ onMounted(async () => {
     <ButtonFunctionConfig v-else-if="activeTab === 'tool-configs'" />
     <Card v-else-if="activeTab === 'sources'" size="small" title="测试源码">
       <SourceManager :sources="stressSources" @refresh="loadTools" />
-      <Card class="mt-4" size="small" title="NVIDIA 驱动 / CUDA 源码安装">
-        <Alert type="info" show-icon message="NVIDIA 源码安装关联 Linux SSH 测试主机，用于配置驱动和 CUDA 开发环境。" class="mb-3" />
-        <Space wrap>
-          <span class="text-gray-500">兼容版本选择、本地包导入、联网下载、按章节参考和安装记录均在 GPU 页面中完成。</span>
-        </Space>
-      </Card>
     </Card>
 
     <GpuEnvironment v-else-if="activeTab === 'gpu'" />
@@ -1036,7 +1192,10 @@ onMounted(async () => {
           <template v-if="column.dataIndex === 'statusText'"><Tag :color="record.color">{{ record.statusText }}</Tag></template>
           <template v-else-if="column.dataIndex === 'startedAt'">{{ formatTime(record.startedAt) }}</template>
           <template v-else-if="column.dataIndex === 'duration'">{{ formatDuration(record.startedAt, record.finishedAt) }}</template>
-          <template v-else-if="column.dataIndex === 'action'"><Button size="small" type="link" @click="viewExecutionTask(record as ExecutionLogTask)">查看</Button></template>
+          <template v-else-if="column.dataIndex === 'action'">
+            <Button size="small" type="link" @click="viewExecutionTask(record as ExecutionLogTask)">查看</Button>
+            <Popconfirm v-if="record.deletable" title="删除任务并清理对应安装包和临时文件？" @confirm="deleteExecutionTask(record as ExecutionLogTask)"><Button danger size="small" type="link">删除</Button></Popconfirm>
+          </template>
         </template>
       </Table>
     </Card>
@@ -1077,9 +1236,6 @@ onMounted(async () => {
               :options="parameterOptions"
               @change="(value: any) => selectParameterPreset(String(value || ''))"
             />
-          </Form.Item>
-          <Form.Item label="NVIDIA 源码安装">
-            <Checkbox v-model:checked="hostEdit.gpuInstallEnabled">勾选后关联 NVIDIA 驱动和 CUDA 开发环境安装</Checkbox>
           </Form.Item>
           <Space>
             <Button type="primary" @click="saveParameters">保存主机和参数</Button>

@@ -118,17 +118,21 @@ const bmcNetworkRows = computed(() =>
 );
 
 const dimmColumns = [
-  { title: '名称', dataIndex: 'name', width: 150 },
+  { title: '插槽/名称', dataIndex: 'name', width: 150 },
+  { title: '设备定位', dataIndex: 'device_locator', width: 130 },
   { title: '容量(GB)', dataIndex: 'capacity_gb', width: 110 },
   { title: '容量(MB)', dataIndex: 'capacity_mb', width: 110 },
   { title: '类型', dataIndex: 'type', width: 120 },
-  { title: '速率(MHz)', dataIndex: 'speed_mhz', width: 120 },
+  { title: '频率(MHz)', dataIndex: 'speed_mhz', width: 120 },
   { title: '配置速度(MT/s)', dataIndex: 'configured_speed_mts', width: 140 },
   { title: '最大频率(MHz)', dataIndex: 'max_speed_mhz', width: 130 },
   { title: '最大速度(MT/s)', dataIndex: 'max_speed_mts', width: 140 },
-  { title: '厂商', dataIndex: 'manufacturer', width: 130 },
-  { title: '部件号', dataIndex: 'part_number', width: 170 },
+  { title: 'Rank数', dataIndex: 'rank_count', width: 100 },
+  { title: '数据宽度(bit)', dataIndex: 'data_width_bits', width: 120 },
+  { title: '制造商', dataIndex: 'manufacturer', width: 130 },
+  { title: '型号', dataIndex: 'part_number', width: 170 },
   { title: '序列号', dataIndex: 'serial', width: 180 },
+  { title: '固件', dataIndex: 'firmware', width: 120 },
   { title: '电压(mV)', dataIndex: 'voltage_mv', width: 110 },
   { title: '类型详细', dataIndex: 'type_detail', width: 240 },
   { title: 'BOM编码', dataIndex: 'bom_number', width: 160 },
@@ -474,7 +478,7 @@ const diskDetailColumns = [
       <div class="mb-2 mt-4 font-medium">GPU 明细（{{ hardware.gpus?.length ?? 0 }} 块）</div>
       <Table :columns="gpuColumns" :data-source="hardware.gpus || []" :row-key="rowKey" :pagination="false" size="small" :scroll="{ x: 1400 }" />
       <div class="mb-2 mt-4 font-medium">内存条明细（{{ hardware.dimms?.length ?? 0 }} 条）</div>
-      <Table :columns="dimmColumns" :data-source="hardware.dimms || []" :row-key="rowKey" :pagination="false" size="small" :scroll="{ x: 1250 }" />
+      <Table :columns="dimmColumns" :data-source="hardware.dimms || []" :row-key="rowKey" :pagination="false" size="small" :scroll="{ x: 1700 }" />
     </TabPane>
 
     <TabPane key="storage" tab="硬盘 / RAID">

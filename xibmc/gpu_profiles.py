@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import concurrent.futures
 import re
+import shutil
 import shlex
 import threading
 import time
@@ -14,7 +16,7 @@ from urllib.request import Request, urlopen
 
 from . import config, operation_logs, storage, stress_hosts
 
-PACKAGE_ROOT = config.DATA_DIR / "gpu_packages"
+PACKAGE_ROOT = config.BASE_DIR / "data" / "gpu_packages"
 PACKAGE_ROOT.mkdir(parents=True, exist_ok=True)
 
 # Linux 下 CUDA Toolkit 的最低驱动版本；驱动包与 Toolkit 均按 CPU 架构、OS 仓库选择。
@@ -27,7 +29,7 @@ PROFILES = [
         "minimum_driver": "525.60.13",
         "arch": "x86_64",
         "driver_url": "https://download.nvidia.com/XFree86/Linux-x86_64/570.148.08/NVIDIA-Linux-x86_64-570.148.08.run",
-        "cuda_url": "https://developer.download.nvidia.com/compute/cuda/12.8.1/local_installers/cuda_12.8.1_570.26.01_linux.run",
+        "cuda_url": "https://developer.download.nvidia.com/compute/cuda/12.8.2/local_installers/cuda_12.8.2_570.211.01_linux.run",
         "reference": "gpu-install-linux/host_10.40（麒麟 L20）；host_1.4（CUDA 12.8）",
         "tested": ["Kylin V10 SP3 / NVIDIA L20", "Ubuntu 22.04 / NVIDIA"],
         "systems": ["ubuntu2204", "kylin-v10", "rhel9", "generic"],
@@ -71,6 +73,44 @@ SYSTEMS = [
     {"id": "generic", "label": "通用 Linux x86_64", "arch": "x86_64", "repository": "generic"},
 ]
 
+CUDA_MINIMUM_DRIVERS = {
+    "11.8": "520.61.05",
+    "12.0": "525.60.13",
+    "12.2": "525.60.13",
+    "12.4": "550.54.15",
+    "12.6": "525.60.13",
+    "12.8": "525.60.13",
+    "12.9": "575.57.08",
+    "13.1": "590.0.0",
+    "13.2": "595.0.0",
+    "13.3": "610.0.0",
+    "13.4": "615.0.0",
+    "13.5": "620.0.0",
+    "13.0": "580.65.06",
+}
+
+LOCAL_SYSTEM_CATEGORIES = [
+    {"id": "rhel", "label": "RHEL", "versions": [{"id": "rhel7", "label": "7", "available": True}]},
+    {"id": "openeuler", "label": "openEuler", "versions": [
+        {"id": "openeuler2203sp3", "label": "22.03 SP3", "available": True},
+        {"id": "openeuler2203sp4", "label": "22.03 SP4", "available": True},
+        {"id": "openeuler2403", "label": "24.03 LTS", "available": True},
+    ]},
+    {"id": "kylin", "label": "Kylin", "versions": [
+        {"id": "kylin-v10", "label": "V10 SP3", "available": True},
+        {"id": "kylin-v11", "label": "V11", "available": True},
+    ]},
+]
+
+
+class DownloadPaused(Exception):
+    pass
+
+
+def _profile_package_directory(profile: dict[str, Any]) -> Path:
+    name = re.sub(r'[<>:"/\\|?*]+', '_', str(profile.get("name") or "gpu-package")).strip(" .")
+    return PACKAGE_ROOT / (name or "gpu-package")
+
 REFERENCE_CHAPTERS = [
     {"title": "系统与 GPU 侦察", "reference": "host_10.40/01_recon.py、host_1.4/08_verify_all.py", "tests": "OS / 内核 / 架构 / GPU 型号 / 当前驱动 / nouveau 状态"},
     {"title": "编译依赖与 nouveau", "reference": "host_10.40/02_deps.py、03_blacklist_nouveau.py", "tests": "gcc、make、DKMS、kernel-devel / headers、initramfs"},
@@ -93,6 +133,13 @@ def _save_setting(name: str, value: Any) -> None:
 
 def list_profiles() -> list[dict[str, Any]]:
     custom = _setting("profiles", [])
+    overrides = _setting("profile_overrides", {})
+    deleted = set(_setting("deleted_profiles", []))
+    builtins = [
+        {**item, **overrides.get(item["id"], {})}
+        for item in PROFILES
+        if item["id"] not in deleted
+    ]
     return [
         {
             **item,
@@ -100,7 +147,7 @@ def list_profiles() -> list[dict[str, Any]]:
             "systems": item.get("systems") or [system["id"] for system in SYSTEMS],
             "gpu_models": item.get("gpu_models") or ["待目标机验证"],
         }
-        for item in PROFILES + [entry for entry in custom if isinstance(entry, dict)]
+        for item in builtins + [entry for entry in custom if isinstance(entry, dict)]
     ]
 
 
@@ -124,10 +171,21 @@ def save_profile(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("NVIDIA 驱动版本格式不正确")
     if not re.fullmatch(r"\d+\.\d+", profile["cuda_version"]):
         raise ValueError("CUDA 版本格式应为例如 12.8")
+    if any(
+        str(item.get("name") or "").strip().lower() == profile["name"].lower()
+        for item in list_profiles()
+    ):
+        raise ValueError("组合名称已存在，请使用其他名称")
+    compatibility = check_compatibility(profile["driver_version"], profile["cuda_version"])
+    if not compatibility["compatible"]:
+        raise ValueError(compatibility["message"])
+    profile["minimum_driver"] = compatibility["minimum_driver"] or profile["minimum_driver"]
     profile.update({
         "id": "custom-" + uuid.uuid4().hex[:10],
         "reference": str(payload.get("reference") or "用户自定义版本组合"),
         "tested": ["自定义配置，安装前请确认 GPU 与内核兼容"],
+        "systems": payload.get("systems") or [system["id"] for system in SYSTEMS],
+        "gpu_models": payload.get("gpu_models") or ["待目标机验证"],
     })
     items = _setting("profiles", [])
     items.append(profile)
@@ -135,12 +193,248 @@ def save_profile(payload: dict[str, Any]) -> dict[str, Any]:
     return profile
 
 
+def update_profile(profile_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    items = _setting("profiles", [])
+    current = next((item for item in items if item.get("id") == profile_id), None)
+    builtin = not current and next((item for item in PROFILES if item.get("id") == profile_id), None)
+    if not current and not builtin:
+        raise ValueError("组合配置不存在")
+    current = current or builtin
+    merged = {**current, **payload}
+    required = ("name", "driver_version", "cuda_version", "minimum_driver", "arch", "driver_url", "cuda_url")
+    profile = {key: str(merged.get(key) or "").strip() for key in required}
+    if not all(profile.values()):
+        raise ValueError("请完整填写驱动、CUDA、最低驱动、架构和下载地址")
+    if profile["arch"] not in ("x86_64", "aarch64"):
+        raise ValueError("NVIDIA .run 安装包仅支持 x86_64 / aarch64")
+    if not profile["driver_url"].startswith("https://") or not profile["cuda_url"].startswith("https://"):
+        raise ValueError("下载地址必须使用 HTTPS")
+    if not re.fullmatch(r"\d+(?:\.\d+){1,3}", profile["driver_version"]):
+        raise ValueError("NVIDIA 驱动版本格式不正确")
+    if not re.fullmatch(r"\d+\.\d+", profile["cuda_version"]):
+        raise ValueError("CUDA 版本格式应为例如 12.8")
+    compatibility = check_compatibility(profile["driver_version"], profile["cuda_version"])
+    if not compatibility["compatible"]:
+        raise ValueError(compatibility["message"])
+    profile["minimum_driver"] = compatibility["minimum_driver"] or profile["minimum_driver"]
+    if any(
+        item.get("id") != profile_id
+        and str(item.get("name") or "").strip().lower() == profile["name"].lower()
+        for item in list_profiles()
+    ):
+        raise ValueError("组合名称已存在，请使用其他名称")
+    profile.update({
+        "id": profile_id,
+        "reference": str(merged.get("reference") or "用户自定义版本组合"),
+        "tested": merged.get("tested") or ["自定义配置，安装前请确认 GPU 与内核兼容"],
+        "systems": merged.get("systems") or [system["id"] for system in SYSTEMS],
+        "gpu_models": merged.get("gpu_models") or ["待目标机验证"],
+    })
+    if builtin:
+        overrides = _setting("profile_overrides", {})
+        overrides[profile_id] = profile
+        _save_setting("profile_overrides", overrides)
+    else:
+        items = [profile if item.get("id") == profile_id else item for item in items]
+        _save_setting("profiles", items)
+    return profile
+
+
+def delete_profile(profile_id: str) -> bool:
+    if any(item.get("id") == profile_id for item in PROFILES):
+        deleted = set(_setting("deleted_profiles", []))
+        deleted.add(profile_id)
+        _save_setting("deleted_profiles", sorted(deleted))
+        return True
+    items = _setting("profiles", [])
+    remaining = [item for item in items if item.get("id") != profile_id]
+    if len(remaining) == len(items):
+        return False
+    _save_setting("profiles", remaining)
+    return True
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in value.split("."))
+
+
+def check_compatibility(driver_version: str, cuda_version: str) -> dict[str, Any]:
+    minimum = CUDA_MINIMUM_DRIVERS.get(cuda_version, "")
+    if not minimum:
+        return {
+            "compatible": True, "verified": False, "minimum_driver": "",
+            "message": f"未收录 CUDA {cuda_version} 的最低驱动规则，无法自动验证兼容性",
+        }
+    compatible = _version_tuple(driver_version) >= _version_tuple(minimum)
+    return {
+        "compatible": compatible,
+        "verified": True,
+        "minimum_driver": minimum,
+        "message": (
+            f"驱动 {driver_version} 满足 CUDA {cuda_version} 的最低驱动 {minimum}"
+            if compatible else
+            f"驱动 {driver_version} 低于 CUDA {cuda_version} 要求的最低驱动 {minimum}"
+        ),
+    }
+
+
+def _fetch_text(url: str) -> str:
+    request = Request(url, headers={"User-Agent": "xibmc-gpu-package-manager/1.0"})
+    with urlopen(request, timeout=30) as response:
+        return response.read().decode("utf-8", errors="replace")
+
+
+def _parse_system_catalog(html: str) -> list[dict[str, Any]]:
+    groups: dict[str, dict[str, Any]] = {}
+    prefixes = [
+        ("ubuntu", "Ubuntu"), ("rhel", "RHEL"), ("rocky", "Rocky Linux"),
+        ("almalinux", "AlmaLinux"), ("debian", "Debian"), ("fedora", "Fedora"),
+        ("opensuse", "openSUSE"), ("sles", "SUSE Linux Enterprise"),
+        ("amzn", "Amazon Linux"), ("azl", "Azure Linux"),
+    ]
+    for repository in sorted(set(re.findall(r"href=['\"]([a-z0-9]+)/['\"]", html))):
+        for prefix, label in prefixes:
+            if not repository.startswith(prefix):
+                continue
+            suffix = repository[len(prefix):]
+            digits = re.search(r"(\d+)(?:\D+(\d+))?$", suffix)
+            if not digits:
+                continue
+            major = int(digits.group(1))
+            minor = int(digits.group(2) or 0)
+            if prefix == "ubuntu":
+                if len(digits.group(1)) >= 4:
+                    major = int(digits.group(1)[:2])
+                    minor = int(digits.group(1)[2:4])
+                version_label = f"{major}.{minor:02d}" if minor else f"{major}.04"
+                if major < 20:
+                    continue
+            elif prefix in ("rhel", "rocky", "almalinux", "debian", "sles", "opensuse"):
+                version_label = str(major)
+                if major < 8 and prefix != "debian":
+                    continue
+                if prefix == "debian" and major < 10:
+                    continue
+            elif prefix == "fedora":
+                version_label = str(major)
+                if major < 35:
+                    continue
+            elif prefix == "amzn":
+                version_label = f"20{major:02d}" if major < 100 else str(major)
+            else:
+                version_label = str(major)
+            group = groups.setdefault(prefix, {"id": prefix, "label": label, "versions": []})
+            group["versions"].append({"id": repository, "label": version_label})
+            break
+    for group in groups.values():
+        group["versions"].sort(key=lambda item: item["label"], reverse=True)
+    return sorted(groups.values(), key=lambda item: item["label"])
+
+
+def _validate_system_repositories(systems: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    versions = [
+        (category, version)
+        for category in systems
+        for version in category.get("versions", [])
+    ]
+
+    def probe(item: tuple[dict[str, Any], dict[str, Any]]) -> bool:
+        repository = item[1].get("id") or ""
+        if repository.startswith(("kylin", "openeuler")) or repository == "rhel7":
+            return True
+        try:
+            request = Request(
+                f"https://developer.download.nvidia.com/compute/cuda/repos/{repository}/",
+                method="HEAD",
+                headers={"User-Agent": "xibmc-gpu-package-manager/1.0"},
+            )
+            with urlopen(request, timeout=10):
+                return True
+        except Exception:
+            return False
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(probe, versions))
+    for (_, version), available in zip(versions, results):
+        version["available"] = available
+    return systems
+
+
+def official_versions(refresh: bool = False) -> dict[str, Any]:
+    cache = _setting("official_cache", {})
+    if cache and cache.get("systems") and not refresh:
+        return cache
+    driver_html = _fetch_text("https://download.nvidia.com/XFree86/Linux-x86_64/")
+    drivers = sorted(set(re.findall(r"href=['\"](\d+\.\d+\.\d+)/['\"]", driver_html)), key=lambda value: tuple(map(int, value.split("."))), reverse=True)
+    archive_html = _fetch_text("https://developer.nvidia.com/cuda-toolkit-archive")
+    archives: dict[str, str] = {}
+    for path, version in re.findall(r'href="(/cuda-\d+-\d+(?:-\d+)?-download-archive)"[^>]*>\s*CUDA Toolkit (\d+\.\d+)', archive_html):
+        archives.setdefault(version, "https://developer.nvidia.com" + path)
+    cuda_versions = sorted(archives, key=lambda value: tuple(map(int, value.split("."))), reverse=True)
+    repos_html = _fetch_text("https://developer.download.nvidia.com/compute/cuda/repos/")
+    systems = _parse_system_catalog(repos_html)
+    for local in LOCAL_SYSTEM_CATEGORIES:
+        existing = next((item for item in systems if item.get("id") == local["id"]), None)
+        if existing:
+            known = {version["id"] for version in existing["versions"]}
+            existing["versions"].extend(version for version in local["versions"] if version["id"] not in known)
+        else:
+            systems.append(local)
+    systems = _validate_system_repositories(systems)
+    latest_driver = drivers[0] if drivers else ""
+    latest_cuda = cuda_versions[0] if cuda_versions else ""
+    result = {
+        "driver_versions": drivers[:80],
+        "cuda_versions": cuda_versions[:40],
+        "cuda_archives": archives,
+        "systems": systems,
+        "compatibility_summary": {
+            "driver_version": latest_driver,
+            "cuda_version": latest_cuda,
+            **check_compatibility(latest_driver, latest_cuda),
+        },
+        "updated_at": time.time(),
+    }
+    _save_setting("official_cache", result)
+    return result
+
+
+def official_cache() -> dict[str, Any]:
+    cache = _setting("official_cache", {})
+    return cache if isinstance(cache, dict) else {}
+
+
+def resolve_official_urls(driver_version: str, cuda_version: str, arch: str = "x86_64") -> dict[str, str]:
+    catalog = official_versions()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", driver_version):
+        raise ValueError("NVIDIA 驱动版本格式不正确")
+    compatibility = check_compatibility(driver_version, cuda_version)
+    if not compatibility["compatible"]:
+        raise ValueError(compatibility["message"])
+    archive = catalog["cuda_archives"].get(cuda_version)
+    if not archive:
+        raise ValueError("该 CUDA 版本不在 NVIDIA 官方归档中")
+    html = _fetch_text(archive)
+    match = re.search(r'https://developer\.download\.nvidia\.com/compute/cuda/[^"\'<> ]+_linux\.run', html)
+    if not match:
+        raise ValueError("官方页面未找到 Linux .run 安装包，请手动指定下载地址")
+    cuda_url = match.group(0)
+    driver_platform = "Linux-aarch64" if arch == "aarch64" else "Linux-x86_64"
+    if arch == "aarch64":
+        version_match = re.search(r"/compute/cuda/(\d+\.\d+\.\d+)/", cuda_url)
+        if version_match:
+            cuda_url = f"https://developer.download.nvidia.com/compute/cuda/{version_match.group(1)}/local_installers/cuda_{version_match.group(1)}_linux_sbsa.run"
+    return {
+        "driver_url": f"https://download.nvidia.com/XFree86/{driver_platform}/{driver_version}/NVIDIA-{driver_platform}-{driver_version}.run",
+        "cuda_url": cuda_url,
+    }
+
+
 def package_directories() -> list[Path]:
-    directories = [PACKAGE_ROOT]
-    for value in _setting("package_directories", []):
-        if isinstance(value, str) and Path(value).is_dir():
-            directories.append(Path(value))
-    return directories
+    configured = _setting("package_directories", [])
+    if configured:
+        _save_setting("package_directories", [])
+    return [PACKAGE_ROOT]
 
 
 def register_package_directory(path: str) -> dict[str, Any]:
@@ -158,17 +452,38 @@ def _package(path: Path, directory: Path) -> dict[str, Any]:
     stat = path.stat()
     lowered = path.name.lower()
     kind = "driver" if lowered.startswith("nvidia-linux-") else "cuda" if lowered.startswith("cuda_") else "other"
-    versions = re.findall(r"(?<!\d)(\d+\.\d+(?:\.\d+)?)", path.name)
     version = ""
-    for candidate in versions:
-        if (kind == "driver" and candidate.count(".") == 2) or (kind == "cuda" and candidate.count(".") == 1):
-            version = candidate
-            break
+    if kind == "driver":
+        match = re.search(r"(?<!\d)(\d+\.\d+\.\d+)(?!\d)", path.name)
+        version = match.group(1) if match else ""
+    elif kind == "cuda":
+        match = re.search(r"(?<!\d)(\d+\.\d+)(?:\.\d+)?(?!\d)", path.name)
+        version = match.group(1) if match else ""
+    valid, error = _package_validity(path, kind)
     return {
         "id": str(path.resolve()), "name": path.name, "path": str(path.resolve()),
         "kind": kind, "version": version, "size_bytes": stat.st_size,
         "modified_at": stat.st_mtime, "directory": str(directory),
+        "valid": valid, "integrity_error": error,
     }
+
+
+def _package_validity(path: Path, kind: str) -> tuple[bool, str]:
+    minimum_size = 10 * 1024 * 1024 if kind == "driver" else 100 * 1024 * 1024
+    size = path.stat().st_size
+    if size < minimum_size:
+        return False, f"文件大小异常（{size} 字节）"
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(4096)
+    except OSError as exc:
+        return False, str(exc)
+    if not header.startswith(b"#!"):
+        return False, "文件头无效，可能不是完整的 NVIDIA/CUDA 安装包"
+    marker = b"NVIDIA" if kind == "driver" else b"cuda"
+    if marker.lower() not in header.lower():
+        return False, "安装包类型标记不匹配"
+    return True, ""
 
 
 def list_packages() -> list[dict[str, Any]]:
@@ -187,9 +502,13 @@ def import_package(path: str) -> dict[str, Any]:
         raise ValueError("本地安装包不存在")
     if source.suffix.lower() != ".run":
         raise ValueError("目前支持 NVIDIA 驱动和 CUDA Toolkit 的 .run 安装包")
-    if source.parent != PACKAGE_ROOT.resolve():
-        register_package_directory(str(source.parent))
-    item = _package(source, source.parent)
+    destination = source
+    package_root = PACKAGE_ROOT.resolve()
+    if package_root != source.parent and package_root not in source.parents:
+        destination = PACKAGE_ROOT / source.name
+        if source.resolve() != destination.resolve():
+            shutil.copy2(source, destination)
+    item = _package(destination, destination.parent)
     if item["kind"] == "other":
         raise ValueError("无法识别安装包类型，文件名应以 NVIDIA-Linux- 或 cuda_ 开头")
     return item
@@ -241,6 +560,47 @@ def validate_selection(profile: dict[str, Any], driver_id: str, cuda_id: str, co
             raise ValueError("安装包文件名不包含版本号，无法验证兼容性")
 
 
+def detect_host_gpu(host_id: str) -> dict[str, Any]:
+    from .logpull.transports import SshTransport
+
+    host = stress_hosts.get_host(host_id)
+    if not host:
+        raise ValueError("测试主机不存在")
+    if host.get("transport") != "ssh" or host.get("system_type") == "windows":
+        raise ValueError("GPU 检测仅支持 Linux SSH 测试主机")
+    transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=30)
+    transport.connect()
+    try:
+        commands = [
+            ("GPU 设备", "lspci -nn 2>/dev/null | grep -iE 'vga|3d|display|nvidia'", True),
+            ("NVIDIA 驱动", "nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", True),
+            ("CUDA Toolkit", "command -v nvcc || test -x /usr/local/cuda/bin/nvcc", True),
+            ("CUDA 运行库", "find /usr/local -path '*/lib64/libcuda.so.1' -print -quit 2>/dev/null", False),
+        ]
+        checks = []
+        for name, command, required in commands:
+            result = transport.run(command, timeout=30)
+            detail = (result.stdout or result.stderr).strip()
+            if name == "CUDA Toolkit" and result.exit_code == 0:
+                version = transport.run("nvcc --version 2>/dev/null || /usr/local/cuda/bin/nvcc --version", timeout=20)
+                if version.stdout.strip():
+                    detail = version.stdout.strip().splitlines()[-1]
+            checks.append({"name": name, "ok": result.exit_code == 0, "required": required, "detail": detail or ("已检测" if result.exit_code == 0 else "未检测到")})
+        available = all(item["ok"] for item in checks if item["required"])
+        tools = dict(host.get("tools") or {})
+        tools["gpu_environment"] = {
+            "available": available,
+            "driver_version": next((item["detail"] for item in checks if item["name"] == "NVIDIA 驱动" and item["ok"]), ""),
+            "cuda_version": next((item["detail"] for item in checks if item["name"] == "CUDA Toolkit" and item["ok"]), ""),
+            "checked_at": time.time(),
+        }
+        stress_hosts.update_status(host_id, "connected", "GPU 环境检测完成", tools)
+        operation_logs.record("CHECK", f"gpu:{host_id}", 200 if available else 409, 0, "GPU 设备 / NVIDIA 驱动 / CUDA 检测完成")
+        return {"ok": True, "available": available, "checks": checks, "tools": tools.get("gpu_environment")}
+    finally:
+        transport.close()
+
+
 class GpuJobManager:
     _KEY = "stress.gpu.jobs"
 
@@ -256,7 +616,9 @@ class GpuJobManager:
         for item in _setting("jobs", []):
             if not isinstance(item, dict) or not item.get("id"):
                 continue
-            if item.get("status") == "running":
+            if item.get("status") == "running" and item.get("kind") == "download":
+                item.update(status="paused", error="服务重启，下载已暂停，可继续", finished_at=0)
+            elif item.get("status") == "running":
                 item.update(status="failed", error="服务重启，GPU 安装任务已中断", finished_at=time.time())
             self._jobs[item["id"]] = item
 
@@ -271,6 +633,73 @@ class GpuJobManager:
         self.restore()
         item = self._jobs.get(job_id)
         return dict(item) if item else None
+
+    def delete_job(self, job_id: str, delete_files: bool = True) -> bool:
+        job = self._jobs.get(job_id)
+        if not job:
+            return False
+        if job.get("kind") == "download" and delete_files:
+            self.clean_download_files(job_id)
+        self._jobs.pop(job_id, None)
+        items = [dict(item) for item in self._jobs.values()]
+        _save_setting("jobs", sorted(items, key=lambda item: item.get("created_at", 0))[-100:])
+        operation_logs.record("GPU_DELETE", job_id, 200, 0, "GPU 任务记录已删除")
+        return True
+
+    def clean_download_files(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.get("kind") != "download":
+            return False
+        profile = job.get("profile") or {}
+        if any(
+            item.get("id") != job_id
+            and item.get("kind") == "download"
+            and item.get("status") == "running"
+            and (item.get("profile") or {}).get("id") == profile.get("id")
+            and set(item.get("components") or []) & set(job.get("components") or [])
+            for item in self._jobs.values()
+        ):
+            raise ValueError("该安装包仍有下载任务运行中，暂不能清理文件")
+        root = PACKAGE_ROOT.resolve()
+        folder = _profile_package_directory(profile).resolve()
+        if root != folder and root not in folder.parents:
+            raise ValueError("下载目录不在项目安装包目录内，拒绝删除")
+        paths: set[Path] = set()
+        for package in job.get("packages") or []:
+            if isinstance(package, dict) and package.get("path"):
+                paths.add(Path(package["path"]))
+        if isinstance(job.get("package"), dict) and job["package"].get("path"):
+            paths.add(Path(job["package"]["path"]))
+        for state in (job.get("component_progress") or {}).values():
+            package = state.get("package") if isinstance(state, dict) else None
+            if isinstance(package, dict) and package.get("path"):
+                paths.add(Path(package["path"]))
+        for component in job.get("components") or []:
+            url = str(profile.get(f"{component}_url") or "")
+            if url:
+                destination = folder / Path(url).name
+                paths.add(destination)
+                paths.add(destination.with_suffix(destination.suffix + ".part"))
+        for path in paths:
+            resolved = path.resolve()
+            if root != resolved and root not in resolved.parents:
+                continue
+            if resolved.is_file():
+                resolved.unlink(missing_ok=True)
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+        operation_logs.record("GPU_CLEAN", job_id, 200, 0, f"GPU 下载文件已清理：{self._download_target(job)}")
+        return True
+
+    @staticmethod
+    def _download_target(job: dict[str, Any]) -> str:
+        profile = job.get("profile") or {}
+        components = job.get("components") or []
+        if len(components) == 1 and components[0] in ("driver", "cuda"):
+            component = components[0]
+            version = profile.get(f"{component}_version") or ""
+            return f"NVIDIA {version}".strip() if component == "driver" else f"CUDA {version}".strip()
+        return str(profile.get("name") or job.get("filename") or "GPU 安装包")
 
     def start(self, host_id: str, profile_id: str, driver_id: str, cuda_id: str,
               components: list[str], install_cuda: bool = True, reboot_after: bool = False) -> str:
@@ -296,6 +725,64 @@ class GpuJobManager:
         threading.Thread(target=self._install, args=(job,), daemon=True).start()
         return job["id"]
 
+    def start_auto(self, host_id: str, components: list[str] | None = None) -> str:
+        host = stress_hosts.get_host(host_id)
+        if not host:
+            raise ValueError("测试主机不存在")
+        if host.get("transport") != "ssh" or host.get("system_type") == "windows":
+            raise ValueError("NVIDIA 自动安装仅支持 Linux SSH 测试主机")
+        components = components or ["driver", "cuda"]
+        if any(item not in ("driver", "cuda") for item in components):
+            raise ValueError("GPU 安装组件不正确")
+        distro = str(host.get("distro") or host.get("detected_distro") or "generic").lower()
+        version = str(host.get("os_version") or "")
+        system = "ubuntu2404" if distro == "ubuntu" and version.startswith("24.") else {
+            "ubuntu": "ubuntu2204", "kylin": "kylin-v10", "rhel": "rhel9",
+            "redhat": "rhel9", "centos": "rhel9", "rocky": "rhel9", "almalinux": "rhel9",
+        }.get(distro, "generic")
+        packages = list_packages()
+        candidates = [item for item in list_profiles() if system in item.get("systems", [])]
+        candidates.sort(key=lambda item: sum(
+            any(pkg["kind"] == component and pkg["version"] == item[f"{component}_version"] for pkg in packages)
+            for component in components
+        ), reverse=True)
+        if not candidates:
+            raise ValueError(f"没有适配 {distro} {version} 的 NVIDIA / CUDA 版本配置")
+        profile = candidates[0]
+        job = self._new_job("install", host_id=host_id, profile=profile, components=components,
+                            driver_id="", cuda_id="", auto_download=True, reboot_after=False,
+                            system_version=system)
+        job["steps"] = [
+            {"key": "connect", "title": "连接主机并检查系统 / GPU", "status": "pending"},
+            {"key": "driver", "title": f"安装 NVIDIA 驱动 {profile['driver_version']}", "status": "pending"},
+            {"key": "cuda", "title": f"安装 CUDA Toolkit {profile['cuda_version']}", "status": "pending"},
+            {"key": "verify", "title": "验证 nvidia-smi / nvcc 并记录版本", "status": "pending"},
+        ]
+        self._persist(job)
+        stress_hosts.update_task_status(host_id, "安装工具中")
+        threading.Thread(target=self._install, args=(job,), daemon=True).start()
+        return job["id"]
+
+    def start_uninstall(self, host_id: str) -> str:
+        host = stress_hosts.get_host(host_id)
+        if not host:
+            raise ValueError("测试主机不存在")
+        if host.get("transport") != "ssh" or host.get("system_type") == "windows":
+            raise ValueError("NVIDIA 卸载仅支持 Linux SSH 测试主机")
+        if any(item.get("host_id") == host_id and item.get("status") == "running" for item in self.list()):
+            raise ValueError("该主机已有 GPU 任务正在运行")
+        job = self._new_job("uninstall", host_id=host_id, components=["driver", "cuda"])
+        job["steps"] = [
+            {"key": "connect", "title": "连接主机并检查系统", "status": "pending"},
+            {"key": "driver", "title": "卸载 NVIDIA 驱动", "status": "pending"},
+            {"key": "cuda", "title": "卸载 CUDA Toolkit", "status": "pending"},
+            {"key": "verify", "title": "验证 GPU 环境卸载结果", "status": "pending"},
+        ]
+        self._persist(job)
+        stress_hosts.update_task_status(host_id, "安装工具中")
+        threading.Thread(target=self._uninstall, args=(job,), daemon=True).start()
+        return job["id"]
+
     def download(self, profile_id: str, component: str, system_version: str = "generic") -> str:
         if component not in ("driver", "cuda"):
             raise ValueError("安装包类型必须是 driver 或 cuda")
@@ -305,19 +792,75 @@ class GpuJobManager:
             raise ValueError("不支持的系统版本")
         if system_version not in profile.get("systems", []):
             raise ValueError(f"{profile['name']} 未标注适配 {system['label']}")
+        if any(
+            item.get("kind") == "download"
+            and item.get("status") == "running"
+            and component in (item.get("components") or [])
+            for item in self._jobs.values()
+        ):
+            raise ValueError("该安装包已有下载任务正在运行")
         job = self._new_job("download", profile=profile, components=[component], system_version=system_version)
         job["url"] = profile[f"{component}_url"]
         job["filename"] = Path(profile[f"{component}_url"]).name
+        job["name"] = self._download_target(job)
         self._persist(job)
         threading.Thread(target=self._download, args=(job,), daemon=True).start()
         return job["id"]
+
+    def download_combined(self, profile_id: str, system_version: str = "generic") -> str:
+        profile = get_profile(profile_id)
+        system = next((item for item in SYSTEMS if item["id"] == system_version), None)
+        if not system:
+            raise ValueError("不支持的系统版本")
+        if system_version not in profile.get("systems", []):
+            raise ValueError(f"{profile['name']} 未标注适配 {system['label']}")
+        if any(
+            item.get("kind") == "download"
+            and item.get("status") == "running"
+            and set(item.get("components") or []) & {"driver", "cuda"}
+            for item in self._jobs.values()
+        ):
+            raise ValueError("驱动或 CUDA 已有下载任务正在运行")
+        job = self._new_job("download", profile=profile, components=["driver", "cuda"], system_version=system_version)
+        job["name"] = self._download_target(job)
+        self._persist(job)
+        threading.Thread(target=self._download, args=(job,), daemon=True).start()
+        return job["id"]
+
+    def pause_download(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.get("kind") != "download" or job.get("status") != "running":
+            return False
+        job["pause_requested"] = True
+        self._persist(job)
+        return True
+
+    def stop_download(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.get("kind") != "download" or job.get("status") not in ("running", "paused"):
+            return False
+        job["stop_requested"] = True
+        job["pause_requested"] = False
+        if job.get("status") == "paused":
+            job["status"] = "stopped"
+        self._persist(job)
+        return True
+
+    def resume_download(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.get("kind") != "download" or job.get("status") not in ("paused", "stopped", "failed"):
+            return False
+        job.update(status="running", pause_requested=False, stop_requested=False, error="", finished_at=0)
+        self._persist(job)
+        threading.Thread(target=self._download, args=(job,), daemon=True).start()
+        return True
 
     def _new_job(self, kind: str, **extra: Any) -> dict[str, Any]:
         now = time.time()
         return {
             "id": uuid.uuid4().hex[:12], "kind": kind, "status": "running", "progress": 0,
             "logs": [], "steps": [], "error": "", "created_at": now, "updated_at": now,
-            "finished_at": 0, **extra,
+            "finished_at": 0, "component_progress": {}, **extra,
         }
 
     def _persist(self, job: dict[str, Any]) -> None:
@@ -346,37 +889,132 @@ class GpuJobManager:
         self._persist(job)
 
     def _download(self, job: dict[str, Any]) -> None:
-        destination = PACKAGE_ROOT / job["filename"]
-        temporary = destination.with_suffix(destination.suffix + ".part")
         try:
-            request = Request(job["url"], headers={"User-Agent": "xibmc-gpu-package-manager/1.0"})
-            self.log(job, f"开始下载 {job['url']}", 2)
-            with urlopen(request, timeout=60) as response, temporary.open("wb") as target:
-                total = int(response.headers.get("Content-Length") or 0)
-                received = 0
+            job.update(status="running", pause_requested=False, stop_requested=False, error="")
+            downloaded = []
+            for component in job["components"]:
+                state = job.setdefault("component_progress", {}).setdefault(component, {
+                    "downloaded": 0, "total": 0, "percent": 0, "status": "pending",
+                })
+                if state.get("status") == "done" and state.get("package"):
+                    downloaded.append(state["package"])
+                    continue
+                self.log(job, f"准备{component}安装包：{job['profile'][f'{component}_version']}")
+                package = self._fetch_package(
+                    job["profile"], component, job.get("system_version") or "generic",
+                    lambda text, progress=None: self.log(job, f"[{component}] {text}", progress),
+                    job=job, component_name=component,
+                )
+                downloaded.append(package)
+                state.update(status="done", percent=100, package=package)
+                self._update_download_progress(job)
+            job["packages"] = downloaded
+            job["package"] = downloaded[0] if downloaded else None
+            job["status"] = "done"
+            job["progress"] = 100
+            self.log(job, f"{self._download_target(job)} 安装包已保存到项目目录", 100)
+            operation_logs.record("GPU_DOWNLOAD", job["id"], 200, 0, f"GPU 安装包下载完成：{self._download_target(job)}")
+        except DownloadPaused:
+            job["status"] = "stopped" if job.get("stop_requested") else "paused"
+            job["error"] = "下载已停止" if job.get("stop_requested") else "下载已暂停"
+            self.log(job, job["error"])
+        except Exception as exc:
+            job.update(status="failed", error=str(exc))
+            self.log(job, f"下载失败：{exc}")
+            operation_logs.record("GPU_DOWNLOAD", job["id"], 500, 0, f"{self._download_target(job)} 下载失败：{exc}")
+        finally:
+            self._persist(job)
+
+    def _update_download_progress(self, job: dict[str, Any]) -> None:
+        states = list((job.get("component_progress") or {}).values())
+        job["progress"] = round(sum(item.get("percent", 0) for item in states) / len(states)) if states else 0
+        self._persist(job)
+
+    def _fetch_package(self, profile: dict[str, Any], component: str, system_version: str, log: Any,
+                       job: dict[str, Any] | None = None, component_name: str = "") -> dict[str, Any]:
+        expected = profile[f"{component}_version"]
+        destination_directory = _profile_package_directory(profile)
+        destination_directory.mkdir(parents=True, exist_ok=True)
+        package = next((item for item in list_packages() if item["kind"] == component and item["version"] == expected), None)
+        if package:
+            if package.get("valid"):
+                destination = destination_directory / Path(package["path"]).name
+                if Path(package["path"]).resolve() != destination.resolve():
+                    shutil.copy2(package["path"], destination)
+                    package = import_package(str(destination))
+                log(f"本地已存在 {component} {expected}：{package['path']}")
+                return package
+            log(f"本地 {component} 安装包无效（{package.get('integrity_error') or '完整性校验失败'}），正在重新下载")
+            Path(package["path"]).unlink(missing_ok=True)
+        url = profile[f"{component}_url"]
+        destination = destination_directory / Path(url).name
+        temporary = destination.with_suffix(destination.suffix + ".part")
+        existing_size = temporary.stat().st_size if temporary.exists() else 0
+        state = ((job or {}).get("component_progress") or {}).get(component_name or component, {})
+        state.update(downloaded=existing_size, status="downloading")
+        if job:
+            self._update_download_progress(job)
+        log(f"本地缺少 {component} {expected}，开始下载 {url}", 2)
+        try:
+            headers = {"User-Agent": "xibmc-gpu-package-manager/1.0"}
+            if existing_size:
+                headers["Range"] = f"bytes={existing_size}-"
+            request = Request(url, headers=headers)
+            with urlopen(request, timeout=60) as response, temporary.open("ab" if existing_size else "wb") as target:
+                content_length = int(response.headers.get("Content-Length") or 0)
+                resumed = bool(existing_size and response.status == 206)
+                received = existing_size if resumed else 0
+                if not resumed and existing_size:
+                    target.seek(0)
+                    target.truncate()
+                total = existing_size + content_length if resumed else content_length
+                state.update(downloaded=received, total=total)
                 last_report = 0.0
                 while chunk := response.read(1024 * 1024):
+                    if job and (job.get("pause_requested") or job.get("stop_requested")):
+                        target.flush()
+                        raise DownloadPaused()
                     target.write(chunk)
                     received += len(chunk)
                     now = time.monotonic()
                     if now - last_report >= 1:
                         percent = round(received * 100 / total) if total else 0
-                        self.log(job, f"已下载 {received / 1048576:.1f} MiB" + (f" / {total / 1048576:.1f} MiB ({percent}%)" if total else ""), min(percent, 99))
+                        state.update(downloaded=received, total=total, percent=min(percent, 99))
+                        if job:
+                            self._update_download_progress(job)
+                        log(f"已下载 {received / 1048576:.1f} MiB" + (f" / {total / 1048576:.1f} MiB ({percent}%)" if total else ""), min(percent, 99))
                         last_report = now
             temporary.replace(destination)
             package = import_package(str(destination))
-            job["package"] = package
-            job["status"] = "done"
-            job["progress"] = 100
-            self.log(job, f"下载完成：{destination}", 100)
-            operation_logs.record("GPU_DOWNLOAD", job["id"], 200, 0, f"GPU 安装包下载完成：{destination.name}")
+            if not package.get("valid"):
+                destination.unlink(missing_ok=True)
+                raise RuntimeError(f"下载的安装包完整性校验失败：{package.get('integrity_error')}")
+            state.update(status="done", percent=100, downloaded=package["size_bytes"], total=package["size_bytes"], package=package)
+            if job:
+                self._update_download_progress(job)
+            return package
+        except DownloadPaused:
+            state.update(status="paused", downloaded=received)
+            if job:
+                self._update_download_progress(job)
+            raise
         except Exception as exc:
-            temporary.unlink(missing_ok=True)
-            job.update(status="failed", error=str(exc))
-            self.log(job, f"下载失败：{exc}")
-            operation_logs.record("GPU_DOWNLOAD", job["id"], 500, 0, str(exc))
-        finally:
-            self._persist(job)
+            state.update(status="failed")
+            if job:
+                self._update_download_progress(job)
+            reference = Path("D:/xiaowen_1448/gpu-install-linux/packages/nvidia") / destination.name
+            if reference.is_file():
+                shutil.copy2(reference, destination)
+                log(f"官方地址下载失败，已从本地参考目录导入：{reference}")
+                package = import_package(str(destination))
+                if not package.get("valid"):
+                    destination.unlink(missing_ok=True)
+                    raise RuntimeError(f"本地参考安装包完整性校验失败：{package.get('integrity_error')}")
+                state.update(status="done", percent=100, package=package)
+                if job:
+                    self._update_download_progress(job)
+                return package
+            raise
 
     def _install(self, job: dict[str, Any]) -> None:
         from .logpull.transports import SshTransport
@@ -401,13 +1039,15 @@ class GpuJobManager:
                 transport.run("sudo -n true", timeout=15)
             self.step(job, "connect", "done")
             self.log(job, f"开始安装 {job['profile']['name']}，安装期间请勿关闭页面", 20)
+            for component in job["components"]:
+                self._job_package(job, component)
             remote_root = "/tmp/xibmc-gpu-install"
             upload_root = f"/tmp/xibmc-gpu-upload-{job['id']}"
             transport.run(f"mkdir -p {shlex.quote(upload_root)}", timeout=30)
             transport.run_privileged(f"mkdir -p {shlex.quote(remote_root)}", timeout=30)
             if "driver" in job["components"]:
                 self.step(job, "driver", "running")
-                package = package_by_id(job["driver_id"])
+                package = self._job_package(job, "driver")
                 uploaded = f"{upload_root}/{Path(package['path']).name}"
                 transport.put_file(uploaded, package["path"])
                 transport.run_privileged(f"mv {shlex.quote(uploaded)} {shlex.quote(remote_root)}/", timeout=60)
@@ -424,7 +1064,7 @@ class GpuJobManager:
                 self.step(job, "driver", "skipped")
             if "cuda" in job["components"]:
                 self.step(job, "cuda", "running")
-                package = package_by_id(job["cuda_id"])
+                package = self._job_package(job, "cuda")
                 uploaded = f"{upload_root}/{Path(package['path']).name}"
                 transport.put_file(uploaded, package["path"])
                 transport.run_privileged(f"mv {shlex.quote(uploaded)} {shlex.quote(remote_root)}/", timeout=60)
@@ -473,6 +1113,86 @@ class GpuJobManager:
         finally:
             if transport:
                 transport.close()
+            stress_hosts.update_task_status(job["host_id"], "已就绪" if job.get("status") == "done" else "安装失败")
+            self._persist(job)
+
+    def _job_package(self, job: dict[str, Any], component: str) -> dict[str, Any]:
+        package_id = job.get(f"{component}_id") or ""
+        if package_id:
+            return package_by_id(package_id)
+        return self._fetch_package(
+            job["profile"], component, job.get("system_version") or "generic",
+            lambda text, progress=None: self.log(job, text, progress),
+            job=job, component_name=component,
+        )
+
+    def _uninstall(self, job: dict[str, Any]) -> None:
+        from .logpull.transports import SshTransport
+
+        transport = None
+        try:
+            host = stress_hosts.get_host(job["host_id"])
+            self.step(job, "connect", "running")
+            transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=60)
+            transport.connect()
+            if transport.os_family == "windows":
+                raise ValueError("NVIDIA 卸载仅支持 Linux")
+            self.step(job, "connect", "done")
+            self.step(job, "driver", "running")
+            script = """set -euo pipefail
+if [ -x /usr/bin/nvidia-uninstall ]; then
+  /usr/bin/nvidia-uninstall --silent
+elif command -v apt-get >/dev/null; then
+  apt-get remove -y 'nvidia-*' || true
+elif command -v dnf >/dev/null; then
+  dnf remove -y 'nvidia-*' || true
+elif command -v yum >/dev/null; then
+  yum remove -y 'nvidia-*' || true
+fi
+rm -f /etc/modprobe.d/blacklist-nouveau.conf /etc/modprobe.d/nvidia-drm-nomodeset.conf
+"""
+            transport.put_text("/tmp/xibmc-gpu-uninstall.sh", script)
+            result = transport.run_privileged("bash /tmp/xibmc-gpu-uninstall.sh", timeout=600)
+            self.log(job, (result.stdout or "") + (result.stderr or ""))
+            if result.exit_code != 0:
+                raise RuntimeError("NVIDIA 驱动卸载失败")
+            self.step(job, "driver", "done")
+            self.step(job, "cuda", "running")
+            cuda_script = """set -euo pipefail
+rm -f /usr/local/cuda
+rm -f /etc/profile.d/xibmc-cuda-*.sh
+for directory in /usr/local/cuda-*; do
+  [ -f "$directory/.xibmc-installed" ] && rm -rf "$directory"
+done
+"""
+            transport.put_text("/tmp/xibmc-cuda-uninstall.sh", cuda_script)
+            result = transport.run_privileged("bash /tmp/xibmc-cuda-uninstall.sh", timeout=300)
+            self.log(job, (result.stdout or "") + (result.stderr or ""))
+            if result.exit_code != 0:
+                raise RuntimeError("CUDA Toolkit 卸载失败")
+            self.step(job, "cuda", "done")
+            self.step(job, "verify", "running")
+            verification = transport.run("command -v nvidia-smi || true; command -v nvcc || true; find /usr/local -path '*/lib64/libcuda.so.1' -print -quit 2>/dev/null", timeout=30)
+            self.log(job, verification.stdout or verification.stderr)
+            self.step(job, "verify", "done")
+            tools = dict(host.get("tools") or {})
+            tools.pop("gpu_environment", None)
+            tools["cuda_driver"] = False
+            stress_hosts.update_status(job["host_id"], "connected", "NVIDIA GPU 驱动与 CUDA 已卸载", tools)
+            job.update(status="done", progress=100, finished_at=time.time())
+            self.log(job, "NVIDIA GPU 驱动与 CUDA 卸载完成", 100)
+            operation_logs.record("GPU_UNINSTALL", job["host_id"], 200, 0, "NVIDIA GPU 驱动与 CUDA 已卸载")
+        except Exception as exc:
+            failed_step = next((step for step in reversed(job["steps"]) if step["status"] == "running"), None)
+            if failed_step:
+                self.step(job, failed_step["key"], "failed")
+            job.update(status="failed", error=str(exc), finished_at=time.time())
+            self.log(job, f"卸载失败：{exc}")
+            operation_logs.record("GPU_UNINSTALL", job.get("host_id", ""), 500, 0, str(exc))
+        finally:
+            if transport:
+                transport.close()
+            stress_hosts.update_task_status(job["host_id"], "已就绪" if job.get("status") == "done" else "安装失败")
             self._persist(job)
 
     @staticmethod
@@ -521,6 +1241,7 @@ export PATH={prefix}/bin${{PATH:+:${{PATH}}}}
 export LD_LIBRARY_PATH={prefix}/lib64${{LD_LIBRARY_PATH:+:${{LD_LIBRARY_PATH}}}}
 EOF
 {prefix}/bin/nvcc --version
+touch {shlex.quote(prefix)}/.xibmc-installed
 """
 
 

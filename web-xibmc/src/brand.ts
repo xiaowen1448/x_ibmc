@@ -38,7 +38,7 @@ export function applyBrandToPreferences(brand: BrandSettings): void {
   current = brand;
   const logoSource = brand.logo_url || DEFAULT_LOGO_SOURCE;
   updatePreferences({
-    app: { name: brand.name || preferences.app.name },
+    app: { name: brand.name || 'Admin' },
     logo: { enable: true, source: logoSource },
   });
 }
@@ -59,6 +59,7 @@ export async function initBrand(): Promise<BrandSettings | null> {
     applyBrandToPreferences(brand);
     return brand;
   } catch {
+    updatePreferences({ app: { name: 'Admin' }, logo: { enable: true, source: DEFAULT_LOGO_SOURCE } });
     return null;
   }
 }

@@ -11,15 +11,15 @@ import {
   Card,
   Descriptions,
   DescriptionsItem,
-  Drawer,
+  Modal,
   Dropdown,
   Empty,
   Menu,
   MenuDivider,
   MenuItem,
+  Spin,
   Space,
   Tag,
-  Tooltip,
   message,
 } from 'ant-design-vue';
 
@@ -30,16 +30,15 @@ import {
   deleteBmcApi,
   getBmcStateApi,
   getBmcHardwareApi,
+  getBmcLogsApi,
   identifyBmcApi,
   listBmcsApi,
   listTasksApi,
   getTaskApi,
   listVendorsApi,
   batchPowerApi,
-  createBmcApi,
   type BmcItem,
   type BmcHardware,
-  type DiscoveredHost,
   type TaskItem,
 } from '#/api';
 import { downloadFile } from '#/api/download';
@@ -47,10 +46,8 @@ import { downloadFile } from '#/api/download';
 import { confirmDialog } from '../shared/confirm';
 import StatusTag from '../shared/StatusTag.vue';
 import BmcActionModals from './bmc-action-modals.vue';
-import BmcFormModal from './bmc-form-modal.vue';
 import InstallModal from './install-modal.vue';
-import ScanModal from './scan-modal.vue';
-import ScanResultPanel from './scan-result-panel.vue';
+import BmcAddModal from './bmc-add-modal.vue';
 import HardwareInfoTabs from './hardware-info-tabs.vue';
 import InspurHardwareInfo from './inspur-hardware-info.vue';
 
@@ -65,7 +62,7 @@ interface VendorInfo {
 interface Row extends BmcItem {
   model?: string;
   power_state?: string;
-  /** 装机状态列展示用（由装机任务镜像过来，触发表格重绘） */
+  login_status?: 'connected' | 'failed';
   install_state?: string;
 }
 
@@ -91,10 +88,12 @@ const hardwareExporting = ref(false);
 const hardwareTarget = ref('');
 const hardwareTargetId = ref('');
 const hardwareVendor = ref('');
+const logOpen = ref(false);
+const logLoading = ref(false);
+const logTarget = ref('');
+const bmcLogs = ref<{ id: string; timestamp: number; method: string; path: string; status: number; duration_ms: number; message: string }[]>([]);
 const addOpen = ref(false);
-const scanOpen = ref(false);
 const installOpen = ref(false);
-const scanHosts = ref<DiscoveredHost[]>([]);
 const actionKind = ref<'' | 'media' | 'raid' | 'firmware' | 'bios'>('');
 const actionTarget = ref<Row | null>(null);
 
@@ -109,8 +108,8 @@ const gridOptions: VxeGridProps<Row> = {
     { field: 'model', title: '机型', minWidth: 150, slots: { default: 'model' } },
     { field: 'power_state', title: '电源', minWidth: 90, slots: { default: 'power' } },
     {
-      field: 'install_state',
-      title: '装机状态',
+      field: 'login_status',
+      title: '登录状态',
       minWidth: 150,
       slots: { default: 'install' },
     },
@@ -161,9 +160,11 @@ async function refreshStates(list: Row[]) {
       const state = await getBmcStateApi(bmc.id, controller.signal);
       bmc.model = state.model || '';
       bmc.power_state = state.power_state || '';
+      bmc.login_status = 'connected';
     } catch {
       bmc.model = '';
       bmc.power_state = '';
+      bmc.login_status = 'failed';
     }
   }
   if (!controller.signal.aborted) gridApi.grid?.loadData(rows.value);
@@ -171,7 +172,6 @@ async function refreshStates(list: Row[]) {
 
 onUnmounted(() => {
   stateController?.abort();
-  if (installTimer) window.clearInterval(installTimer);
 });
 
 async function loadVendors() {
@@ -257,6 +257,18 @@ async function openHardware(row: Row) {
   }
 }
 
+async function openBmcLogs(row: Row) {
+  logTarget.value = row.name;
+  logOpen.value = true;
+  logLoading.value = true;
+  bmcLogs.value = [];
+  try {
+    bmcLogs.value = (await getBmcLogsApi(row.id)).logs ?? [];
+  } finally {
+    logLoading.value = false;
+  }
+}
+
 async function exportHardwareDetail() {
   if (!hardwareTargetId.value || hardwareExporting.value) return;
   hardwareExporting.value = true;
@@ -322,16 +334,6 @@ function installDetail(per: Record<string, any>): string {
   if (per.unattended_error) parts.push(`应答文件生成失败：${per.unattended_error}`);
   if (per.cleanup) parts.push(`清理：${per.cleanup}`);
   return parts.join('\n');
-}
-
-/** 装机状态列的悬浮详情。 */
-function installDetailText(state?: InstallState): string {
-  if (!state) return '';
-  const lines = [`状态：${state.label}`];
-  if (state.iso) lines.push(`ISO：${state.iso}`);
-  if (state.detail) lines.push(state.detail);
-  if (state.updatedAt) lines.push(`更新时间：${state.updatedAt}`);
-  return lines.join('\n');
 }
 
 /** 从任务消息里摘出该 BMC 的失败原因（形如 "成功 0 / 失败 1；<id前8位>: 失败：…"）。 */
@@ -447,32 +449,6 @@ async function loadRecentInstalls() {
   }
 }
 
-// ---------------- iBMC 扫描结果（展示在本页，可一键入库） ----------------
-async function onScanned(hosts: DiscoveredHost[]) {
-  scanHosts.value = hosts;
-  let saved = 0;
-  for (const host of hosts) {
-    try {
-      await createBmcApi({
-        name: host.suggested?.serial || host.config?.serial || host.host,
-        host: host.host,
-        vendor: host.suggested?.vendor || host.vendor,
-        username: host.suggested?.username,
-        port: host.suggested?.port,
-      });
-      saved += 1;
-    } catch {
-      /* 单台写入失败不阻断其他扫描结果 */
-    }
-  }
-  await loadBmcs();
-  if (saved) message.success(`扫描结果已写入服务器列表：${saved} 台`);
-}
-
-function clearScanned() {
-  scanHosts.value = [];
-}
-
 async function doDelete(bmc: Row) {
   const ok = await confirmDialog({
     title: '删除 BMC',
@@ -544,8 +520,7 @@ loadRecentInstalls();
   >
     <template #extra>
       <Space wrap>
-        <Button type="primary" @click="scanOpen = true">iBMC 扫描</Button>
-        <Button @click="addOpen = true">新增 BMC</Button>
+        <Button type="primary" @click="addOpen = true">新增 iBMC</Button>
         <Button :loading="loading" @click="loadBmcs">刷新</Button>
       </Space>
     </template>
@@ -566,12 +541,6 @@ loadRecentInstalls();
       </Space>
     </Card>
 
-    <ScanResultPanel
-      v-if="scanHosts.length"
-      :hosts="scanHosts"
-      @cleared="clearScanned"
-      @imported="loadBmcs"
-    />
     <Card size="small" :title="`服务器（${rows.length}）`">
       <Grid @checkbox-change="onSelectionChange" @checkbox-all="onSelectionChange">
         <template #vendor="{ row }">
@@ -584,25 +553,20 @@ loadRecentInstalls();
         <template #power="{ row }">
           <StatusTag :status="row.power_state" />
         </template>
-        <template #install="{ row }">
-          <span v-if="!installStates[row.id]" class="text-gray-400">—</span>
-          <Tooltip v-else>
-            <template #title>
-              <div style="white-space: pre-line">{{ installDetailText(installStates[row.id]) }}</div>
-            </template>
-            <Tag :color="installStates[row.id]!.color">
-              {{ installStates[row.id]!.label }}
-            </Tag>
-          </Tooltip>
+        <template #login="{ row }">
+          <Tag :color="row.login_status === 'connected' ? 'success' : row.login_status === 'failed' ? 'error' : 'default'">
+            {{ row.login_status === 'connected' ? '已登录' : row.login_status === 'failed' ? '登录失败' : '待检测' }}
+          </Tag>
         </template>
         <template #action="{ row }">
           <Space :size="4" wrap>
             <Button size="small" type="link" @click="loadBmcs">状态</Button>
-            <Button size="small" type="link" @click="openHardware(row)">硬件详情</Button>
             <Dropdown placement="bottomRight">
               <Button size="small" type="link">更多</Button>
               <template #overlay>
                 <Menu>
+                  <MenuItem key="hardware" @click="openHardware(row)">硬件详情</MenuItem>
+                  <MenuItem key="logs" @click="openBmcLogs(row)">iBMC 详细日志</MenuItem>
                   <MenuItem key="identify" @click="doIdentifyRow(row)">识别</MenuItem>
                   <MenuItem key="media" @click="openAction('media', row)">挂载</MenuItem>
                   <MenuItem key="raid" @click="openAction('raid', row)">RAID</MenuItem>
@@ -620,6 +584,7 @@ loadRecentInstalls();
     </Card>
 
     <Card
+      v-show="false"
       class="mt-4"
       size="small"
       :title="identifyTarget ? `识别结果 · ${identifyTarget}` : '识别结果'"
@@ -762,12 +727,11 @@ loadRecentInstalls();
       </div>
     </Card>
 
-    <ScanModal v-model:open="scanOpen" @scanned="onScanned" />
-    <Drawer
+    <Modal
       v-model:open="hardwareOpen"
       :title="`硬件详情 · ${hardwareTarget}`"
-      placement="right"
       width="1080px"
+      :footer="null"
     >
       <template #extra>
         <Button
@@ -785,7 +749,10 @@ loadRecentInstalls();
         :loading="hardwareLoading"
       />
       <HardwareInfoTabs v-else :hardware="hardware" :loading="hardwareLoading" />
-    </Drawer>
+    </Modal>
+    <Modal v-model:open="logOpen" :title="`iBMC 详细日志 · ${logTarget}`" width="960px" :footer="null">
+      <Spin :spinning="logLoading"><pre class="max-h-[65vh] min-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 text-xs leading-5 text-[#d4d4d4]">{{ bmcLogs.map((item) => `[${new Date(item.timestamp * 1000).toLocaleString()}] ${item.method} ${item.path} ${item.status} ${item.message}`).join('\n') || '暂无日志' }}</pre></Spin>
+    </Modal>
     <InstallModal
       v-model:open="installOpen"
       :selected-ids="selectedIds"
@@ -797,6 +764,6 @@ loadRecentInstalls();
       :target="actionTarget"
       @done="loadBmcs"
     />
-    <BmcFormModal v-model:open="addOpen" @added="loadBmcs" />
+    <BmcAddModal v-model:open="addOpen" @saved="loadBmcs" />
   </Page>
 </template>

@@ -4,9 +4,9 @@ import { $t } from '#/locales';
 
 /**
  * x_ibmc 控制台路由。
- * 「总览」是系统主页（介绍本系统做什么 + 各模块入口 + 实时状态）。
+ * 「总览」是系统主页，仅展示系统能力模块入口。
  * 菜单自上而下顺序：总览 / 服务器配置 / 镜像库 / 网络服务 /
- *   任务 / 配置 / 压力测试 / 记录 / 售后技术支持。
+ *   任务 / 配置 / 压力测试 / 实施信息表。
  * 注意：vben 的菜单按 meta.order **升序**排列（order 小的显示在上方），
  * 因此本文件中越靠上的菜单 order 越小；数组书写顺序与显示顺序保持一致。
  */
@@ -30,6 +30,16 @@ const xibmcRoutes: RouteRecordRaw[] = [
     name: 'XibmcServers',
     path: '/xibmc/servers',
     component: () => import('#/views/xibmc/servers/index.vue'),
+  },
+  {
+    meta: {
+      icon: 'lucide:settings-2',
+      order: 910,
+      title: '操作系统配置',
+    },
+    name: 'XibmcServersOsConfig',
+    path: '/xibmc/servers/os-config',
+    component: () => import('#/views/xibmc/servers/os-config.vue'),
   },
   {
     meta: {
@@ -85,7 +95,7 @@ const xibmcRoutes: RouteRecordRaw[] = [
   {
     meta: {
       icon: 'lucide:gauge',
-      order: 975,
+      order: 951,
       title: $t('page.xibmc.stress'),
     },
     name: 'XibmcStress',
@@ -95,32 +105,8 @@ const xibmcRoutes: RouteRecordRaw[] = [
   },
   {
     meta: {
-      icon: 'lucide:life-buoy',
-      order: 1000,
-      title: $t('page.xibmc.support'),
-    },
-    name: 'XibmcSupport',
-    path: '/xibmc/support',
-    redirect: '/xibmc/support/query',
-    children: [
-      {
-        meta: { title: $t('page.xibmc.supportQuery') },
-        name: 'XibmcSupportQuery',
-        path: '/xibmc/support/query',
-        component: () => import('#/views/xibmc/support/query/index.vue'),
-      },
-      {
-        meta: { title: $t('page.xibmc.supportEntry') },
-        name: 'XibmcSupportEntry',
-        path: '/xibmc/support/entry',
-        component: () => import('#/views/xibmc/support/entry/index.vue'),
-      },
-    ],
-  },
-  {
-    meta: {
       icon: 'lucide:table-2',
-      order: 1010,
+      order: 952,
       title: $t('page.xibmc.implementation'),
     },
     name: 'XibmcImplementation',

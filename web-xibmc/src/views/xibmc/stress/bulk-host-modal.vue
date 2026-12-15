@@ -2,13 +2,13 @@
 import { computed, ref, watch } from 'vue';
 
 import {
-  Alert,
   Button,
   Card,
   Form,
   Input,
   InputNumber,
   Modal,
+  Popover,
   Select,
   Space,
   Switch,
@@ -55,8 +55,6 @@ interface HostRow {
   username: string;
   password: string;
   parameterId: string;
-  gpuInstallEnabled: boolean;
-  gpuProfileId: string;
 }
 
 const targets = ref<Target[]>([]);
@@ -70,6 +68,9 @@ const rows = ref<HostRow[]>([]);
 const selectedRowKeys = ref<string[]>([]);
 const parameterId = ref('');
 const fillAccountId = ref('');
+const namePopoverKey = ref('');
+const credentialPopoverKey = ref('');
+const namePrefix = ref('');
 let sequence = 0;
 
 const accountOptions = computed(() => [
@@ -80,15 +81,13 @@ const accountOptions = computed(() => [
   })),
 ]);
 const columns = [
-  { title: '任务名称', dataIndex: 'name', key: 'name', width: 130 },
-  { title: 'IP 地址', dataIndex: 'host', key: 'host', width: 140 },
-  { title: '开放端口', dataIndex: 'openPorts', key: 'openPorts', width: 100 },
-  { title: '连接类型', dataIndex: 'transport', key: 'transport', width: 100 },
-  { title: '端口', dataIndex: 'port', key: 'port', width: 70 },
-  { title: '自动填充', dataIndex: 'accountId', key: 'accountId', width: 160 },
-  { title: '用户名', dataIndex: 'username', key: 'username', width: 120 },
-  { title: '密码', dataIndex: 'password', key: 'password', width: 140 },
-  { title: '操作', dataIndex: 'action', key: 'action', width: 70 },
+  { title: '任务名称', dataIndex: 'name', key: 'name', width: 120 },
+  { title: 'IP 地址', dataIndex: 'host', key: 'host', width: 130 },
+  { title: '连接类型', dataIndex: 'transport', key: 'transport', width: 90 },
+  { title: '端口', dataIndex: 'port', key: 'port', width: 130 },
+  { title: '用户名', dataIndex: 'username', key: 'username', width: 110 },
+  { title: '密码', dataIndex: 'password', key: 'password', width: 220 },
+  { title: '操作', dataIndex: 'action', key: 'action', width: 60 },
 ];
 
 const selectedRows = computed(() => batchScan.value
@@ -109,8 +108,19 @@ function addManualRow() {
   rows.value.push({
     key, name: '', host: '', distro: 'adaptive', openPorts: [], systemType: 'adaptive',
     transport: 'ssh', port: 22, accountId: fillAccountId.value, username: '', password: '',
-    parameterId: parameterId.value, gpuInstallEnabled: false, gpuProfileId: 'nvidia-570-cuda128',
+    parameterId: parameterId.value,
   });
+}
+
+function autoName(row: HostRow) {
+  row.name = `${namePrefix.value.trim()}${row.host.trim() || `主机-${rows.value.findIndex((item) => item.key === row.key) + 1}`}`;
+}
+
+function autoNameAll() {
+  rows.value.forEach((row, index) => {
+    row.name = `${namePrefix.value.trim()}${row.host.trim() || `主机-${index + 1}`}`;
+  });
+  namePopoverKey.value = '';
 }
 
 function applyNic(name: string) {
@@ -135,7 +145,8 @@ async function scan() {
   scanning.value = true;
   try {
     const result = await scanStressHostsApi({ targets: payload, ports, timeout: timeout.value });
-    rows.value = result.hosts.map((item) => ({
+    const existingHosts = new Set(rows.value.map((row) => row.host));
+    const scannedRows: HostRow[] = result.hosts.filter((item) => !existingHosts.has(item.host)).map((item) => ({
       key: item.host,
       name: item.host,
       distro: 'adaptive',
@@ -148,14 +159,13 @@ async function scan() {
       username: '',
       password: '',
       parameterId: parameterId.value,
-      gpuInstallEnabled: false,
-      gpuProfileId: 'nvidia-570-cuda128',
     }));
+    rows.value = [...rows.value, ...scannedRows];
     if (fillAccountId.value) {
-      for (const row of rows.value) await fillAccount(row, fillAccountId.value);
+      for (const row of scannedRows) await fillAccount(row, fillAccountId.value);
     }
     selectedRowKeys.value = [];
-    message.success(`扫描完成，发现 ${result.count} 台可连接主机`);
+    message.success(`扫描完成，新增 ${scannedRows.length} 台，保留已有 ${rows.value.length - scannedRows.length} 台主机`);
   } catch (error: any) {
     message.error(error?.message ?? '扫描失败');
   } finally {
@@ -169,6 +179,18 @@ async function fillAccount(row: HostRow, accountId: string) {
   const credential = await resolveAccountApi(accountId);
   row.username = credential.username;
   row.password = credential.password;
+}
+
+async function fillCurrentAccount(row: HostRow) {
+  if (!row.accountId) return message.warning('请先选择要填充的账户');
+  await fillAccount(row, row.accountId);
+  message.success('当前主机账户密码已填充');
+}
+
+async function fillAllAccounts(row: HostRow) {
+  if (!row.accountId) return message.warning('请先选择要填充的账户');
+  for (const item of rows.value) await fillAccount(item, row.accountId);
+  message.success('全部主机账户密码已填充');
 }
 
 async function saveRows(replaceExisting: boolean) {
@@ -204,8 +226,6 @@ async function saveRows(replaceExisting: boolean) {
         gpu_index: parameter.gpu_index ?? 0,
         tool: parameter.tool,
         parameter_id: parameter.id,
-        gpu_install_enabled: row.gpuInstallEnabled,
-        gpu_profile_id: row.gpuProfileId,
       };
       const existing = replaceExisting
         ? existingHosts.find((item) => item.host === row.host)
@@ -253,6 +273,9 @@ watch(open, async (value) => {
   fillAccountId.value = props.accounts.find((item) => item.scope === 'os')?.id ?? '';
   targets.value = [];
   batchScan.value = false;
+  namePrefix.value = '';
+  namePopoverKey.value = '';
+  credentialPopoverKey.value = '';
   rows.value = [];
   selectedRowKeys.value = [];
   addManualRow();
@@ -267,14 +290,12 @@ watch(open, async (value) => {
 </script>
 
 <template>
-  <Modal v-model:open="open" title="添加压力测试主机" width="1380px" :footer="null" destroy-on-close>
+  <Modal v-model:open="open" title="添加压力测试主机" width="min(1160px, 94vw)" :footer="null" destroy-on-close>
     <div class="mb-4 flex items-center gap-3">
       <strong>批量扫描主机</strong>
-      <Switch v-model:checked="batchScan" @change="rows = []; selectedRowKeys = []; if (!batchScan) addManualRow()" />
-      <span class="text-gray-500">{{ batchScan ? '扫描网段后，在表格中逐台配置并添加' : '手动添加主机，每台主机一行' }}</span>
+      <Switch v-model:checked="batchScan" />
     </div>
     <template v-if="batchScan">
-    <Alert class="mb-3" type="info" show-icon message="默认只扫描 SSH 22 和 WinRM 5985 端口，可自定义修改；扫描后自动填充默认账户密码，添加后自动登录识别系统并检测已配置的压力测试工具，不会重复安装。" />
     <div class="mb-3">
       <div class="mb-2 text-sm font-medium">扫描目标</div>
       <div v-for="target in targets" :key="target.key" class="mb-2">
@@ -297,20 +318,54 @@ watch(open, async (value) => {
       <Button :loading="scanning" type="primary" @click="scan">开始扫描</Button>
     </div>
     </template>
-    <Card v-if="rows.length" size="small" :title="batchScan ? '扫描结果' : '主机列表'">
+    <Card v-if="rows.length" size="small" title="主机列表">
       <template #extra>
-        <Button v-if="!batchScan" shape="circle" size="small" title="添加一行" @click="addManualRow">+</Button>
+        <Button v-if="!batchScan" size="small" title="添加一行" @click="addManualRow">添加主机</Button>
       </template>
-      <Table :columns="columns" :data-source="rows" :pagination="false" row-key="key" size="small" :scroll="{ x: 1030 }" :row-selection="batchScan ? { selectedRowKeys, onChange: onSelectionChange } : undefined">
+      <Table :columns="columns" :data-source="rows" :pagination="false" row-key="key" size="small" :scroll="{ x: 860 }" :row-selection="batchScan ? { selectedRowKeys, onChange: onSelectionChange } : undefined">
         <template #bodyCell="{ column, record }">
-          <template v-if="column.dataIndex === 'name'"><Input v-model:value="record.name" placeholder="主机名称" /></template>
+          <template v-if="column.dataIndex === 'name'">
+            <Popover :open="namePopoverKey === record.key" trigger="click" placement="bottomLeft" @update:open="namePopoverKey = $event ? record.key : ''">
+              <template #content>
+                <Space direction="vertical" class="w-56">
+                  <Input v-model:value="namePrefix" placeholder="任务名称前缀" />
+                  <Button size="small" @click="autoName(record as HostRow); namePopoverKey = ''">填充当前任务</Button>
+                  <Button size="small" @click="autoNameAll">填充所有任务名称</Button>
+                </Space>
+              </template>
+              <Input v-model:value="record.name" placeholder="点击自动命名" />
+            </Popover>
+          </template>
           <template v-else-if="column.dataIndex === 'host'"><Input v-model:value="record.host" placeholder="IP / 主机名" /></template>
-          <template v-else-if="column.dataIndex === 'openPorts'"><Tag v-for="port in record.openPorts" :key="port" color="green">{{ port }}</Tag></template>
           <template v-else-if="column.dataIndex === 'transport'"><Select v-model:value="record.transport" :options="[{ label: 'SSH', value: 'ssh' }, { label: 'WinRM', value: 'winrm' }]" @change="record.port = record.transport === 'winrm' ? 5985 : 22" /></template>
-          <template v-else-if="column.dataIndex === 'port'"><InputNumber v-model:value="record.port" :min="1" :max="65535" /></template>
-          <template v-else-if="column.dataIndex === 'accountId'"><Select v-model:value="record.accountId" :options="accountOptions" @change="(value: any) => fillAccount(record as HostRow, String(value))" /></template>
-          <template v-else-if="column.dataIndex === 'username'"><Input v-model:value="record.username" /></template>
-          <template v-else-if="column.dataIndex === 'password'"><Input.Password v-model:value="record.password" /></template>
+          <template v-else-if="column.dataIndex === 'port'">
+            <div v-if="record.openPorts.length" class="mb-1"><Tag v-for="port in record.openPorts" :key="port" color="green">{{ port }}</Tag></div>
+            <InputNumber v-model:value="record.port" :min="1" :max="65535" class="!w-full" />
+          </template>
+          <template v-else-if="column.dataIndex === 'username'">
+            <Popover :open="credentialPopoverKey === `${record.key}:username`" trigger="click" placement="bottomLeft" @update:open="credentialPopoverKey = $event ? `${record.key}:username` : ''">
+              <template #content>
+                <div class="w-72">
+                  <div class="mb-2 text-sm font-medium">选择账户密码</div>
+                  <Select v-model:value="record.accountId" :options="accountOptions" class="mb-3 !w-full" placeholder="选择密码配置" @change="(value: any) => fillAccount(record as HostRow, String(value))" />
+                  <div class="flex gap-2"><Button size="small" type="primary" @click="fillCurrentAccount(record as HostRow); credentialPopoverKey = ''">当前填充</Button><Button size="small" @click="fillAllAccounts(record as HostRow); credentialPopoverKey = ''">所有填充</Button></div>
+                </div>
+              </template>
+              <Input v-model:value="record.username" placeholder="点击填充账户" />
+            </Popover>
+          </template>
+          <template v-else-if="column.dataIndex === 'password'">
+            <Popover :open="credentialPopoverKey === `${record.key}:password`" trigger="click" placement="bottomLeft" @update:open="credentialPopoverKey = $event ? `${record.key}:password` : ''">
+              <template #content>
+                <div class="w-72">
+                  <div class="mb-2 text-sm font-medium">选择账户密码</div>
+                  <Select v-model:value="record.accountId" :options="accountOptions" class="mb-3 !w-full" placeholder="选择密码配置" @change="(value: any) => fillAccount(record as HostRow, String(value))" />
+                  <div class="flex gap-2"><Button size="small" type="primary" @click="fillCurrentAccount(record as HostRow); credentialPopoverKey = ''">当前填充</Button><Button size="small" @click="fillAllAccounts(record as HostRow); credentialPopoverKey = ''">所有填充</Button></div>
+                </div>
+              </template>
+              <Input.Password v-model:value="record.password" placeholder="点击选择账户密码" />
+            </Popover>
+          </template>
           <template v-else-if="column.dataIndex === 'action'"><Button danger size="small" type="link" @click="rows = rows.filter((item) => item.key !== record.key)">删除</Button></template>
         </template>
       </Table>

@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue';
 
 import {
-  Alert,
   Button,
   Form as AForm,
   FormItem,
@@ -159,13 +158,6 @@ addTarget();
     width="860px"
     @cancel="open = false"
   >
-    <Alert
-      class="mb-3"
-      message="按接口文档自动识别各厂商 iBMC（浪潮 / 超聚变 / 华为 / 通用 Redfish）；命中后用「默认密码」页的厂商默认凭据自动登录匹配，并抓取电源/健康状态与机型配置摘要。密码一律不留存在前端。"
-      type="info"
-      show-icon
-    />
-
     <div class="mb-3">
       <div class="mb-2 text-sm font-medium">扫描目标（可多个网段 / IP 范围一起扫）</div>
       <AForm layout="vertical">

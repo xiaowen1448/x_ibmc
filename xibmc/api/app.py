@@ -48,7 +48,7 @@ def create_app() -> FastAPI:
     async def no_cache_static(request: Request, call_next) -> Response:
         started = time.perf_counter()
         response = await call_next(request)
-        if request.method.upper() in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
+        if request.method.upper() in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") and request.url.path != "/api/stress/operation-logs":
             operation_logs.record(
                 request.method.upper(), request.url.path, response.status_code,
                 (time.perf_counter() - started) * 1000,

@@ -12,6 +12,19 @@ from openpyxl import load_workbook
 _SENSITIVE = re.compile(r"password|passwd|secret|token|credential", re.IGNORECASE)
 _MAX_ROWS_PER_SHEET = 2000
 
+_MEMORY_COLUMNS = [
+    "主机", "SN", "插槽/名称", "设备定位", "容量(GB)", "容量(MB)", "类型",
+    "频率(MHz)", "配置速度(MT/s)", "最大频率(MHz)", "最大速度(MT/s)", "Rank数",
+    "数据宽度(bit)", "制造商", "型号", "序列号", "固件", "电压(mV)", "类型详细",
+    "BOM编码", "制造时间", "位置", "ECC计数", "健康",
+]
+_MEMORY_ALIASES = {
+    "名称": "插槽/名称",
+    "速率(MHz)": "频率(MHz)",
+    "厂商": "制造商",
+    "部件号": "型号",
+}
+
 
 def _safe_value(value: Any, key: str = "") -> Any:
     if _SENSITIVE.search(key):
@@ -36,6 +49,15 @@ def _sheet_rows(sheet: Any, header_row: int = 1) -> tuple[list[str], list[dict[s
         if len(rows) >= _MAX_ROWS_PER_SHEET:
             break
     return headers, rows
+
+
+def _normalize_memory_sheet(headers: list[str], rows: list[dict[str, Any]]) -> tuple[list[str], list[dict[str, Any]]]:
+    normalized_rows = []
+    for row in rows:
+        normalized = {_MEMORY_ALIASES.get(key, key): value for key, value in row.items()}
+        normalized_rows.append(normalized)
+    extras = [header for header in headers if _MEMORY_ALIASES.get(header, header) not in _MEMORY_COLUMNS]
+    return [*_MEMORY_COLUMNS, *extras], normalized_rows
 
 
 def parse_hardware_workbook(raw: bytes) -> dict[str, Any] | None:
@@ -64,6 +86,8 @@ def parse_hardware_workbook(raw: bytes) -> dict[str, Any] | None:
             for row in rows:
                 if _SENSITIVE.search(str(row.get("配置项") or "")):
                     row["值"] = "***"
+        if sheet.title in {"内存条明细", "内存信息表"}:
+            sheet_headers, rows = _normalize_memory_sheet(sheet_headers, rows)
         sheets.append({"name": sheet.title, "headers": sheet_headers, "rows": rows})
         counts[sheet.title] = len(rows)
 

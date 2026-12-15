@@ -98,6 +98,10 @@ export async function deleteBmcApi(bmcId: string): Promise<{ deleted: boolean }>
   return requestClient.delete<{ deleted: boolean }>(`/bmcs/${bmcId}`);
 }
 
+export async function getBmcLogsApi(bmcId: string): Promise<{ logs: { id: string; timestamp: number; method: string; path: string; status: number; duration_ms: number; message: string }[] }> {
+  return requestClient.get(`/bmcs/${encodeURIComponent(bmcId)}/logs`);
+}
+
 /**
  * 逐台电源/机型探测。用静默客户端：设备离线时后端返回 502
  * （ConnectError: 无法建立连接…），这是常态，不应弹全局错误提示。

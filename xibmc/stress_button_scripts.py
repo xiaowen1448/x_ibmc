@@ -14,20 +14,148 @@ from . import operation_logs, storage, stress_hosts
 _KEY = "stress.button.scripts"
 _LOCK = threading.RLock()
 
+INSTALL_SCRIPT = r"""set -euo pipefail
+
+# ===== 环境探测 =====
+log() { printf '[xibmc-install] %s\n' "$*"; }
+TOOL={tool}
+SOURCE_URL={source_url}
+SOURCE_DIR={source_dir}
+INSTALL_ROOT=/usr/local/bin
+
+log "target tool: $TOOL"
+log "source: ${SOURCE_URL:-$SOURCE_DIR}"
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+
+install_packages() {
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y "$@"
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y "$@"
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y "$@"
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive install -y "$@"
+  else
+    log "no supported package manager"
+    return 1
+  fi
+}
+
+build_from_source() {
+  local url="$1"
+  local directory="$2"
+  if [ -n "$url" ]; then
+    install_packages git gcc g++ make pkg-config
+    rm -rf "$directory"
+    git clone --depth 1 "$url" "$directory"
+  elif [ -d "$SOURCE_DIR" ]; then
+    directory="$SOURCE_DIR"
+  else
+    log "source is unavailable: $url $SOURCE_DIR"
+    return 1
+  fi
+  make -j"$(nproc)" -C "$directory"
+  install -m 0755 "$directory/$TOOL" "$INSTALL_ROOT/$TOOL"
+}
+
+case "$TOOL" in
+  stress-ng)
+    log "installing stress-ng"
+    if ! install_packages stress-ng; then
+      build_from_source "$SOURCE_URL" /tmp/xibmc-stress-ng
+    fi
+    ;;
+  gpu_burn)
+    log "checking CUDA Toolkit"
+    command -v nvcc >/dev/null 2>&1 || { log "nvcc is required for gpu_burn"; exit 2; }
+    install_packages gcc g++ make git pkg-config
+    build_from_source "$SOURCE_URL" /tmp/xibmc-gpu-burn
+    ;;
+  fio)
+    log "installing fio"
+    if ! install_packages fio; then
+      build_from_source "$SOURCE_URL" /tmp/xibmc-fio
+    fi
+    ;;
+  python3)
+    install_packages python3
+    ;;
+  *)
+    if command -v "$TOOL" >/dev/null 2>&1; then
+      log "$TOOL already exists"
+    else
+      log "unknown tool: $TOOL"
+      exit 3
+    fi
+    ;;
+esac
+
+command -v "$TOOL" >/dev/null 2>&1 || { log "$TOOL was not installed"; exit 4; }
+log "installed: $(command -v "$TOOL")"
+"""
+
+UNINSTALL_SCRIPT = r"""set -euo pipefail
+
+# ===== 环境探测 =====
+log() { printf '[xibmc-uninstall] %s\n' "$*"; }
+TOOL={tool}
+INSTALL_ROOT=/usr/local/bin
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+
+remove_package() {
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get remove -y "$1" || true
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf remove -y "$1" || true
+  elif command -v yum >/dev/null 2>&1; then
+    yum remove -y "$1" || true
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive remove -y "$1" || true
+  fi
+}
+
+log "uninstalling $TOOL"
+case "$TOOL" in
+  stress-ng) remove_package stress-ng ;;
+  fio) remove_package fio ;;
+  gpu_burn) rm -rf /tmp/xibmc-gpu-burn ;;
+esac
+
+rm -f "$INSTALL_ROOT/$TOOL"
+rm -f {paths}
+rm -rf "/tmp/xibmc-stress-tools/custom_{tool_id}"
+rm -rf "/tmp/xibmc-stress-tools/source_{source_id}" "/tmp/xibmc-stress-tools/source_{source_id}_{tool_id}"
+
+if command -v "$TOOL" >/dev/null 2>&1; then
+  log "warning: $TOOL is still available at $(command -v "$TOOL")"
+else
+  log "$TOOL removed"
+fi
+"""
+
+LEGACY_SCRIPTS = {
+    "install": "set -euo pipefail\n# 示例：验证工具已由自定义脚本安装\ncommand -v {tool}\n",
+    "uninstall": "set -euo pipefail\n# 示例：删除已安装路径\nrm -f {paths}\n",
+}
+
 ACTIONS = {
     "install": {
         "label": "安装", "target": "源码工具 / 运行环境",
         "mode": "替换内置安装流程",
         "description": "启用后替代内置源码编译安装；脚本需自行完成编译、安装和权限设置。",
-        "placeholders": "{host} {port} {username} {tool} {tool_id} {source_id} {source_dir}",
-        "default_script": "set -euo pipefail\n# 示例：验证工具已由自定义脚本安装\ncommand -v {tool}\n",
+        "placeholders": "{host} {port} {username} {tool} {tool_id} {source_id} {source_dir} {source_url}",
+        "default_script": INSTALL_SCRIPT,
     },
     "uninstall": {
         "label": "卸载", "target": "已安装工具文件",
         "mode": "替换内置卸载流程",
         "description": "启用后替代默认文件删除流程；脚本需返回非零以表示卸载失败。",
-        "placeholders": "{host} {port} {username} {tool} {tool_id} {paths}",
-        "default_script": "set -euo pipefail\n# 示例：删除已安装路径\nrm -f {paths}\n",
+        "placeholders": "{host} {port} {username} {tool} {tool_id} {source_id} {paths}",
+        "default_script": UNINSTALL_SCRIPT,
     },
     "check": {
         "label": "检测", "target": "工具 / GPU / 依赖可用性",
@@ -70,16 +198,21 @@ def _load() -> dict[str, Any]:
 
 def list_configs() -> list[dict[str, Any]]:
     items = _load()
-    return [
-        {
+    configs = []
+    for action, definition in ACTIONS.items():
+        saved = items.get(action, {})
+        script = saved.get("script", definition["default_script"])
+        legacy = LEGACY_SCRIPTS.get(action)
+        if legacy and str(script).strip() == legacy.strip():
+            script = definition["default_script"]
+        configs.append({
             "action": action, **definition,
-            "enabled": bool(items.get(action, {}).get("enabled")),
-            "script": items.get(action, {}).get("script", definition["default_script"]),
-            "timeout": int(items.get(action, {}).get("timeout") or definition_timeout(action)),
-            "customized": action in items,
-        }
-        for action, definition in ACTIONS.items()
-    ]
+            "enabled": bool(saved.get("enabled")),
+            "script": script,
+            "timeout": int(saved.get("timeout") or definition_timeout(action)),
+            "customized": action in items and script != definition["default_script"],
+        })
+    return configs
 
 
 def definition_timeout(action: str) -> int:
@@ -119,6 +252,8 @@ def reset_config(action: str) -> dict[str, Any]:
 
 
 def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> dict[str, str]:
+    from . import stress_sources
+
     tools = host.get("tools") or {}
     tool = str(host.get("tool") or "")
     source_id = ""
@@ -135,8 +270,13 @@ def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> di
         "username": host.get("username") or "", "tool": tool or "stress-ng",
         "tool_id": host.get("tool") or "", "source_id": source_id,
         "source_dir": "/tmp/xibmc-stress-tools", "paths": " ".join(filter(None, installed)),
+        "source_url": "",
         **(extra or {}),
     }
+    if source_id:
+        source = stress_sources.get_source(source_id) or {}
+        location = str(source.get("location") or "")
+        values["source_url"] = location if location.startswith(("http://", "https://")) else ""
     return {key: str(value) for key, value in values.items()}
 
 

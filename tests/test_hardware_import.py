@@ -49,6 +49,13 @@ def test_parse_hardware_workbook_summarizes_and_redacts():
         "gpu_count": 0,
         "counts": {"CPU明细": 1, "内存条明细": 2, "iBMC配置": 2},
     }
+    memory_sheet = next(sheet for sheet in hardware["sheets"] if sheet["name"] == "内存条明细")
+    assert memory_sheet["headers"] == [
+        "主机", "SN", "插槽/名称", "设备定位", "容量(GB)", "容量(MB)", "类型",
+        "频率(MHz)", "配置速度(MT/s)", "最大频率(MHz)", "最大速度(MT/s)", "Rank数",
+        "数据宽度(bit)", "制造商", "型号", "序列号", "固件", "电压(mV)", "类型详细",
+        "BOM编码", "制造时间", "位置", "ECC计数", "健康",
+    ]
     bmc_rows = next(sheet["rows"] for sheet in hardware["sheets"] if sheet["name"] == "iBMC配置")
     assert bmc_rows[-1]["值"] == "***"
     assert "do-not-store-me" not in str(hardware)

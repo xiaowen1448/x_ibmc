@@ -276,6 +276,38 @@ def disconnect_host(host_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+def test_host_connection(host_id: str) -> dict[str, Any]:
+    from .logpull.transports import SshTransport, WinrmTransport
+
+    host = stress_hosts.get_host(host_id)
+    if not host:
+        raise KeyError("主机不存在")
+    stress_hosts.update_status(host_id, "connecting", "正在测试 SSH / WinRM 连接")
+    transport = None
+    try:
+        if host.get("transport") == "winrm":
+            transport = WinrmTransport(host["host"], host.get("port") or 5985, host["username"], host["password"], timeout=30)
+        else:
+            transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=30)
+        transport.connect()
+        result = transport.run("echo xibmc-connection-ok", timeout=15)
+        if result.exit_code != 0:
+            raise RuntimeError(result.stderr or result.stdout or "连接测试命令执行失败")
+        detected = apply_detected_system(host, transport)
+        protocol = "WinRM" if host.get("transport") == "winrm" else "SSH"
+        message = f"{protocol} 连接成功 · {detected['name']} {detected['version']}".strip()
+        stress_hosts.update_status(host_id, "connected", message)
+        operation_logs.record("CHECK", f"host:{host_id}", 200, 0, message)
+        return {"ok": True, "protocol": protocol, "system": detected, "host": stress_hosts.list_hosts()}
+    except Exception as exc:
+        stress_hosts.update_status(host_id, "disconnected", str(exc))
+        operation_logs.record("CHECK", f"host:{host_id}", 500, 0, str(exc))
+        raise
+    finally:
+        if transport:
+            transport.close()
+
+
 def linux_command(params: StressParams, kind: str, tools: dict[str, Any], payload: dict[str, Any]) -> str:
     duration = params.duration_min * 60
     workers = params.workers or "$(nproc)"
@@ -420,7 +452,30 @@ async def scan_stress_hosts(targets: list[dict[str, Any]], ports: list[int] | No
     return [item for item in await asyncio.gather(*(probe(host) for host in hosts)) if item["open_ports"]]
 
 
+def _normalize_arch(value: str) -> str:
+    arch = str(value or "").strip().splitlines()[0].strip().lower() if str(value or "").strip() else ""
+    return {
+        "amd64": "x86_64",
+        "x64": "x86_64",
+        "arm64": "aarch64",
+        "i386": "x86",
+        "i686": "x86",
+    }.get(arch, arch)
+
+
+def _detect_remote_arch(transport: Any) -> str:
+    command = "$env:PROCESSOR_ARCHITECTURE" if transport.os_family == "windows" else "uname -m"
+    try:
+        result = transport.run(command, timeout=15)
+        if result.exit_code == 0:
+            return _normalize_arch(result.stdout)
+    except Exception:
+        pass
+    return ""
+
+
 def detect_remote_system(transport: Any) -> dict[str, str]:
+    arch = _detect_remote_arch(transport)
     if transport.os_family == "windows":
         result = transport.run("cmd /c ver", timeout=15)
         text = f"{result.stdout}\n{result.stderr}".strip()
@@ -428,7 +483,7 @@ def detect_remote_system(transport: Any) -> dict[str, str]:
         match = re.search(r"(?:Version|版本)\s*([0-9]+\.[0-9]+\.[0-9]+)", text, re.IGNORECASE)
         if match:
             version = match.group(1)
-        return {"system_type": "windows", "distro": "windows", "version": version, "name": text or "Windows"}
+        return {"system_type": "windows", "distro": "windows", "version": version, "name": text or "Windows", "arch": arch}
     result = transport.run("cat /etc/os-release", timeout=15)
     values: dict[str, str] = {}
     for line in (result.stdout or "").splitlines():
@@ -439,7 +494,7 @@ def detect_remote_system(transport: Any) -> dict[str, str]:
     distro = values.get("ID") or values.get("NAME") or "linux"
     version = values.get("VERSION_ID") or values.get("VERSION") or ""
     name = values.get("PRETTY_NAME") or values.get("NAME") or distro
-    return {"system_type": "linux", "distro": distro, "version": version, "name": name}
+    return {"system_type": "linux", "distro": distro, "version": version, "name": name, "arch": arch}
 
 
 def apply_detected_system(host: dict[str, Any], transport: Any) -> dict[str, str]:
@@ -450,6 +505,7 @@ def apply_detected_system(host: dict[str, Any], transport: Any) -> dict[str, str
     payload["detected_system"] = detected["name"]
     payload["detected_distro"] = detected["distro"]
     payload["os_version"] = detected["version"]
+    payload["arch"] = detected.get("arch") or host.get("arch") or ""
     if str(host.get("distro") or "").lower() in ("", "generic", "adaptive"):
         payload["distro"] = detected["distro"]
     stress_hosts.save_host(payload, host["id"], preserve_status=True)
@@ -1382,6 +1438,9 @@ def check_host_tools(host_id: str) -> dict[str, Any]:
             if "make" in dependency_text:
                 add("make", "command -v make", False, "make --version")
             if "cuda" in dependency_text:
+                add("GPU 设备", "lspci -nn 2>/dev/null | grep -iE 'vga|3d|display|nvidia'", True)
+                add("NVIDIA 驱动", "nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", True)
+                add("CUDA Toolkit", "command -v nvcc || test -x /usr/local/cuda/bin/nvcc", True, "nvcc --version 2>/dev/null || /usr/local/cuda/bin/nvcc --version")
                 add("CUDA 运行库", "find /usr/local -path '*/lib64/libcuda.so.1' -print -quit", False)
         available = bool(checks) and all(item["ok"] for item in checks if item.get("required", True))
         if transport.os_family != "windows":
