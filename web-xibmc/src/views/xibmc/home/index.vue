@@ -49,16 +49,8 @@ const MODULES: ModuleEntry[] = [
     accent: 'cyan',
   },
   {
-    title: 'DHCP 服务',
-    desc: '独立 DHCP 地址池、网关、DNS、租约与静态绑定',
-    icon: 'lucide:network',
-    path: '/xibmc/dhcp',
-    category: 'network',
-    accent: 'blue',
-  },
-  {
-    title: 'TFTP 服务',
-    desc: 'tftpd64 风格多协议控制台：TFTP、DHCP、DNS、SNTP、Syslog 与 TFTP 客户端',
+    title: 'tftpd 服务',
+    desc: 'tftpd64 风格多协议控制台：TFTP、DNS、SNTP、Syslog 与 TFTP 客户端',
     icon: 'lucide:folder-sync',
     path: '/xibmc/tftp',
     category: 'network',

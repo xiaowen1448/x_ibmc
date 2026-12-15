@@ -24,6 +24,7 @@ import {
   listStressSourcesApi,
   listStressHostsApi,
   listStressInstallJobsApi,
+  listGpuProfilesApi,
   updateStressHostApi,
   saveStressToolApi,
   updateStressToolApi,
@@ -32,6 +33,7 @@ import {
   type StressHost,
   type StressKind,
   type StressInstallJob,
+  type GpuProfile,
 } from '#/api';
 
 import { usePolling } from '#/composables/usePolling';
@@ -66,12 +68,14 @@ interface ToolRow {
   result_fields: string[];
   builtin_tool: string;
   source_id?: string;
+  gpu_profile_id?: string;
   host_id?: string;
   sample_result?: Record<string, any>;
 }
 
 const rows = ref<ToolRow[]>([]);
 const sources = ref<StressSource[]>([]);
+const gpuProfiles = ref<GpuProfile[]>([]);
 const hosts = ref<StressHost[]>([]);
 const installJobs = ref<StressInstallJob[]>([]);
 const selectedHostId = ref(props.hostId === 'local' ? '' : props.hostId);
@@ -103,6 +107,7 @@ const form = ref({
   resultFields: '',
   builtinTool: '',
   sourceId: '',
+  gpuProfileId: '',
   hostId: '',
 });
 
@@ -116,6 +121,20 @@ const systemOptions = [
   { label: 'Red Hat', value: 'redhat' },
 ];
 const hardwareOptions = ['Kunpeng 920', 'CPU', 'Memory', 'NVIDIA H20-3e', 'NVIDIA L20', 'NVIDIA L40', 'Iluvatar MR-V100', 'Moore Threads MTT S3000', 'AMD'].map((value) => ({ label: value, value }));
+const gpuSystemLabels: Record<string, string> = {
+  ubuntu2204: 'Ubuntu 22.04',
+  ubuntu2404: 'Ubuntu 24.04',
+  rhel7: 'RHEL 7',
+  rhel8: 'RHEL 8',
+  rhel9: 'RHEL 9',
+  rhel10: 'RHEL 10',
+  openeuler2203sp3: 'openEuler 22.03 SP3',
+  openeuler2203sp4: 'openEuler 22.03 SP4',
+  openeuler2403: 'openEuler 24.03 LTS',
+  'kylin-v10': 'Kylin V10 SP3',
+  'kylin-v11': 'Kylin V11',
+  generic: '通用 Linux',
+};
 const columns = [
   { title: '参数名称', dataIndex: 'name', key: 'name', width: '18%' },
   { title: '测试类型', dataIndex: 'kinds', key: 'kinds', width: '10%' },
@@ -130,6 +149,17 @@ const availableKinds = computed(() => {
   const source = sources.value.find((item) => item.id === form.value.sourceId);
   if (source?.kinds?.length) return source.kinds;
   return isBuiltinEdit.value ? form.value.kinds : [];
+});
+const selectedSource = computed(() => sources.value.find((item) => item.id === form.value.sourceId));
+const isGpuBurnSource = computed(() => /gpu[-_]?burn/i.test(selectedSource.value?.name || ''));
+const selectedGpuProfile = computed(() => gpuProfiles.value.find((item) => item.id === form.value.gpuProfileId));
+const formSystemOptions = computed(() => {
+  if (!selectedGpuProfile.value) return systemOptions;
+  return selectedGpuProfile.value.systems.map((systemId) => ({ label: gpuSystemLabels[systemId] || systemId, value: systemId }));
+});
+const formHardwareOptions = computed(() => {
+  if (!selectedGpuProfile.value) return hardwareOptions;
+  return selectedGpuProfile.value.gpu_models.map((value) => ({ label: value, value }));
 });
 const selectedHost = computed(() => hosts.value.find((item) => item.id === selectedHostId.value));
 const currentInstallJob = computed(() => installJobs.value.find((job) => job.host_id === selectedHostId.value && job.status === 'running'));
@@ -171,7 +201,7 @@ async function refreshInstallJobs() {
 async function load() {
   loading.value = true;
   try {
-    const [presetResult, customResult, sourceResult, hostResult, installResult] = await Promise.all([getStressToolPresetsApi(), listStressToolConfigsApi(), listStressSourcesApi(), listStressHostsApi(), listStressInstallJobsApi()]);
+    const [presetResult, customResult, sourceResult, hostResult, installResult, gpuProfileResult] = await Promise.all([getStressToolPresetsApi(), listStressToolConfigsApi(), listStressSourcesApi(), listStressHostsApi(), listStressInstallJobsApi(), listGpuProfilesApi()]);
     const presetRows: ToolRow[] = (presetResult.presets ?? []).map((item) => ({
       id: `preset:${item.id}`, builtin: true, name: item.name, kinds: item.kinds,
       duration_min: item.duration_min, percent: item.percent, workers: item.workers ?? 0,
@@ -182,6 +212,7 @@ async function load() {
       build_command: '', install_script: '', uninstall_script: '', install_timeout: 1800,
       uninstall_timeout: 300, result_fields: item.result_fields, builtin_tool: item.tool,
       sample_result: item.sample_result,
+      gpu_profile_id: '',
     }));
     const customRows: ToolRow[] = (customResult.tools ?? []).map((item) => ({
       id: item.id, builtin: false, name: item.name, kinds: item.kinds,
@@ -195,10 +226,12 @@ async function load() {
       install_timeout: item.install_timeout, uninstall_timeout: item.uninstall_timeout,
       builtin_tool: item.builtin_tool,
       source_id: item.source_id,
+      gpu_profile_id: item.gpu_profile_id,
       host_id: item.host_id,
     }));
     rows.value = [...presetRows, ...customRows];
     sources.value = sourceResult.sources ?? [];
+    gpuProfiles.value = gpuProfileResult.profiles ?? [];
     hosts.value = hostResult.hosts ?? [];
     installJobs.value = installResult.jobs ?? [];
     if (!hostSelectionTouched.value && !selectedHostId.value) {
@@ -215,7 +248,7 @@ function resetForm() {
     percent: 99, workers: 0, cpuMethod: 'all', gpuIndex: 0, systemTypes: [],
     dependencies: '', hardwareTypes: [], command: '{tool} -d {duration}',
     buildCommand: '', installScript: '', uninstallScript: '', installTimeout: 1800,
-    uninstallTimeout: 300, resultFields: '', builtinTool: '', sourceId: '', kindCommands: {},
+    uninstallTimeout: 300, resultFields: '', builtinTool: '', sourceId: '', gpuProfileId: '', kindCommands: {},
     hostId: '',
   };
 }
@@ -250,6 +283,7 @@ function edit(row: ToolRow) {
     resultFields: row.result_fields.join(','),
     builtinTool: row.builtin_tool,
     sourceId: row.source_id ?? '',
+    gpuProfileId: row.gpu_profile_id ?? '',
     hostId: row.host_id ?? '',
   };
   if (form.value.hostId) selectHost(form.value.hostId);
@@ -272,15 +306,30 @@ function selectSource(sourceId: string) {
   form.value.resultFields = (source?.result_fields ?? []).join(',');
   form.value.kindCommands = { ...(source?.kind_commands ?? {}) };
   form.value.command = Object.values(form.value.kindCommands)[0] ?? '';
+  form.value.gpuProfileId = '';
+  form.value.hardwareTypes = [];
+}
+
+function selectGpuProfile(profileId: string) {
+  form.value.gpuProfileId = profileId;
+  const profile = selectedGpuProfile.value;
+  if (!profile) return;
+  form.value.kinds = [...(selectedSource.value?.kinds?.length ? selectedSource.value.kinds : ['gpu'])];
+  form.value.systemTypes = [...profile.systems];
+  form.value.hardwareTypes = [...profile.gpu_models];
 }
 
 async function save() {
   if (!form.value.name.trim()) {
-    message.warning('请填写工具名称');
+    message.warning('请填写参数名称');
     return;
   }
   if (!form.value.builtinTool && !form.value.sourceId && !isBuiltinEdit.value) {
     message.warning('请选择关联源代码');
+    return;
+  }
+  if (isGpuBurnSource.value && !form.value.gpuProfileId) {
+    message.warning('请选择 NVIDIA 驱动 / CUDA 组合');
     return;
   }
   saving.value = true;
@@ -307,6 +356,7 @@ async function save() {
       result_fields: form.value.resultFields,
       builtin_tool: form.value.builtinTool,
       source_id: form.value.sourceId,
+      gpu_profile_id: isGpuBurnSource.value ? form.value.gpuProfileId : '',
       host_id: form.value.hostId,
     };
     const result = editingId.value && !isBuiltinEdit.value
@@ -333,6 +383,8 @@ async function save() {
         gpu_index: savedTool.gpu_index,
         tool: savedTool.id,
         parameter_id: savedTool.id,
+        gpu_install_enabled: Boolean(savedTool.gpu_profile_id),
+        gpu_profile_id: savedTool.gpu_profile_id || '',
       });
     }
     modalOpen.value = false;
@@ -372,6 +424,7 @@ function apply(row: ToolRow) {
     result_fields: row.result_fields,
     sample_result: row.sample_result ?? {},
     source_log: '',
+    gpu_profile_id: row.gpu_profile_id,
   });
 }
 
@@ -420,6 +473,7 @@ onMounted(load);
         </template>
         <template v-else-if="column.dataIndex === 'association'">
           <div class="text-xs">源码：{{ sources.find((item) => item.id === record.source_id)?.name || '未关联' }}</div>
+          <div v-if="record.gpu_profile_id" class="text-xs">GPU：{{ gpuProfiles.find((item) => item.id === record.gpu_profile_id)?.name || record.gpu_profile_id }}</div>
           <div class="text-xs">主机：{{ hosts.find((item) => item.id === record.host_id)?.name || '未关联' }}</div>
         </template>
         <template v-else-if="column.dataIndex === 'action'">
@@ -432,16 +486,24 @@ onMounted(load);
     <Modal v-model:open="modalOpen" :title="editingId ? (isBuiltinEdit ? '微调推荐测试参数' : '编辑测试参数') : '新建测试参数'" :confirm-loading="saving" width="860px" @ok="save">
       <Form layout="vertical">
         <div class="grid grid-cols-2 gap-3">
-          <Form.Item label="工具名称"><Input v-model:value="form.name" /></Form.Item>
+          <Form.Item label="参数名称"><Input v-model:value="form.name" /></Form.Item>
           <Form.Item label="关联源代码"><Select v-model:value="form.sourceId" :options="[{ label: '不关联源代码', value: '' }, ...sources.map((item) => ({ label: `${item.name}（${item.kinds.map((kind) => kind.toUpperCase()).join('/')}）`, value: item.id }))]" @change="(value: any) => selectSource(String(value || ''))" /></Form.Item>
+          <Form.Item v-if="isGpuBurnSource" label="NVIDIA 驱动 / CUDA 组合" class="col-span-2">
+            <Select
+              v-model:value="form.gpuProfileId"
+              :options="gpuProfiles.map((profile) => ({ label: profile.name, value: profile.id }))"
+              placeholder="请选择 NVIDIA 驱动 / CUDA 组合"
+              @change="(value: any) => selectGpuProfile(String(value || ''))"
+            />
+          </Form.Item>
           <Form.Item label="测试类型"><Select v-model:value="form.kinds" mode="multiple" :disabled="!availableKinds.length || Boolean(form.sourceId)" :options="availableKinds.map((value) => ({ label: value.toUpperCase(), value }))" placeholder="请先选择源代码" /></Form.Item>
-          <Form.Item label="适配系统"><Select v-model:value="form.systemTypes" mode="multiple" :disabled="Boolean(form.sourceId)" :options="systemOptions" /></Form.Item>
+          <Form.Item label="适配系统"><Select v-model:value="form.systemTypes" mode="multiple" :disabled="Boolean(form.sourceId)" :options="formSystemOptions" /></Form.Item>
           <Form.Item label="测试时长（分钟）"><InputNumber v-model:value="form.durationMin" :min="1" :max="10080" class="!w-full" /></Form.Item>
           <Form.Item label="目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
           <Form.Item label="CPU worker（0=自动）"><InputNumber v-model:value="form.workers" :min="0" :max="1024" class="!w-full" /></Form.Item>
           <Form.Item label="CPU 负载方式"><Select v-model:value="form.cpuMethod" :options="['all', 'int32', 'int64', 'float', 'matrix'].map((value) => ({ label: value, value }))" /></Form.Item>
           <Form.Item label="GPU 序号（0=全部）"><InputNumber v-model:value="form.gpuIndex" :min="0" :max="64" class="!w-full" /></Form.Item>
-          <Form.Item label="硬件种类"><Select v-model:value="form.hardwareTypes" mode="multiple" :options="hardwareOptions" /></Form.Item>
+          <Form.Item label="硬件种类"><Select v-model:value="form.hardwareTypes" mode="multiple" :disabled="isGpuBurnSource && Boolean(form.gpuProfileId)" :options="formHardwareOptions" /></Form.Item>
         </div>
         <Card class="mb-3" size="small" title="关联测试主机">
           <Form.Item label="选择测试主机">

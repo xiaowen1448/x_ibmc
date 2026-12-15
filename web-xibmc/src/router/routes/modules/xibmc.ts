@@ -53,16 +53,6 @@ const xibmcRoutes: RouteRecordRaw[] = [
   },
   {
     meta: {
-      icon: 'lucide:network',
-      order: 932,
-      title: $t('page.xibmc.dhcp'),
-    },
-    name: 'XibmcDhcp',
-    path: '/xibmc/dhcp',
-    component: () => import('#/views/xibmc/dhcp/index.vue'),
-  },
-  {
-    meta: {
       icon: 'lucide:folder-sync',
       order: 934,
       title: $t('page.xibmc.tftp'),

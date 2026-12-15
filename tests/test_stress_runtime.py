@@ -308,9 +308,11 @@ def test_custom_stress_tool_registry_and_preview(client, tmp_path, monkeypatch):
         "build_command": "",
         "source_text": "print('ok')",
         "kinds": "gpu",
+        "gpu_profile_id": "nvidia-570-cuda128",
     })
     assert response.status_code == 200
     tool = response.json()["tool"]
+    assert tool["gpu_profile_id"] == "nvidia-570-cuda128"
     configs = client.get("/api/stress/tool-configs").json()["tools"]
     assert any(item["id"] == tool["id"] for item in configs)
     dropdown = client.get("/api/stress/tools").json()["tools"]

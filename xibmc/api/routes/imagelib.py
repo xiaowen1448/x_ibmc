@@ -20,6 +20,27 @@ log = logging.getLogger("xibmc.api.routes.imagelib")
 router = APIRouter()
 
 
+@router.get("/image-lib/entries")
+async def list_image_entries() -> dict[str, Any]:
+    return {"ok": True, "items": imagelib.list_entries()}
+
+
+@router.post("/image-lib/entries")
+async def create_image_entry(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        item = imagelib.add_image_entry(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "item": item}
+
+
+@router.delete("/image-lib/entries/{entry_id}")
+async def delete_image_entry(entry_id: str) -> dict[str, Any]:
+    if not imagelib.delete_image_entry(entry_id):
+        raise HTTPException(status_code=404, detail="镜像记录不存在")
+    return {"ok": True, "deleted": entry_id}
+
+
 @router.get("/image-lib/isos")
 async def list_isos() -> dict[str, Any]:
     return {"ok": True, "items": [record.to_dict() for record in iso_catalog.ISOCatalog().list_isos()]}

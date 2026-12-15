@@ -152,6 +152,7 @@ export interface StressTool {
   result_fields: string[];
   builtin_tool: string;
   source_id: string;
+  gpu_profile_id: string;
   host_id: string;
 }
 
@@ -234,6 +235,7 @@ export interface StressToolPreset {
   result_fields: string[];
   sample_result: Record<string, any>;
   source_log: string;
+  gpu_profile_id?: string;
 }
 
 export async function listStressHostsApi(): Promise<{ hosts: StressHost[] }> {

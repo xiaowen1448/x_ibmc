@@ -162,6 +162,8 @@ const gpuIndex = ref(0);
 const tool = ref('auto');
 const exePath = ref('');
 const selectedParameterId = ref('');
+const gpuProfileId = ref('');
+const gpuInstallEnabled = ref(false);
 
 const bulkHostOpen = ref(false);
 
@@ -508,13 +510,14 @@ function hostParameterTools(host: StressHost) {
 }
 
 function hostNeedsGpuEnvironment(host: StressHost) {
+  if (host.gpu_install_enabled) return true;
   const selected = toolConfigs.value.find((item) => item.id === host.tool);
   const candidates = selected
     ? [selected]
     : toolConfigs.value.filter((item) => item.source_id && item.kinds.some((kind) => (host.kinds ?? []).includes(kind)));
   return candidates.some((tool) => {
     const source = stressSources.value.find((item) => item.id === tool.source_id);
-    return /cuda/i.test(`${tool.dependencies || ''} ${source?.dependencies || ''}`) && tool.kinds.includes('gpu');
+    return tool.kinds.includes('gpu') && Boolean(tool.gpu_profile_id || /cuda/i.test(`${tool.dependencies || ''} ${source?.dependencies || ''}`));
   });
 }
 
@@ -555,6 +558,8 @@ function hostPayload() {
     tool: tool.value,
     exe_path: exePath.value,
     parameter_id: selectedParameterId.value,
+    gpu_install_enabled: gpuInstallEnabled.value,
+    gpu_profile_id: gpuProfileId.value,
   };
 }
 
@@ -647,6 +652,7 @@ async function loadTools() {
       result_fields: item.result_fields,
       sample_result: {},
       source_log: '',
+      gpu_profile_id: item.gpu_profile_id,
     }));
     toolPresets.value = [...(presets.presets ?? []), ...customPresets];
   } catch {
@@ -844,6 +850,8 @@ async function fillParameters(host: StressHost) {
   gpuIndex.value = host.gpu_index ?? 0;
   tool.value = host.tool ?? 'auto';
   exePath.value = host.exe_path ?? '';
+  gpuProfileId.value = host.gpu_profile_id ?? '';
+  gpuInstallEnabled.value = Boolean(host.gpu_install_enabled);
   paramsOpen.value = true;
   if (host.id !== 'local') {
     credentialLoading.value = true;
@@ -870,6 +878,8 @@ function applyToolPreset(preset: StressToolPreset) {
   cpuMethod.value = preset.cpu_method ?? 'all';
   gpuIndex.value = preset.gpu_index ?? 0;
   tool.value = preset.tool;
+  gpuProfileId.value = preset.gpu_profile_id ?? '';
+  gpuInstallEnabled.value = Boolean(preset.gpu_profile_id);
   activeTab.value = 'hosts';
   paramsOpen.value = true;
   message.success(`已应用 ${preset.name}`);
@@ -886,6 +896,8 @@ function selectParameterPreset(parameterId: string) {
   cpuMethod.value = preset.cpu_method ?? 'all';
   gpuIndex.value = preset.gpu_index ?? 0;
   tool.value = preset.tool;
+  gpuProfileId.value = preset.gpu_profile_id ?? '';
+  gpuInstallEnabled.value = Boolean(preset.gpu_profile_id);
 }
 
 async function saveParameters() {

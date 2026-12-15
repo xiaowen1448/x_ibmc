@@ -712,7 +712,7 @@ async def _tool_request(request: Request) -> tuple[dict[str, Any], Any, Any]:
         "command", "build_command", "source_text", "kinds", "duration_min",
         "install_script", "uninstall_script", "install_timeout", "uninstall_timeout",
         "percent", "workers", "cpu_method", "gpu_index", "result_fields",
-        "builtin_tool", "source_id", "kind_commands",
+        "builtin_tool", "source_id", "gpu_profile_id", "kind_commands",
         "host_id",
     ):
         if key in form:

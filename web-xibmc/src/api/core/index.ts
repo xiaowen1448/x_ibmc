@@ -13,7 +13,6 @@ export * from './dismClient';
 export * from './osConfig';
 export * from './opengauss';
 export * from './implementation';
-export * from './dhcp';
 export * from './tftp';
 export * from './tftpd64';
 export * from './stress';

@@ -68,6 +68,19 @@ def test_sources_are_https_and_unique():
     assert imagelib.source_by_key("nope") is None
 
 
+def test_manual_image_entry_crud(client, image_dir):
+    created = client.post("/api/image-lib/entries", json={
+        "os_family": "openeuler", "version": "24.03 LTS", "arch": "aarch64",
+    })
+    assert created.status_code == 200
+    item = created.json()["item"]
+    assert item["name"] == "openEuler 24.03 LTS aarch64"
+    listed = client.get("/api/image-lib/entries").json()["items"]
+    assert any(entry["id"] == item["id"] and entry["source"] == "manual" for entry in listed)
+    assert client.delete(f"/api/image-lib/entries/{item['id']}").status_code == 200
+    assert all(entry["id"] != item["id"] for entry in client.get("/api/image-lib/entries").json()["items"])
+
+
 # ---------------------------------------------------------- 目录配置
 
 def test_image_dir_setting_roundtrip(temp_db, tmp_path, monkeypatch):

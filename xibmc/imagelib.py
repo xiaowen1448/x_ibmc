@@ -13,10 +13,12 @@
 from __future__ import annotations
 
 import logging
+import json
 import os
 import re
 import threading
 import time
+import uuid
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -32,6 +34,7 @@ _ALLOWED_SCHEMES = ("http", "https")
 _PART_SUFFIX = ".part"
 _MAX_NAME = 120
 _CHUNK = 1024 * 256
+_MANUAL_ENTRIES_KEY = "image.lib.entries"
 
 # 内置联网下载源。URL 指向各发行版官方 CDN；官方地址偶有变动，
 # 现场取不到时用「自定义 URL」下载，或去官网复制最新链接。
@@ -178,6 +181,89 @@ def list_dir_files() -> list[dict[str, Any]]:
             "boot_strategy": rec.boot_strategy if rec else "",
         })
     return out
+
+
+def _manual_entries() -> list[dict[str, Any]]:
+    from . import storage
+
+    try:
+        items = json.loads(storage.get_setting(_MANUAL_ENTRIES_KEY, "[]"))
+    except (TypeError, ValueError):
+        return []
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def list_entries() -> list[dict[str, Any]]:
+    entries = [
+        {
+            "id": item.get("id") or "",
+            "name": item.get("name") or "",
+            "os_family": item.get("os_family") or "",
+            "version": item.get("version") or "",
+            "arch": item.get("arch") or "",
+            "size": 0,
+            "status": "configured",
+            "source": "manual",
+            "iso_id": None,
+            "created_at": item.get("created_at") or 0,
+        }
+        for item in _manual_entries()
+    ]
+    entries.extend({
+        "id": f"file:{item.get('iso_id') or item.get('name')}",
+        "name": item.get("name") or "",
+        "os_family": item.get("os_family") or "",
+        "version": item.get("version") or "",
+        "arch": item.get("arch") or "",
+        "size": item.get("size") or 0,
+        "status": item.get("status") or "unregistered",
+        "source": "file",
+        "iso_id": item.get("iso_id"),
+        "created_at": item.get("modified") or 0,
+    } for item in list_dir_files())
+    return sorted(entries, key=lambda item: item.get("created_at") or 0, reverse=True)
+
+
+def add_image_entry(payload: dict[str, Any]) -> dict[str, Any]:
+    from . import storage
+
+    os_family = str((payload or {}).get("os_family") or "").strip().lower()
+    version = str((payload or {}).get("version") or "").strip()
+    arch = str((payload or {}).get("arch") or "").strip().lower()
+    if not os_family:
+        raise ValueError("请选择系统类型")
+    if not version:
+        raise ValueError("请填写系统版本")
+    if not arch:
+        raise ValueError("请选择系统架构")
+    labels = {
+        "ubuntu": "Ubuntu", "debian": "Debian", "rocky": "Rocky Linux",
+        "alma": "AlmaLinux", "openeuler": "openEuler", "kylin": "Kylin",
+        "windows": "Windows", "esxi": "VMware ESXi", "generic": "Linux",
+    }
+    item = {
+        "id": f"manual-{uuid.uuid4().hex[:12]}",
+        "name": f"{labels.get(os_family, os_family)} {version} {arch}".strip(),
+        "os_family": os_family,
+        "version": version,
+        "arch": arch,
+        "created_at": time.time(),
+    }
+    items = _manual_entries()
+    items.insert(0, item)
+    storage.set_setting(_MANUAL_ENTRIES_KEY, json.dumps(items[:500], ensure_ascii=False))
+    return item
+
+
+def delete_image_entry(entry_id: str) -> bool:
+    from . import storage
+
+    items = _manual_entries()
+    remaining = [item for item in items if item.get("id") != entry_id]
+    if len(remaining) == len(items):
+        return False
+    storage.set_setting(_MANUAL_ENTRIES_KEY, json.dumps(remaining, ensure_ascii=False))
+    return True
 
 
 # ------------------------------ 下载 ------------------------------

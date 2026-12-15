@@ -32,6 +32,35 @@ export interface ImageLibFile {
   boot_strategy: string;
 }
 
+export interface ImageListEntry {
+  id: string;
+  name: string;
+  os_family: string;
+  version: string;
+  arch: string;
+  size: number;
+  status: string;
+  source: 'manual' | 'file';
+  iso_id: number | null;
+  created_at: number;
+}
+
+export async function listImageEntriesApi(): Promise<{ items: ImageListEntry[] }> {
+  return requestClient.get('/image-lib/entries');
+}
+
+export async function createImageEntryApi(data: {
+  os_family: string;
+  version: string;
+  arch: string;
+}): Promise<{ item: ImageListEntry }> {
+  return requestClient.post('/image-lib/entries', data);
+}
+
+export async function deleteImageEntryApi(entryId: string): Promise<any> {
+  return requestClient.delete(`/image-lib/entries/${encodeURIComponent(entryId)}`);
+}
+
 export interface ImageDownloadState {
   busy: boolean;
   status: 'idle' | 'downloading' | 'done' | 'error';

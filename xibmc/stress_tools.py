@@ -225,6 +225,7 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "result_fields": item.get("result_fields") or [],
         "builtin_tool": item.get("builtin_tool") or "",
         "source_id": item.get("source_id") or "",
+        "gpu_profile_id": item.get("gpu_profile_id") or "",
         "host_id": item.get("host_id") or "",
         "created_at": item.get("created_at") or 0,
         "updated_at": item.get("updated_at") or 0,
@@ -298,6 +299,7 @@ def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any
             "result_fields": payload.get("result_fields") or [],
             "builtin_tool": str(payload.get("builtin_tool") or ""),
             "source_id": str(payload.get("source_id") or ""),
+            "gpu_profile_id": str(payload.get("gpu_profile_id") or ""),
             "host_id": str(payload.get("host_id") or ""),
             "updated_at": now,
         })

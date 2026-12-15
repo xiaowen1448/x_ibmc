@@ -19,14 +19,14 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from . import (assets, bmcs, dhcp, discovery, dism_client, gpu, imagelib, implementation, ipmi_client, os_config,
+from . import (assets, bmcs, discovery, dism_client, gpu, imagelib, implementation, ipmi_client, os_config,
                install_plans, log_pull, media, opengauss, reports,
                stress, support, system, tasks, test, tftp, tftpd64)
 
 router = APIRouter()
 for _sub in (system, discovery, bmcs, tasks, assets, test, gpu, reports, install_plans,
              imagelib, log_pull, stress, support,
-             opengauss, implementation, ipmi_client, dism_client, os_config, dhcp, tftp, tftpd64):
+             opengauss, implementation, ipmi_client, dism_client, os_config, tftp, tftpd64):
     router.include_router(_sub.router)
 
 # 需要挂在根路径（无 /api 前缀）的服务：
