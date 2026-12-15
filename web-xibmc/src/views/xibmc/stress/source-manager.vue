@@ -31,6 +31,7 @@ const columns = [
   { title: '导入方式', dataIndex: 'type', key: 'type', width: 120 },
   { title: '来源', dataIndex: 'location', key: 'location' },
   { title: '测试类型', dataIndex: 'kinds', key: 'kinds', width: 180 },
+  { title: '依赖', dataIndex: 'dependency_status', key: 'dependency_status', width: 280 },
   { title: '文件数', dataIndex: 'file_count', key: 'file_count', width: 90 },
   { title: '大小', dataIndex: 'size_bytes', key: 'size_bytes', width: 110 },
   { title: '操作', dataIndex: 'action', key: 'action', width: 130 },
@@ -130,6 +131,13 @@ async function remove(source: StressSource) {
         <template v-else-if="column.dataIndex === 'location'"><span class="block truncate font-mono text-xs" :title="formatLocation(record as StressSource)">{{ formatLocation(record as StressSource) }}</span></template>
         <template v-else-if="column.dataIndex === 'kinds'">
           <Tag v-for="kind in displayKinds(record.kinds)" :key="kind" color="blue">{{ kind }}</Tag>
+        </template>
+        <template v-else-if="column.dataIndex === 'dependency_status'">
+          <template v-if="record.dependency_status?.length">
+            <Tag v-for="dependency in record.dependency_status" :key="dependency.name" :color="dependency.configured === false ? 'error' : dependency.configured === true ? 'success' : 'default'" :title="dependency.detail">{{ dependency.name }} · {{ dependency.configured === false ? '缺失' : dependency.configured === true ? '已配置' : '待检测' }}</Tag>
+            <div v-if="record.dependency_status.some((dependency: { configured: boolean | null }) => dependency.configured === false)" class="mt-1 text-xs text-red-500">依赖缺失</div>
+          </template>
+          <Tag v-else color="error">依赖缺失（未配置依赖）</Tag>
         </template>
         <template v-else-if="column.dataIndex === 'action'">
           <Button size="small" type="link" @click="openEdit(record as StressSource)">编辑</Button>

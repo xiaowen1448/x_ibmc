@@ -35,6 +35,8 @@ def create_app() -> FastAPI:
     stress_manager.restore()
     from ..stress_runtime import install_manager
     install_manager.restore()
+    from ..gpu_profiles import manager as gpu_manager
+    gpu_manager.restore()
     app = FastAPI(
         title="x_ibmc",
         version="0.1.0",

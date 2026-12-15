@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   Alert,
+  Checkbox,
   Drawer,
   Form,
   Input,
@@ -47,8 +48,6 @@ import {
   checkStressHostToolsApi,
   uninstallStressToolApi,
   getStressHostMetricsApi,
-  resolveAccountApi,
-  saveStressHostApi,
   startStressHostTaskApi,
   startStressRuntimeApi,
   stopStressHostTaskApi,
@@ -67,9 +66,10 @@ import {
 } from '#/api';
 
 import StressTools from './tools.vue';
-import ToolConfig from './tool-config.vue';
+import ButtonFunctionConfig from './button-function-config.vue';
 import SourceManager from './source-manager.vue';
 import BulkHostModal from './bulk-host-modal.vue';
+import GpuEnvironment from './gpu-environment.vue';
 
 defineOptions({ name: 'XibmcStress' });
 
@@ -104,6 +104,8 @@ const LOCAL_HOST: StressHost = {
   tool: 'auto',
   exe_path: '',
   parameter_id: '',
+  gpu_install_enabled: false,
+  gpu_profile_id: 'nvidia-570-cuda128',
 };
 
 interface ExecutionLogTask {
@@ -127,7 +129,6 @@ const toolOptions = ref<{ value: string; label: string; custom: boolean }[]>([])
 const toolPresets = ref<StressToolPreset[]>([]);
 const toolConfigs = ref<StressTool[]>([]);
 const stressSources = ref<StressSource[]>([]);
-const hostToolId = ref('');
 const hostEdit = ref({
   name: '',
   host: '',
@@ -138,6 +139,8 @@ const hostEdit = ref({
   systemType: 'linux' as 'linux' | 'windows' | 'adaptive',
   distro: 'adaptive',
   accountId: '',
+  gpuInstallEnabled: false,
+  gpuProfileId: 'nvidia-570-cuda128',
 });
 const credentialLoading = ref(false);
 const hosts = ref<StressHost[]>([LOCAL_HOST]);
@@ -154,21 +157,7 @@ const tool = ref('auto');
 const exePath = ref('');
 const selectedParameterId = ref('');
 
-const hostSaving = ref(false);
-const hostModalOpen = ref(false);
 const bulkHostOpen = ref(false);
-const hostForm = ref({
-  name: '',
-  host: '',
-  port: 22,
-  username: 'root',
-  password: '',
-  accountId: '',
-  systemType: 'linux' as 'linux' | 'windows',
-  distro: 'adaptive',
-  transport: 'ssh' as 'ssh' | 'winrm',
-  note: '',
-});
 
 const currentRun = ref<StressRuntimeRun | null>(null);
 const starting = ref(false);
@@ -289,39 +278,7 @@ const distroLabels: Record<string, string> = {
   kylin: 'Kylin',
   windows: 'Windows Server',
 };
-const passwordAccountOptions = computed(() => {
-  const systemType = hostForm.value.systemType;
-  const distro = hostForm.value.distro;
-  const filtered = passwordAccounts.value.filter((item) => {
-    if (item.system_type !== systemType) return false;
-    if (distro === 'generic') return true;
-    return !item.distro || item.distro === 'generic' || item.distro === distro;
-  });
-  return [
-    { label: '手动填写账户密码', value: '' },
-    ...filtered.map((item) => ({
-      label: `${item.username} · ${item.distro || '通用'}${item.note ? `（${item.note}）` : ''}`,
-      value: item.id,
-    })),
-  ];
-});
 const selectableParameters = computed(() => toolPresets.value.filter((item) => !/source|源码/i.test(item.name)));
-const hostToolOptions = computed(() => selectableParameters.value.map((item) => ({
-  label: `${item.name} · ${item.duration_min}分钟 · ${item.percent}%`,
-  value: item.id,
-})));
-const hostKindToolLinks = computed(() => {
-  const selected = toolConfigs.value.find((item) => item.id === hostToolId.value);
-  if (selected) {
-    return selected.kinds.filter((kind) => kinds.value.includes(kind)).map((kind) => ({ kind, tool: selected }));
-  }
-  return kinds.value.map((kind) => {
-    const keyword = kind === 'gpu' ? 'gpu-burn' : 'stress-ng';
-    const tool = toolConfigs.value.find((item) => item.source_id && item.kinds.includes(kind) && item.name.toLowerCase().includes(keyword));
-    return { kind, tool };
-  });
-});
-const hostKindsHaveSources = computed(() => kinds.value.length > 0 && hostKindToolLinks.value.every((item) => item.tool?.source_id));
 const parameterOptions = computed(() => selectableParameters.value.map((item) => ({ label: item.name, value: item.id })));
 
 const taskStatusMeta: Record<string, { label: string; color: string }> = {
@@ -349,6 +306,7 @@ const hostColumns = [
   { title: '任务状态', dataIndex: 'task_status', key: 'task_status', width: 120 },
   { title: '压力测试参数', dataIndex: 'parameter_summary', key: 'parameter_summary', width: 280 },
   { title: '关联源码', dataIndex: 'source', key: 'source', width: 160 },
+  { title: 'NVIDIA 安装', key: 'gpu_install', width: 130 },
   { title: '工具配置', dataIndex: 'tool_config', key: 'tool_config', width: 300 },
   { title: '操作', key: 'action', width: 480 },
 ];
@@ -427,7 +385,9 @@ function sourceLinksFor(hostKinds: StressKind[], toolId: string) {
 
 function hostSourceSummary(host: StressHost) {
   const links = sourceLinksFor(host.kinds ?? [], host.tool ?? '');
-  return links.length ? links.map((item) => item.sourceName).join('、') : '未关联源码';
+  const names = links.map((item) => item.sourceName);
+  if (host.gpu_install_enabled) names.push(`NVIDIA 驱动 / CUDA（${host.gpu_profile_id}）`);
+  return names.length ? names.join('、') : '未关联源码';
 }
 
 function hostParameterSummary(host: StressHost) {
@@ -605,26 +565,6 @@ async function loadTools() {
   }
 }
 
-async function applyPasswordAccount(accountId: string) {
-  if (!accountId) return;
-  try {
-    const credential = await resolveAccountApi(accountId);
-    hostForm.value.username = credential.username;
-    hostForm.value.password = credential.password;
-    message.success('已自动填充账户密码');
-  } catch {
-    /* 拦截器已提示 */
-  }
-}
-
-function changeSystemType(value: 'linux' | 'windows') {
-  hostForm.value.systemType = value;
-  hostForm.value.distro = 'adaptive';
-  hostForm.value.transport = value === 'windows' ? 'winrm' : 'ssh';
-  hostForm.value.port = value === 'windows' ? 5985 : 22;
-  hostForm.value.accountId = '';
-}
-
 function changeEditSystemType(value: 'linux' | 'windows' | 'adaptive') {
   hostEdit.value.systemType = value;
   hostEdit.value.distro = 'adaptive';
@@ -634,95 +574,15 @@ function changeEditSystemType(value: 'linux' | 'windows' | 'adaptive') {
   }
 }
 
-function openHostModal() {
-  hostToolId.value = '';
-  selectedParameterId.value = '';
-  kinds.value = [];
-  tool.value = 'auto';
-  hostForm.value = {
-    name: '', host: '', port: 22, username: 'root', password: '', accountId: '',
-    systemType: 'linux', distro: 'adaptive', transport: 'ssh', note: '',
-  };
-  hostModalOpen.value = true;
+function openGpuSheet(host: StressHost) {
+  selectedHostId.value = host.id;
+  activeTab.value = 'gpu';
+  paramsOpen.value = false;
 }
 
-function applyHostTool(toolId: string) {
-  hostToolId.value = toolId;
-  if (toolId === 'auto') {
-    selectedParameterId.value = '';
-    tool.value = 'auto';
-    return;
-  }
-  selectedParameterId.value = toolId;
-  const preset = toolPresets.value.find((item) => item.id === toolId);
-  if (!preset) return;
-  kinds.value = [...preset.kinds];
-  durationMin.value = preset.duration_min;
-  percent.value = preset.percent;
-  workers.value = preset.workers ?? 0;
-  cpuMethod.value = preset.cpu_method ?? 'all';
-  gpuIndex.value = preset.gpu_index ?? 0;
-  tool.value = preset.tool;
-  exePath.value = '';
-  message.success(`已加载工具配置：${preset.name}`);
-}
-
-async function saveHost() {
-  if (!hostForm.value.host.trim() || !hostForm.value.username.trim()) {
-    message.warning('请填写 IP 地址 / 主机名和用户名');
-    return;
-  }
-  if (!kinds.value.length) {
-    message.warning('请选择压力测试种类');
-    return;
-  }
-  if (!hostKindsHaveSources.value) {
-    message.warning('所选测试种类缺少关联源码，请先上传源码并配置测试工具');
-    return;
-  }
-  const existing = hosts.value.find((item) => item.id !== 'local' && item.host === hostForm.value.host.trim());
-  if (existing) {
-    Modal.confirm({
-      title: '列表存在相同的测试主机',
-      content: `${hostForm.value.host.trim()} 已存在，是否替换原有主机配置？`,
-      okText: '替换原有主机',
-      cancelText: '取消',
-      onOk: () => saveHostRecord(existing.id),
-    });
-    return;
-  }
-  await saveHostRecord('');
-}
-
-async function saveHostRecord(hostId: string) {
-  hostSaving.value = true;
-  try {
-    const payload = {
-      ...hostForm.value,
-      os: hostForm.value.systemType,
-      kinds: kinds.value,
-      duration_min: durationMin.value,
-      percent: percent.value,
-      workers: workers.value,
-      cpu_method: cpuMethod.value,
-      mem_mb: memMb.value,
-      gpu_index: gpuIndex.value,
-      tool: tool.value,
-      exe_path: exePath.value,
-      parameter_id: selectedParameterId.value,
-    };
-    const result = hostId
-      ? await updateStressHostApi(hostId, payload)
-      : await saveStressHostApi(payload);
-    selectedHostId.value = result.host.id;
-    hostModalOpen.value = false;
-    message.success('主机已保存，请配置测试参数');
-    await loadHosts();
-    activeTab.value = 'hosts';
-    await fillParameters(hosts.value.find((item) => item.id === selectedHostId.value) ?? selectedHost.value);
-  } finally {
-    hostSaving.value = false;
-  }
+async function toggleHostGpu(host: StressHost, checked: boolean) {
+  await updateStressHostApi(host.id, { gpu_install_enabled: checked });
+  await loadHosts();
 }
 
 async function login(host: StressHost) {
@@ -826,9 +686,10 @@ async function fillParameters(host: StressHost) {
     systemType: host.system_type,
     distro: host.distro,
     accountId: '',
+    gpuInstallEnabled: Boolean(host.gpu_install_enabled),
+    gpuProfileId: host.gpu_profile_id || 'nvidia-570-cuda128',
   };
   selectedParameterId.value = host.parameter_id || toolPresets.value.find((item) => item.tool === host.tool)?.id || '';
-  hostToolId.value = selectedParameterId.value || (host.tool === 'auto' ? 'auto' : '');
   kinds.value = [...(host.kinds ?? ['x86cpu', 'memory', 'gpu'])];
   durationMin.value = host.duration_min ?? 10;
   percent.value = host.percent ?? 99;
@@ -909,6 +770,8 @@ async function saveParameters() {
         : hostEdit.value.systemType,
       system_type: hostEdit.value.systemType,
       distro: hostEdit.value.distro,
+      gpu_install_enabled: hostEdit.value.gpuInstallEnabled,
+      gpu_profile_id: hostEdit.value.gpuProfileId,
     });
     await loadHosts();
   }
@@ -1069,16 +932,14 @@ onMounted(async () => {
 <template>
   <Page description="新建测试主机，配置 CPU、内存、GPU 参数，并通过主机列表直接编辑、启动或停止任务。" title="压力测试">
     <template #extra>
-      <Space>
-        <Button @click="bulkHostOpen = true">批量添加主机</Button>
-        <Button type="primary" @click="openHostModal">新建主机</Button>
-      </Space>
+      <Button type="primary" @click="bulkHostOpen = true">添加主机</Button>
     </template>
 
     <Tabs v-model:active-key="activeTab" class="mb-3">
       <Tabs.TabPane key="hosts" tab="测试主机" />
       <Tabs.TabPane key="tools" tab="压力测试参数" />
-      <Tabs.TabPane key="tool-configs" tab="工具配置" />
+      <Tabs.TabPane key="tool-configs" tab="功能配置" />
+      <Tabs.TabPane key="gpu" tab="GPU 驱动 / CUDA" />
       <Tabs.TabPane key="sources" tab="测试源码" />
       <Tabs.TabPane key="logs" tab="执行任务和日志" />
     </Tabs>
@@ -1112,6 +973,10 @@ onMounted(async () => {
             {{ hostParameterSummary(record as StressHost) }}
           </template>
           <template v-else-if="column.key === 'source'">{{ hostSourceSummary(record as StressHost) }}</template>
+          <template v-else-if="column.key === 'gpu_install'">
+            <Checkbox :checked="Boolean(record.gpu_install_enabled)" :disabled="record.system_type === 'windows' || record.transport !== 'ssh'" @change="toggleHostGpu(record as StressHost, $event.target.checked)">启用</Checkbox>
+            <Button class="mt-1" size="small" type="link" @click="openGpuSheet(record as StressHost)">GPU 表格</Button>
+          </template>
           <template v-else-if="column.key === 'tool_config'">
             <div v-for="tool in hostParameterTools(record as StressHost)" :key="tool.key">
               <div class="py-1">
@@ -1152,10 +1017,18 @@ onMounted(async () => {
     </template>
 
     <StressTools v-else-if="activeTab === 'tools'" :host-id="selectedHostId" :host-kinds="selectedHost.kinds" @apply="applyToolPreset" />
-    <ToolConfig v-else-if="activeTab === 'tool-configs'" />
+    <ButtonFunctionConfig v-else-if="activeTab === 'tool-configs'" />
     <Card v-else-if="activeTab === 'sources'" size="small" title="测试源码">
       <SourceManager :sources="stressSources" @refresh="loadTools" />
+      <Card class="mt-4" size="small" title="NVIDIA 驱动 / CUDA 源码安装">
+        <Alert type="info" show-icon message="NVIDIA 源码安装关联 Linux SSH 测试主机，用于配置驱动和 CUDA 开发环境。" class="mb-3" />
+        <Space wrap>
+          <span class="text-gray-500">兼容版本选择、本地包导入、联网下载、按章节参考和安装记录均在 GPU 页面中完成。</span>
+        </Space>
+      </Card>
     </Card>
+
+    <GpuEnvironment v-else-if="activeTab === 'gpu'" />
 
     <Card v-else size="small" title="执行日志">
       <Table :columns="executionColumns" :data-source="executionTasks" :pagination="{ pageSize: 20 }" :row-key="executionTaskKey" size="small">
@@ -1181,29 +1054,6 @@ onMounted(async () => {
 
     <BulkHostModal v-model:open="bulkHostOpen" :accounts="passwordAccounts" :parameters="selectableParameters" @saved="loadHosts" />
 
-    <Modal v-model:open="hostModalOpen" title="新建压力测试主机" :confirm-loading="hostSaving" ok-text="保存并配置参数" width="760px" @ok="saveHost">
-      <Form layout="vertical">
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Form.Item label="任务名称"><Input v-model:value="hostForm.name" placeholder="例如：GPU 测试机 01 压测任务" /></Form.Item>
-          <Form.Item label="IP 地址 / 主机名"><Input v-model:value="hostForm.host" placeholder="192.168.10.24" /></Form.Item>
-          <Form.Item label="系统类别"><Select :value="hostForm.systemType" :options="[{ label: 'Linux', value: 'linux' }, { label: 'Windows', value: 'windows' }]" @change="(value: any) => changeSystemType(value)" /></Form.Item>
-          <Form.Item label="连接类型"><Select v-model:value="hostForm.transport" :options="hostForm.systemType === 'windows' ? [{ label: 'WinRM', value: 'winrm' }] : [{ label: 'SSH', value: 'ssh' }]" @change="hostForm.port = hostForm.transport === 'ssh' ? 22 : 5985" /></Form.Item>
-          <Form.Item label="系统种类 / 发行版"><Select v-model:value="hostForm.distro" :options="hostForm.systemType === 'windows' ? [{ label: '自适应', value: 'adaptive' }, { label: 'Windows Server', value: 'windows' }, { label: 'Windows 通用', value: 'generic' }] : distroOptions" /></Form.Item>
-          <Form.Item label="端口"><InputNumber v-model:value="hostForm.port" :min="1" :max="65535" class="!w-32" /></Form.Item>
-        </div>
-        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Form.Item label="用户名"><Input v-model:value="hostForm.username" /></Form.Item>
-          <Form.Item label="密码"><Input.Password v-model:value="hostForm.password" /></Form.Item>
-          <Form.Item label="密码配置（自动填充）">
-            <Select v-model:value="hostForm.accountId" class="!w-64" :options="passwordAccountOptions" @change="(value: any) => applyPasswordAccount(String(value || ''))" />
-          </Form.Item>
-        </div>
-        <Form.Item label="压力测试配置">
-          <Select v-model:value="hostToolId" :options="hostToolOptions" @change="(value: any) => applyHostTool(String(value || ''))" />
-        </Form.Item>
-      </Form>
-    </Modal>
-
     <Drawer v-model:open="paramsOpen" title="编辑主机和参数" width="820px">
       <Card size="small">
         <Card class="mb-3" size="small" title="主机连接信息">
@@ -1227,6 +1077,9 @@ onMounted(async () => {
               :options="parameterOptions"
               @change="(value: any) => selectParameterPreset(String(value || ''))"
             />
+          </Form.Item>
+          <Form.Item label="NVIDIA 源码安装">
+            <Checkbox v-model:checked="hostEdit.gpuInstallEnabled">勾选后关联 NVIDIA 驱动和 CUDA 开发环境安装</Checkbox>
           </Form.Item>
           <Space>
             <Button type="primary" @click="saveParameters">保存主机和参数</Button>

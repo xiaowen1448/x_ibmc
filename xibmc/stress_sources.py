@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tarfile
@@ -98,6 +99,7 @@ def get_source(source_id: str) -> dict[str, Any] | None:
 
 def _public(item: dict[str, Any]) -> dict[str, Any]:
     profile = infer_source_profile(item.get("name") or "")
+    dependencies = item.get("dependencies") or profile["dependencies"]
     return {
         "id": item.get("id") or "",
         "name": item.get("name") or "",
@@ -107,12 +109,38 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "size_bytes": int(item.get("size_bytes") or 0),
         "kinds": item.get("kinds") or profile["kinds"],
         "system_types": item.get("system_types") or profile["system_types"],
-        "dependencies": item.get("dependencies") or profile["dependencies"],
+        "dependencies": dependencies,
+        "dependency_status": _dependency_status(dependencies),
         "build_command": item.get("build_command") or profile["build_command"],
         "kind_commands": item.get("kind_commands") or profile["kind_commands"],
         "result_fields": item.get("result_fields") or profile["result_fields"],
         "created_at": item.get("created_at") or 0,
     }
+
+
+def _dependency_status(dependencies: str) -> list[dict[str, Any]]:
+    result = []
+    for value in str(dependencies or "").replace("，", ",").split(","):
+        name = value.strip()
+        if not name:
+            continue
+        lowered = name.lower()
+        executable = ""
+        if lowered in ("gcc", "g++", "make", "python3", "nvcc"):
+            executable = lowered
+        configured = bool(shutil.which(executable)) if executable else None
+        detail = ""
+        if "cuda" in lowered:
+            candidates = []
+            if os.environ.get("CUDA_PATH"):
+                candidates.append(Path(os.environ["CUDA_PATH"]) / "bin" / "nvcc")
+            candidates += list(Path("/usr/local").glob("cuda*/bin/nvcc"))
+            candidates += list(Path("C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA").glob("v*/bin/nvcc.exe"))
+            found = next((path for path in candidates if path.is_file()), None)
+            configured = found is not None
+            detail = str(found) if found else "未检测到 nvcc，请安装 CUDA Toolkit 或配置 PATH"
+        result.append({"name": name, "configured": configured, "detail": detail})
+    return result
 
 
 def _internal(item: dict[str, Any]) -> dict[str, Any]:

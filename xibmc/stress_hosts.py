@@ -24,6 +24,8 @@ _TASK_FIELDS = {
     "tool": "auto",
     "exe_path": "",
     "parameter_id": "",
+    "gpu_install_enabled": False,
+    "gpu_profile_id": "nvidia-570-cuda128",
 }
 
 
@@ -55,6 +57,8 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "os_version": item.get("os_version") or "",
         "transport": item.get("transport") or "ssh",
         "note": item.get("note") or "",
+        "gpu_install_enabled": bool(item.get("gpu_install_enabled")),
+        "gpu_profile_id": item.get("gpu_profile_id") or "nvidia-570-cuda128",
         "created_at": item.get("created_at") or 0,
         "last_login_at": status.get("last_login_at") or item.get("last_login_at") or 0,
         "connection_status": status.get("connection_status", item.get("connection_status", "not_logged_in")),

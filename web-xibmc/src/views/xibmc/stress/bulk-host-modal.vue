@@ -11,6 +11,7 @@ import {
   Modal,
   Select,
   Space,
+  Switch,
   Table,
   Tag,
   message,
@@ -43,7 +44,9 @@ interface Target {
 
 interface HostRow {
   key: string;
+  name: string;
   host: string;
+  distro: string;
   openPorts: number[];
   systemType: 'linux' | 'windows' | 'adaptive';
   transport: 'ssh' | 'winrm';
@@ -52,6 +55,8 @@ interface HostRow {
   username: string;
   password: string;
   parameterId: string;
+  gpuInstallEnabled: boolean;
+  gpuProfileId: string;
 }
 
 const targets = ref<Target[]>([]);
@@ -59,6 +64,7 @@ const nics = ref<{ name: string; ip: string; cidr: string; virtual: boolean }[]>
 const portsText = ref('22,5985');
 const timeout = ref(1);
 const scanning = ref(false);
+const batchScan = ref(false);
 const saving = ref(false);
 const rows = ref<HostRow[]>([]);
 const selectedRowKeys = ref<string[]>([]);
@@ -66,7 +72,6 @@ const parameterId = ref('');
 const fillAccountId = ref('');
 let sequence = 0;
 
-const parameterOptions = computed(() => props.parameters.map((item) => ({ label: item.name, value: item.id })));
 const accountOptions = computed(() => [
   { label: '手动输入账户密码', value: '' },
   ...props.accounts.filter((item) => item.scope === 'os').map((item) => ({
@@ -75,19 +80,20 @@ const accountOptions = computed(() => [
   })),
 ]);
 const columns = [
-  { title: 'IP 地址', dataIndex: 'host', key: 'host', width: 150 },
-  { title: '压力测试配置', dataIndex: 'parameterId', key: 'parameterId', width: 200 },
-  { title: '开放端口', dataIndex: 'openPorts', key: 'openPorts', width: 120 },
-  { title: '系统类别', dataIndex: 'systemType', key: 'systemType', width: 110 },
-  { title: '连接类型', dataIndex: 'transport', key: 'transport', width: 110 },
-  { title: '端口', dataIndex: 'port', key: 'port', width: 90 },
-  { title: '密码配置', dataIndex: 'accountId', key: 'accountId', width: 200 },
-  { title: '用户名', dataIndex: 'username', key: 'username', width: 140 },
-  { title: '密码', dataIndex: 'password', key: 'password', width: 160 },
-  { title: '操作', dataIndex: 'action', key: 'action', width: 80 },
+  { title: '任务名称', dataIndex: 'name', key: 'name', width: 130 },
+  { title: 'IP 地址', dataIndex: 'host', key: 'host', width: 140 },
+  { title: '开放端口', dataIndex: 'openPorts', key: 'openPorts', width: 100 },
+  { title: '连接类型', dataIndex: 'transport', key: 'transport', width: 100 },
+  { title: '端口', dataIndex: 'port', key: 'port', width: 70 },
+  { title: '自动填充', dataIndex: 'accountId', key: 'accountId', width: 160 },
+  { title: '用户名', dataIndex: 'username', key: 'username', width: 120 },
+  { title: '密码', dataIndex: 'password', key: 'password', width: 140 },
+  { title: '操作', dataIndex: 'action', key: 'action', width: 70 },
 ];
 
-const selectedRows = computed(() => rows.value.filter((row) => selectedRowKeys.value.includes(row.key)));
+const selectedRows = computed(() => batchScan.value
+  ? rows.value.filter((row) => selectedRowKeys.value.includes(row.key))
+  : rows.value);
 
 function onSelectionChange(keys: (string | number)[]) {
   selectedRowKeys.value = keys.map(String);
@@ -96,6 +102,15 @@ function onSelectionChange(keys: (string | number)[]) {
 function addTarget() {
   sequence += 1;
   targets.value.push({ key: sequence, mode: 'cidr', cidr: '', start: '', end: '' });
+}
+
+function addManualRow() {
+  const key = `manual-${Date.now()}-${rows.value.length}`;
+  rows.value.push({
+    key, name: '', host: '', distro: 'adaptive', openPorts: [], systemType: 'adaptive',
+    transport: 'ssh', port: 22, accountId: fillAccountId.value, username: '', password: '',
+    parameterId: parameterId.value, gpuInstallEnabled: false, gpuProfileId: 'nvidia-570-cuda128',
+  });
 }
 
 function applyNic(name: string) {
@@ -122,6 +137,8 @@ async function scan() {
     const result = await scanStressHostsApi({ targets: payload, ports, timeout: timeout.value });
     rows.value = result.hosts.map((item) => ({
       key: item.host,
+      name: item.host,
+      distro: 'adaptive',
       host: item.host,
       openPorts: item.open_ports,
       systemType: 'adaptive',
@@ -131,6 +148,8 @@ async function scan() {
       username: '',
       password: '',
       parameterId: parameterId.value,
+      gpuInstallEnabled: false,
+      gpuProfileId: 'nvidia-570-cuda128',
     }));
     if (fillAccountId.value) {
       for (const row of rows.value) await fillAccount(row, fillAccountId.value);
@@ -152,19 +171,6 @@ async function fillAccount(row: HostRow, accountId: string) {
   row.password = credential.password;
 }
 
-async function fillAll() {
-  if (!fillAccountId.value) return message.warning('请选择要填充的账户');
-  for (const row of rows.value) await fillAccount(row, fillAccountId.value);
-  message.success('已填充全部主机账户密码');
-}
-
-function changeSystemType(row: HostRow, value: 'linux' | 'windows' | 'adaptive') {
-  row.systemType = value;
-  if (value === 'adaptive') return;
-  row.transport = value === 'windows' ? 'winrm' : 'ssh';
-  row.port = value === 'windows' ? 5985 : 22;
-}
-
 async function saveRows(replaceExisting: boolean) {
   if (!selectedRows.value.length) return message.warning('请先扫描并勾选要添加的主机');
   if (selectedRows.value.some((row) => !props.parameters.some((item) => item.id === row.parameterId))) {
@@ -181,7 +187,7 @@ async function saveRows(replaceExisting: boolean) {
     for (const row of selectedRows.value) {
       const parameter = props.parameters.find((item) => item.id === row.parameterId)!;
       const payload = {
-        name: row.host,
+        name: row.name.trim() || row.host,
         host: row.host,
         port: row.port,
         username: row.username,
@@ -189,7 +195,7 @@ async function saveRows(replaceExisting: boolean) {
         transport: row.transport,
         os: row.transport === 'winrm' ? 'windows' as const : 'linux' as const,
         system_type: row.systemType,
-        distro: 'adaptive',
+        distro: row.distro,
         kinds: parameter.kinds,
         duration_min: parameter.duration_min,
         percent: parameter.percent,
@@ -198,6 +204,8 @@ async function saveRows(replaceExisting: boolean) {
         gpu_index: parameter.gpu_index ?? 0,
         tool: parameter.tool,
         parameter_id: parameter.id,
+        gpu_install_enabled: row.gpuInstallEnabled,
+        gpu_profile_id: row.gpuProfileId,
       };
       const existing = replaceExisting
         ? existingHosts.find((item) => item.host === row.host)
@@ -244,8 +252,11 @@ watch(open, async (value) => {
   parameterId.value ||= props.parameters[0]?.id ?? '';
   fillAccountId.value = props.accounts.find((item) => item.scope === 'os')?.id ?? '';
   targets.value = [];
+  batchScan.value = false;
   rows.value = [];
   selectedRowKeys.value = [];
+  addManualRow();
+  if (fillAccountId.value && rows.value[0]) await fillAccount(rows.value[0], fillAccountId.value);
   addTarget();
   try {
     nics.value = (await listLocalNicsApi()).nics ?? [];
@@ -256,7 +267,13 @@ watch(open, async (value) => {
 </script>
 
 <template>
-  <Modal v-model:open="open" title="批量添加压力测试主机" width="1180px" :footer="null" destroy-on-close>
+  <Modal v-model:open="open" title="添加压力测试主机" width="1380px" :footer="null" destroy-on-close>
+    <div class="mb-4 flex items-center gap-3">
+      <strong>批量扫描主机</strong>
+      <Switch v-model:checked="batchScan" @change="rows = []; selectedRowKeys = []; if (!batchScan) addManualRow()" />
+      <span class="text-gray-500">{{ batchScan ? '扫描网段后，在表格中逐台配置并添加' : '手动添加主机，每台主机一行' }}</span>
+    </div>
+    <template v-if="batchScan">
     <Alert class="mb-3" type="info" show-icon message="默认只扫描 SSH 22 和 WinRM 5985 端口，可自定义修改；扫描后自动填充默认账户密码，添加后自动登录识别系统并检测已配置的压力测试工具，不会重复安装。" />
     <div class="mb-3">
       <div class="mb-2 text-sm font-medium">扫描目标</div>
@@ -279,18 +296,16 @@ watch(open, async (value) => {
       <Form.Item label="超时（秒）" class="!mb-0"><InputNumber v-model:value="timeout" :min="0.2" :max="10" :step="0.5" class="!w-28" /></Form.Item>
       <Button :loading="scanning" type="primary" @click="scan">开始扫描</Button>
     </div>
-    <Card v-if="rows.length" size="small" title="扫描结果">
+    </template>
+    <Card v-if="rows.length" size="small" :title="batchScan ? '扫描结果' : '主机列表'">
       <template #extra>
-        <Space>
-          <Select v-model:value="fillAccountId" :options="accountOptions" class="!w-64" placeholder="选择账户" size="small" />
-          <Button size="small" @click="fillAll">全部自动填充</Button>
-        </Space>
+        <Button v-if="!batchScan" shape="circle" size="small" title="添加一行" @click="addManualRow">+</Button>
       </template>
-      <Table :columns="columns" :data-source="rows" :pagination="false" row-key="key" size="small" :scroll="{ x: 1360 }" :row-selection="{ selectedRowKeys, onChange: onSelectionChange }">
+      <Table :columns="columns" :data-source="rows" :pagination="false" row-key="key" size="small" :scroll="{ x: 1030 }" :row-selection="batchScan ? { selectedRowKeys, onChange: onSelectionChange } : undefined">
         <template #bodyCell="{ column, record }">
-          <template v-if="column.dataIndex === 'openPorts'"><Tag v-for="port in record.openPorts" :key="port" color="green">{{ port }}</Tag></template>
-          <template v-else-if="column.dataIndex === 'parameterId'"><Select v-model:value="record.parameterId" :options="parameterOptions" /></template>
-          <template v-else-if="column.dataIndex === 'systemType'"><Select v-model:value="record.systemType" :options="[{ label: '自适应', value: 'adaptive' }, { label: 'Linux', value: 'linux' }, { label: 'Windows', value: 'windows' }]" @change="(value: any) => changeSystemType(record as HostRow, value)" /></template>
+          <template v-if="column.dataIndex === 'name'"><Input v-model:value="record.name" placeholder="主机名称" /></template>
+          <template v-else-if="column.dataIndex === 'host'"><Input v-model:value="record.host" placeholder="IP / 主机名" /></template>
+          <template v-else-if="column.dataIndex === 'openPorts'"><Tag v-for="port in record.openPorts" :key="port" color="green">{{ port }}</Tag></template>
           <template v-else-if="column.dataIndex === 'transport'"><Select v-model:value="record.transport" :options="[{ label: 'SSH', value: 'ssh' }, { label: 'WinRM', value: 'winrm' }]" @change="record.port = record.transport === 'winrm' ? 5985 : 22" /></template>
           <template v-else-if="column.dataIndex === 'port'"><InputNumber v-model:value="record.port" :min="1" :max="65535" /></template>
           <template v-else-if="column.dataIndex === 'accountId'"><Select v-model:value="record.accountId" :options="accountOptions" @change="(value: any) => fillAccount(record as HostRow, String(value))" /></template>
@@ -299,7 +314,7 @@ watch(open, async (value) => {
           <template v-else-if="column.dataIndex === 'action'"><Button danger size="small" type="link" @click="rows = rows.filter((item) => item.key !== record.key)">删除</Button></template>
         </template>
       </Table>
-      <div class="mt-3 text-right"><Button :loading="saving" type="primary" @click="saveAll">添加并检测（{{ selectedRowKeys.length }}）</Button></div>
+      <div class="mt-3 text-right"><Button :loading="saving" type="primary" @click="saveAll">添加并检测（{{ selectedRows.length }}）</Button></div>
     </Card>
   </Modal>
 </template>

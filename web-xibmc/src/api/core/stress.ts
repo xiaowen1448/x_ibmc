@@ -54,6 +54,8 @@ export interface StressHost {
   tool: string;
   exe_path: string;
   parameter_id: string;
+  gpu_install_enabled: boolean;
+  gpu_profile_id: string;
 }
 
 export type StressHostPayload = Partial<StressHost> & { password?: string };
@@ -126,6 +128,7 @@ export interface StressTool {
   description: string;
   system_types: string[];
   dependencies: string;
+  dependency_status: { name: string; configured: boolean | null; detail: string }[];
   hardware_types: string[];
   command: string;
   kind_commands: Record<string, string>;
@@ -186,6 +189,20 @@ export interface StressInstallJob {
   error: string;
   created_at: number;
   updated_at: number;
+}
+
+export interface ButtonScriptConfig {
+  action: 'install' | 'uninstall' | 'check' | 'stop_install' | 'start' | 'stop';
+  label: string;
+  target: string;
+  mode: string;
+  description: string;
+  placeholders: string;
+  default_script: string;
+  enabled: boolean;
+  script: string;
+  timeout: number;
+  customized: boolean;
 }
 
 export interface OperationLog {
@@ -271,6 +288,18 @@ export async function listStressInstallJobsApi(hostId = ''): Promise<{ jobs: Str
   return requestClient.get('/stress/install-jobs', { params: { host_id: hostId } });
 }
 
+export async function listButtonScriptsApi(): Promise<{ configs: ButtonScriptConfig[] }> {
+  return requestClient.get('/stress/button-scripts');
+}
+
+export async function saveButtonScriptApi(action: string, data: { enabled: boolean; script: string; timeout: number }): Promise<any> {
+  return requestClient.put(`/stress/button-scripts/${encodeURIComponent(action)}`, data);
+}
+
+export async function resetButtonScriptApi(action: string): Promise<any> {
+  return requestClient.post(`/stress/button-scripts/${encodeURIComponent(action)}/reset`);
+}
+
 export async function stopStressInstallJobApi(jobId: string): Promise<{ ok: boolean; job_id: string }> {
   return requestClient.post(`/stress/install-jobs/${encodeURIComponent(jobId)}/stop`);
 }
@@ -281,6 +310,95 @@ export async function listOperationLogsApi(limit = 200): Promise<{ logs: Operati
 
 export async function listStressSourcesApi(): Promise<{ sources: StressSource[] }> {
   return requestClient.get('/stress/sources');
+}
+
+export interface GpuProfile {
+  id: string;
+  name: string;
+  driver_version: string;
+  cuda_version: string;
+  minimum_driver: string;
+  arch: string;
+  driver_url: string;
+  cuda_url: string;
+  reference: string;
+  tested: string[];
+  chapters: { title: string; reference: string; tests: string }[];
+  systems: string[];
+  gpu_models: string[];
+}
+
+export interface GpuPackage {
+  id: string;
+  name: string;
+  path: string;
+  kind: 'driver' | 'cuda' | 'other';
+  version: string;
+  size_bytes: number;
+  modified_at: number;
+  directory: string;
+}
+
+export interface GpuJob {
+  id: string;
+  kind: 'install' | 'download';
+  host_id: string;
+  status: 'running' | 'done' | 'failed';
+  progress: number;
+  logs: string[];
+  steps: { key: string; title: string; status: string; started_at: number; finished_at: number }[];
+  error: string;
+  created_at: number;
+  finished_at: number;
+  profile?: GpuProfile;
+  package?: GpuPackage;
+  filename?: string;
+  system_version?: string;
+  tools?: Record<string, any>;
+}
+
+export async function listGpuProfilesApi(): Promise<{ profiles: GpuProfile[] }> {
+  return requestClient.get('/stress/gpu/profiles');
+}
+
+export async function saveGpuProfileApi(data: Omit<GpuProfile, 'id' | 'tested' | 'chapters'>): Promise<any> {
+  return requestClient.post('/stress/gpu/profiles', data);
+}
+
+export async function listGpuPackagesApi(): Promise<{ packages: GpuPackage[]; directories: string[] }> {
+  return requestClient.get('/stress/gpu/packages');
+}
+
+export async function importGpuPackageApi(path: string): Promise<any> {
+  return requestClient.post('/stress/gpu/packages/import', { path });
+}
+
+export async function registerGpuDirectoryApi(path: string): Promise<any> {
+  return requestClient.post('/stress/gpu/packages/directory', { path });
+}
+
+export async function uploadGpuPackageApi(file: File): Promise<any> {
+  const form = new FormData();
+  form.append('file', file);
+  return requestClient.post('/stress/gpu/packages/upload', form, { timeout: 600_000 });
+}
+
+export async function downloadGpuPackageApi(profileId: string, component: 'driver' | 'cuda', systemVersion = 'generic'): Promise<{ job_id: string }> {
+  return requestClient.post('/stress/gpu/download', { profile_id: profileId, component, system_version: systemVersion });
+}
+
+export async function installHostGpuApi(hostId: string, data: {
+  profile_id: string;
+  driver_id: string;
+  cuda_id: string;
+  components: ('driver' | 'cuda')[];
+  reboot_after: boolean;
+}): Promise<{ job_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-install`, data);
+}
+
+export async function listGpuJobsApi(hostId = ''): Promise<{ jobs: GpuJob[] }> {
+  return requestClient.get('/stress/gpu/jobs', { params: { host_id: hostId } });
 }
 
 export async function importStressSourceApi(data: { name: string; type: string; location: string; kinds?: StressKind[] }): Promise<any> {

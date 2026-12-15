@@ -14,11 +14,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 
-from ... import config, operation_logs, stress_hosts, stress_sources, stress_tasks, stress_tools
-from ...stress_runtime import TOOL_LABELS, install_manager, linux_command, manager as runtime_manager, parameter_summary, resolve_host_tools
+from ... import config, gpu_profiles, operation_logs, stress_button_scripts, stress_hosts, stress_sources, stress_tasks, stress_tools
+from ...stress_runtime import TOOL_LABELS, install_manager, linux_command, manager as runtime_manager, parameter_summary, resolve_host_tools, tool_installed_path
 from ...stress_runtime import check_host_tools, check_tool_availability, cleanup_host_run, disconnect_host, get_host_metrics, login_host, normalize_request, scan_stress_hosts, uninstall_host_tool
 
 router = APIRouter(prefix="/stress", tags=["stress"])
@@ -50,6 +50,8 @@ class StressHostIn(BaseModel):
     tool: str = "auto"
     exe_path: str = ""
     parameter_id: str = ""
+    gpu_install_enabled: bool = False
+    gpu_profile_id: str = "nvidia-570-cuda128"
 
 
 class RuntimeRunIn(BaseModel):
@@ -119,6 +121,31 @@ class StressScanIn(BaseModel):
     timeout: float = 1.0
 
 
+class GpuProfileIn(BaseModel):
+    name: str
+    driver_version: str
+    cuda_version: str
+    minimum_driver: str
+    arch: str = "x86_64"
+    driver_url: str
+    cuda_url: str
+    reference: str = ""
+
+
+class GpuInstallIn(BaseModel):
+    profile_id: str
+    driver_id: str = ""
+    cuda_id: str = ""
+    components: list[str] = ["driver", "cuda"]
+    reboot_after: bool = False
+
+
+class ButtonScriptIn(BaseModel):
+    enabled: bool = False
+    script: str
+    timeout: int | None = None
+
+
 @router.get("/hosts")
 def list_hosts() -> dict[str, Any]:
     return {"hosts": stress_hosts.list_hosts()}
@@ -159,6 +186,7 @@ def update_host(host_id: str, body: StressHostIn) -> dict[str, Any]:
         "name", "host", "port", "username", "os", "system_type", "distro",
         "transport", "note", "kinds", "duration_min", "percent", "workers",
         "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path", "parameter_id",
+        "gpu_install_enabled", "gpu_profile_id",
     )}
     payload.update(body.model_dump(exclude_unset=True))
     try:
@@ -193,6 +221,8 @@ def login(host_id: str) -> dict[str, Any]:
 @router.post("/hosts/{host_id}/install-tools")
 def install_tools(host_id: str) -> dict[str, Any]:
     try:
+        if stress_button_scripts.get_config("install")["enabled"]:
+            return {"ok": True, "job_id": stress_button_scripts.manager.start(host_id)}
         return {"ok": True, "job_id": install_manager.start(host_id)}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="主机不存在") from exc
@@ -205,6 +235,14 @@ def install_tools(host_id: str) -> dict[str, Any]:
 @router.post("/hosts/{host_id}/check-tools")
 def check_host_installed_tools(host_id: str) -> dict[str, Any]:
     try:
+        if stress_button_scripts.get_config("check")["enabled"]:
+            host = stress_hosts.get_host(host_id)
+            result = stress_button_scripts.execute("check", host)
+            return {
+                "ok": True, "available": result["ok"],
+                "checks": [{"name": "按钮功能检测脚本", "ok": result["ok"], "required": True, "detail": result["output"] or ("检测通过" if result["ok"] else "检测失败")}],
+                "display_checks": [{"name": "按钮功能检测脚本", "ok": result["ok"], "detail": result["output"]}],
+            }
         result = check_host_tools(host_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -221,17 +259,34 @@ def check_host_installed_tools(host_id: str) -> dict[str, Any]:
 def get_install_job(job_id: str) -> dict[str, Any]:
     job = install_manager.get(job_id)
     if not job:
-        raise HTTPException(status_code=404, detail="安装任务不存在")
+        custom = next((item for item in stress_button_scripts.manager.list() if item.get("id") == job_id), None)
+        if not custom:
+            raise HTTPException(status_code=404, detail="安装任务不存在")
+        return custom
     return job.summary()
 
 
 @router.get("/install-jobs")
 def list_install_jobs(host_id: str = "") -> dict[str, Any]:
-    return {"jobs": install_manager.list(host_id)}
+    return {"jobs": install_manager.list(host_id) + stress_button_scripts.manager.list(host_id)}
 
 
 @router.post("/install-jobs/{job_id}/stop")
 def stop_install_job(job_id: str) -> dict[str, Any]:
+    job = install_manager.get(job_id)
+    if not job:
+        try:
+            cancelled = stress_button_scripts.manager.cancel(job_id)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not cancelled:
+            raise HTTPException(status_code=400, detail="当前没有可停止的安装任务")
+        return {"ok": True, "job_id": job_id}
+    if stress_button_scripts.get_config("stop_install")["enabled"]:
+        host = stress_hosts.get_host(job.host_id)
+        result = stress_button_scripts.execute("stop_install", host, {"job_id": job_id})
+        if not result["ok"]:
+            raise HTTPException(status_code=400, detail=f"停止清理脚本失败：{result['output'][-1000:]}")
     if not install_manager.cancel(job_id):
         raise HTTPException(status_code=400, detail="当前没有可停止的安装任务")
     return {"ok": True, "job_id": job_id}
@@ -240,6 +295,104 @@ def stop_install_job(job_id: str) -> dict[str, Any]:
 @router.get("/sources")
 def list_sources() -> dict[str, Any]:
     return {"sources": stress_sources.list_sources()}
+
+
+@router.get("/button-scripts")
+def list_button_scripts() -> dict[str, Any]:
+    return {"configs": stress_button_scripts.list_configs()}
+
+
+@router.put("/button-scripts/{action}")
+def save_button_script(action: str, body: ButtonScriptIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "config": stress_button_scripts.save_config(action, body.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/button-scripts/{action}/reset")
+def reset_button_script(action: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "config": stress_button_scripts.reset_config(action)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/gpu/profiles")
+def list_gpu_profiles() -> dict[str, Any]:
+    return {"profiles": gpu_profiles.list_profiles()}
+
+
+@router.post("/gpu/profiles")
+def create_gpu_profile(body: GpuProfileIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "profile": gpu_profiles.save_profile(body.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/gpu/packages")
+def list_gpu_packages() -> dict[str, Any]:
+    return {"packages": gpu_profiles.list_packages(), "directories": [str(path) for path in gpu_profiles.package_directories()]}
+
+
+@router.post("/gpu/packages/import")
+def import_gpu_package(body: dict[str, str]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "package": gpu_profiles.import_package(body.get("path") or "")}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/gpu/packages/directory")
+def register_gpu_directory(body: dict[str, str]) -> dict[str, Any]:
+    try:
+        return gpu_profiles.register_package_directory(body.get("path") or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/gpu/packages/upload")
+async def upload_gpu_package(file: UploadFile = File(...)) -> dict[str, Any]:
+    try:
+        return {"ok": True, "package": await gpu_profiles.save_uploaded_package(file.filename or "", file)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/gpu/download")
+def download_gpu_package(body: dict[str, str]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job_id": gpu_profiles.manager.download(
+            body.get("profile_id") or "", body.get("component") or "",
+            body.get("system_version") or "generic",
+        )}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hosts/{host_id}/gpu-install")
+def install_host_gpu(host_id: str, body: GpuInstallIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job_id": gpu_profiles.manager.start(
+            host_id, body.profile_id, body.driver_id, body.cuda_id,
+            body.components, reboot_after=body.reboot_after,
+        )}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/gpu/jobs")
+def list_gpu_jobs(host_id: str = "") -> dict[str, Any]:
+    return {"jobs": gpu_profiles.manager.list(host_id)}
+
+
+@router.get("/gpu/jobs/{job_id}")
+def get_gpu_job(job_id: str) -> dict[str, Any]:
+    job = gpu_profiles.manager.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="GPU 任务不存在")
+    return job
 
 
 @router.post("/sources")
@@ -280,6 +433,11 @@ def start_host_task(host_id: str) -> dict[str, Any]:
     host = stress_hosts.get_host(host_id)
     if not host:
         raise HTTPException(status_code=404, detail="主机不存在")
+    if stress_button_scripts.get_config("start")["enabled"]:
+        result = stress_button_scripts.execute("start", host)
+        if not result["ok"]:
+            operation_logs.record("START", f"host:{host_id}", 400, 0, result["output"][-1000:])
+            raise HTTPException(status_code=400, detail=f"启动功能脚本失败：{result['output'][-1000:]}")
     availability = check_host_tools(host_id)
     if not availability.get("available"):
         missing = [item["name"] for item in availability.get("checks", []) if item.get("required", True) and not item.get("ok")]
@@ -314,6 +472,10 @@ def stop_host_task(host_id: str) -> dict[str, Any]:
     run_id = host.get("active_run_id") or ""
     if not run_id:
         raise HTTPException(status_code=400, detail="当前主机没有运行中的任务")
+    if stress_button_scripts.get_config("stop")["enabled"]:
+        result = stress_button_scripts.execute("stop", host, {"run_id": run_id})
+        if not result["ok"]:
+            raise HTTPException(status_code=400, detail=f"停止功能脚本失败：{result['output'][-1000:]}")
     run = runtime_manager.get(run_id)
     if run and run.status in ("pending", "running"):
         runtime_manager.stop(run_id)
@@ -483,6 +645,25 @@ def check_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
 @router.post("/tools/{tool_id}/uninstall")
 def uninstall_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
     try:
+        if stress_button_scripts.get_config("uninstall")["enabled"]:
+            host = stress_hosts.get_host(body.host_id)
+            tool = stress_tools.get_tool(tool_id)
+            result = stress_button_scripts.execute("uninstall", host, {
+                "tool_id": tool_id,
+                "tool": (tool or {}).get("builtin_tool") or (tool or {}).get("name") or "",
+                "paths": tool_installed_path(tool) if tool else "",
+            })
+            if not result["ok"]:
+                raise RuntimeError(f"按钮功能卸载脚本失败：{result['output'][-1000:]}")
+            tools = dict(host.get("tools") or {})
+            for key in ("custom_tool", "custom_path", "installed_path", "custom_command", "installed_at", "button_script_installed_at"):
+                tools.pop(key, None)
+            tools["custom_by_kind"] = {
+                kind: deployed for kind, deployed in (tools.get("custom_by_kind") or {}).items()
+                if (deployed.get("custom_tool") or {}).get("id") != tool_id
+            }
+            stress_hosts.update_status(body.host_id, "connected", "按钮功能卸载脚本执行完成", tools)
+            return {"ok": True, "removed_paths": [tool_installed_path(tool)] if tool else [], "output": result["output"]}
         return uninstall_host_tool(tool_id, body.host_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

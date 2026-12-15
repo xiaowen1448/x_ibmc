@@ -8,6 +8,8 @@ export * from './logPull';
 export * from './support';
 export * from './apiTest';
 export * from './gpu';
+export * from './ipmiClient';
+export * from './dismClient';
 export * from './opengauss';
 export * from './implementation';
 export * from './dhcp';
