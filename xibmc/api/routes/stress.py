@@ -17,7 +17,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 
-from ... import config, gpu_profiles, operation_logs, stress_button_scripts, stress_hosts, stress_sources, stress_tasks, stress_tools
+from ... import config, gpu_profiles, operation_logs, stress_button_scripts, stress_hosts, stress_result_templates, stress_sources, stress_tasks, stress_tools
 from ...stress_runtime import TOOL_LABELS, install_manager, linux_command, manager as runtime_manager, parameter_summary, resolve_host_tools, tool_installed_path
 from ...stress_runtime import check_host_tools, check_tool_availability, cleanup_host_run, disconnect_host, get_host_metrics, login_host, normalize_request, scan_stress_hosts, test_host_connection, uninstall_host_tool
 
@@ -62,6 +62,7 @@ class StressHostIn(BaseModel):
     parameter_id: str = ""
     gpu_install_enabled: bool = False
     gpu_profile_id: str = "nvidia-570-cuda128"
+    result_template_id: str = ""
     disk_options: dict[str, Any] = {}
 
 
@@ -88,6 +89,7 @@ class RuntimeRunIn(BaseModel):
     exe_path: str = ""
     tool: str = "auto"
     disk_options: dict[str, Any] = {}
+    result_template_id: str = ""
 
 
 class StressTaskIn(BaseModel):
@@ -104,6 +106,24 @@ class StressTaskIn(BaseModel):
     tool: str = "auto"
     exe_path: str = ""
     disk_options: dict[str, Any] = {}
+    result_template_id: str = ""
+
+
+class HostStartIn(BaseModel):
+    parameter_id: str = ""
+
+
+class ResultTemplateIn(BaseModel):
+    name: str
+    kind: str
+    format: str = "json"
+    title: str = ""
+    include_metadata: bool = True
+    include_result: bool = False
+    include_logs: bool = True
+    include_raw: bool = False
+    enabled: bool = True
+    fields: list[str] = []
 
 
 class StressSourceIn(BaseModel):
@@ -201,7 +221,7 @@ def update_host(host_id: str, body: StressHostIn) -> dict[str, Any]:
         "name", "host", "port", "username", "os", "system_type", "distro",
         "transport", "note", "kinds", "duration_min", "percent", "workers",
         "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path", "parameter_id",
-        "gpu_install_enabled", "gpu_profile_id", "disk_options",
+        "gpu_install_enabled", "gpu_profile_id", "disk_options", "result_template_id",
     )}
     payload.update(body.model_dump(exclude_unset=True))
     try:
@@ -570,7 +590,7 @@ def disconnect(host_id: str) -> dict[str, Any]:
 
 
 @router.post("/hosts/{host_id}/start")
-def start_host_task(host_id: str) -> dict[str, Any]:
+def start_host_task(host_id: str, body: HostStartIn | None = None) -> dict[str, Any]:
     host = stress_hosts.get_host(host_id)
     if not host:
         raise HTTPException(status_code=404, detail="主机不存在")
@@ -598,11 +618,32 @@ def start_host_task(host_id: str) -> dict[str, Any]:
         "tool": host.get("tool") or "auto",
         "exe_path": host.get("exe_path") or "",
         "disk_options": host.get("disk_options") or {},
+        "result_template_id": host.get("result_template_id") or "",
     }
+    parameter_id = (body or {}).parameter_id or host.get("parameter_id") or ""
+    parameter = stress_tools.get_tool(parameter_id) if parameter_id else None
+    if parameter is None and parameter_id:
+        parameter = next((item for item in stress_tools.TOOL_PRESETS if item.get("id") == parameter_id), None)
+    if parameter:
+        payload.update({
+            "kinds": parameter.get("kinds") or payload["kinds"],
+            "duration_min": int(parameter.get("duration_min") or payload["duration_min"]),
+            "percent": int(parameter.get("percent") or payload["percent"]),
+            "mem_mb": int(parameter.get("mem_mb") or 0),
+            "workers": int(parameter.get("workers") or 0),
+            "cpu_method": parameter.get("cpu_method") or "all",
+            "gpu_index": int(parameter.get("gpu_index") or 0),
+            "tool": parameter.get("id") if stress_tools.get_tool(parameter_id) else parameter.get("tool") or payload["tool"],
+            "disk_options": parameter.get("disk_options") or {},
+            "result_template_id": parameter.get("result_template_id") or "",
+        })
+        if not payload["result_template_id"]:
+            payload["result_template_id"] = (stress_result_templates.default_for_kinds(payload["kinds"]) or {}).get("id") or ""
     try:
         run_id = runtime_manager.start(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "run_id": run_id}
 
 
 @router.post("/hosts/{host_id}/test-connection")
@@ -653,7 +694,7 @@ def host_metrics(host_id: str) -> dict[str, Any]:
 
 
 @router.get("/hosts/{host_id}/export")
-def export_host_result(host_id: str) -> Response:
+def export_host_result(host_id: str, format: str = "") -> Response:
     host = next((item for item in stress_hosts.list_hosts() if item.get("id") == host_id), None)
     if not host:
         raise HTTPException(status_code=404, detail="主机不存在")
@@ -661,15 +702,38 @@ def export_host_result(host_id: str) -> Response:
     run = runtime_manager.get(run_id) if run_id else None
     if not run:
         raise HTTPException(status_code=400, detail="该主机还没有可导出的测试结果")
-    if run.status != "done":
+    report = run.result.get("storage_report") if run.result else None
+    if run.status not in {"done", "stopped"} and not report:
         raise HTTPException(status_code=409, detail=f"压力测试任务尚未完成，当前状态：{run.status}，完成后才能导出结果")
     detail = run.summary()
     detail["logs"] = run.logs
     detail["metrics"] = run.metrics
     detail["params"] = {**run.params.__dict__, "password": ""}
+    template = stress_result_templates.get_template(str(run.payload.get("result_template_id") or "")) or stress_result_templates.default_for_kinds(detail.get("kinds") or [])
+    if format:
+        if format not in {"json", "markdown", "html", "text", "xlsx"}:
+            raise HTTPException(status_code=400, detail="不支持的导出格式")
+        template = {**template, "format": format}
+    if template:
+        media_type, extension, content = stress_result_templates.render_report(run, host, template)
+        safe_name = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", host.get("name") or host_id)
+        filename = f"stress-report-{safe_name}-{run.id}.{extension}"
+        export_dir = config.DATA_DIR / "stress_results"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            (export_dir / filename).write_bytes(content)
+        else:
+            (export_dir / filename).write_text(content, encoding="utf-8")
+        operation_logs.record("EXPORT", f"host:{host_id}", 200, 0, f"测试结果已按模板导出：{filename}")
+        return Response(content=content, media_type=media_type, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+    if report:
+        report = {key: value for key, value in report.items() if key != "raw_fio"}
+        detail["result"] = {"storage_report": report, "error": run.result.get("error", "")}
     payload = {"host": host, "run": detail, "exported_at": time.time()}
+    if report:
+        payload["report"] = report
     safe_name = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", host.get("name") or host_id)
-    filename = f"stress-result-{safe_name}-{run.id}.json"
+    filename = f"storage-report-{safe_name}-{run.id}.json" if report else f"stress-result-{safe_name}-{run.id}.json"
     export_dir = config.DATA_DIR / "stress_results"
     export_dir.mkdir(parents=True, exist_ok=True)
     (export_dir / filename).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -682,18 +746,40 @@ def export_host_result(host_id: str) -> Response:
 
 
 @router.get("/v2/runs/{run_id}/export")
-def export_runtime_result(run_id: str) -> Response:
+def export_runtime_result(run_id: str, format: str = "") -> Response:
     run = runtime_manager.get(run_id)
     if not run:
         raise HTTPException(status_code=404, detail="运行记录不存在")
-    if run.status != "done":
+    report = run.result.get("storage_report") if run.result else None
+    if run.status not in {"done", "stopped"} and not report:
         raise HTTPException(status_code=409, detail=f"压力测试任务尚未完成，当前状态：{run.status}")
     detail = run.summary()
     detail["logs"] = run.logs
     host = stress_hosts.get_host(run.host_id) if run.host_id else None
     detail["params"] = {**run.params.__dict__, "password": ""}
+    template = stress_result_templates.get_template(str(run.payload.get("result_template_id") or "")) or stress_result_templates.default_for_kinds(detail.get("kinds") or [])
+    if format:
+        if format not in {"json", "markdown", "html", "text", "xlsx"}:
+            raise HTTPException(status_code=400, detail="不支持的导出格式")
+        template = {**template, "format": format}
+    if template:
+        media_type, extension, content = stress_result_templates.render_report(run, host, template)
+        filename = f"stress-report-{run_id}.{extension}"
+        export_dir = config.DATA_DIR / "stress_results"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            (export_dir / filename).write_bytes(content)
+        else:
+            (export_dir / filename).write_text(content, encoding="utf-8")
+        operation_logs.record("EXPORT", f"run:{run_id}", 200, 0, f"测试结果已按模板导出：{filename}")
+        return Response(content=content, media_type=media_type, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+    if report:
+        report = {key: value for key, value in report.items() if key != "raw_fio"}
+        detail["result"] = {"storage_report": report, "error": run.result.get("error", "")}
     payload = {"host": host, "run": detail, "exported_at": time.time()}
-    filename = f"stress-result-{run_id}.json"
+    if report:
+        payload["report"] = report
+    filename = f"storage-report-{run_id}.json" if report else f"stress-result-{run_id}.json"
     export_dir = config.DATA_DIR / "stress_results"
     export_dir.mkdir(parents=True, exist_ok=True)
     (export_dir / filename).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -710,6 +796,34 @@ def list_tools() -> dict[str, Any]:
     items = [{"value": key, "label": label, "custom": False} for key, label in TOOL_LABELS.items()]
     items.extend({"value": item["id"], "label": item["name"], "custom": True} for item in stress_tools.list_tools())
     return {"tools": items}
+
+
+@router.get("/result-templates")
+def list_result_templates() -> dict[str, Any]:
+    return {"templates": stress_result_templates.list_templates()}
+
+
+@router.post("/result-templates")
+def create_result_template(payload: ResultTemplateIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "template": stress_result_templates.save_template(payload.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/result-templates/{template_id}")
+def update_result_template(template_id: str, payload: ResultTemplateIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "template": stress_result_templates.save_template(payload.model_dump(), template_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/result-templates/{template_id}")
+def delete_result_template(template_id: str) -> dict[str, Any]:
+    if not stress_result_templates.delete_template(template_id):
+        raise HTTPException(status_code=404, detail="结果模板不存在")
+    return {"ok": True}
 
 
 @router.get("/tool-configs")
@@ -741,7 +855,7 @@ async def _tool_request(request: Request) -> tuple[dict[str, Any], Any, Any]:
         "install_script", "uninstall_script", "install_timeout", "uninstall_timeout",
         "percent", "workers", "cpu_method", "gpu_index", "result_fields",
         "builtin_tool", "source_id", "gpu_profile_id", "kind_commands",
-        "host_id", "disk_options",
+        "host_id", "disk_options", "result_template_id",
     ):
         if key in form:
             payload[key] = form[key]
@@ -963,7 +1077,7 @@ def start_task(task_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="任务不存在")
     payload = {key: task.get(key) for key in (
         "mode", "host_id", "kinds", "duration_min", "percent", "workers",
-        "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path", "disk_options",
+        "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path", "disk_options", "result_template_id",
     )}
     payload["task_id"] = task_id
     try:

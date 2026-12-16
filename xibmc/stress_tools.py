@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import config, storage, stress_sources
+from . import config, storage, storage_test, stress_sources
 
 _KEY = "stress.tools"
 _LOCK = threading.RLock()
@@ -198,6 +198,8 @@ def get_tool_internal(tool_id: str) -> dict[str, Any] | None:
 
 def _public(item: dict[str, Any]) -> dict[str, Any]:
     item = _with_source_profile(item)
+    fields = item.get("result_fields") or []
+    normalized_fields = [value.strip() for value in fields.split(",") if value.strip()] if isinstance(fields, str) else fields
     return {
         "id": item.get("id") or "",
         "name": item.get("name") or "",
@@ -220,11 +222,13 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "kinds": item.get("kinds") or ["x86cpu"],
         "duration_min": int(item.get("duration_min") or 10),
         "percent": int(item.get("percent") or 99),
+        "mem_mb": int(item.get("mem_mb") or 0),
         "workers": int(item.get("workers") or 0),
         "cpu_method": item.get("cpu_method") or "all",
         "gpu_index": int(item.get("gpu_index") or 0),
         "disk_options": item.get("disk_options") or {},
-        "result_fields": item.get("result_fields") or [],
+        "result_template_id": item.get("result_template_id") or "",
+        "result_fields": normalized_fields,
         "builtin_tool": item.get("builtin_tool") or "",
         "source_id": item.get("source_id") or "",
         "gpu_profile_id": item.get("gpu_profile_id") or "",
@@ -237,6 +241,8 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
 def _internal(item: dict[str, Any]) -> dict[str, Any]:
     item = _with_source_profile(item)
     result = dict(item)
+    fields = result.get("result_fields") or []
+    result["result_fields"] = [value.strip() for value in fields.split(",") if value.strip()] if isinstance(fields, str) else fields
     result["source_path"] = str(item.get("source_path") or "")
     result["binary_path"] = str(item.get("binary_path") or "")
     return result
@@ -295,11 +301,13 @@ def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any
             "kinds": kinds,
             "duration_min": int(payload.get("duration_min") or 10),
             "percent": int(payload.get("percent") or 99),
+            "mem_mb": int(payload.get("mem_mb") or 0),
             "workers": int(payload.get("workers") or 0),
             "cpu_method": str(payload.get("cpu_method") or "all"),
             "gpu_index": int(payload.get("gpu_index") or 0),
             "disk_options": dict(payload.get("disk_options") or {}),
-            "result_fields": payload.get("result_fields") or [],
+            "result_template_id": str(payload.get("result_template_id") or ""),
+            "result_fields": [value.strip() for value in str(payload.get("result_fields") or "").split(",") if value.strip()] if isinstance(payload.get("result_fields"), str) else payload.get("result_fields") or [],
             "builtin_tool": str(payload.get("builtin_tool") or ""),
             "source_id": str(payload.get("source_id") or ""),
             "gpu_profile_id": str(payload.get("gpu_profile_id") or ""),
@@ -357,20 +365,10 @@ def update_tool_scripts(tool_id: str, payload: dict[str, Any]) -> dict[str, Any]
 
 def command_for(tool: dict[str, Any], remote_path: str, duration: int, kind: str, params: Any = None) -> str:
     options = getattr(params, "disk_options", {}) or {}
-    if kind == "disk" and options and "fio" in f"{tool.get('name')} {tool.get('source_name')}".lower():
-        filename = shlex.quote(str(options.get("filename") or "/tmp/xibmc-fio-disk.dat"))
-        direct = "--direct=1" if options.get("direct", True) else "--direct=0"
-        size = shlex.quote(str(options.get("size") or "1G"))
-        rw = shlex.quote(str(options.get("rw") or "write"))
-        bs = shlex.quote(str(options.get("bs") or "1M"))
-        ioengine = shlex.quote(str(options.get("ioengine") or "sync"))
-        return (
-            f"{shlex.quote(remote_path)} --name=stress --filename={filename} --size={size} "
-            f"--rw={rw} --bs={bs} "
-            f"--numjobs={int(options.get('numjobs') or 1)} --iodepth={int(options.get('iodepth') or 1)} "
-            f"--ioengine={ioengine} --time_based --runtime={duration} "
-            f"{direct} --group_reporting"
-        )
+    source = stress_sources.get_source(tool.get("source_id") or "") if tool.get("source_id") else None
+    tool_text = f"{tool.get('name')} {tool.get('source_name')} {(source or {}).get('name')} {tool.get('command')}".lower()
+    if kind == "disk" and options and "fio" in tool_text:
+        return storage_test.build_fio_command(remote_path, duration, options)
     command = (tool.get("kind_commands") or {}).get(kind) or tool["command"]
     return command.format(
         tool=remote_path,

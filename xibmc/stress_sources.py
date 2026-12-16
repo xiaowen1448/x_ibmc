@@ -67,7 +67,7 @@ def infer_source_profile(name: str) -> dict[str, Any]:
             "dependencies": "gcc, make, python3",
             "build_command": "sed -i 's/\\r$//' {source}/configure {source}/FIO-VERSION-GEN && cd {source} && bash ./configure && make -j$(nproc) && cp {source}/fio {tool}",
             "kind_commands": {
-                "disk": "{tool} --name=stress --filename=/tmp/xibmc-fio-{kind}.dat --size=1G --rw=write --bs=1M --ioengine=sync --time_based --runtime={duration} --group_reporting",
+                "disk": "{tool} --name=stress --filename=/root/xibmc-fio-{kind}.dat --size=1G --rw=write --bs=1M --ioengine=sync --time_based --runtime={duration} --group_reporting",
             },
             "result_fields": ["exit_code", "output"],
         }

@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Alert, Button, Card, Modal, Popconfirm, Space, Spin, Table, Tabs, Tag, message } from 'ant-design-vue';
+import { Alert, Button, Card, Modal, Popconfirm, Select, Space, Spin, Table, Tabs, Tag, message } from 'ant-design-vue';
 
 import { usePolling } from '#/composables/usePolling';
 
@@ -12,6 +12,7 @@ import {
   exportStressRuntimeResultApi,
   getGpuJobApi,
   getStressRuntimeRunApi,
+  getStressInstallJobApi,
   getTaskApi,
   listGpuJobsApi,
   listOperationLogsApi,
@@ -45,6 +46,7 @@ interface ExecutionRow {
 }
 
 const activeTab = ref('stress');
+const exportFormat = ref<'html' | 'xlsx'>('xlsx');
 const loading = ref(false);
 const hosts = ref<StressHost[]>([]);
 const runs = ref<StressRuntimeRun[]>([]);
@@ -56,6 +58,8 @@ const detailOpen = ref(false);
 const detailLoading = ref(false);
 const detailTitle = ref('');
 const detailData = ref<any>(null);
+const detailKind = ref<'gpu' | 'install' | 'platform' | 'run' | ''>('');
+const detailId = ref('');
 
 const statusMeta: Record<string, { label: string; color: string }> = {
   pending: { label: '等待中', color: 'processing' },
@@ -66,13 +70,21 @@ const statusMeta: Record<string, { label: string; color: string }> = {
   stopped: { label: '已停止', color: 'warning' },
   paused: { label: '已暂停', color: 'warning' },
 };
+const kindLabels: Record<string, string> = {
+  cpu: 'CPU测试',
+  x86cpu: 'x86 CPU测试',
+  armcpu: 'ARM CPU测试',
+  memory: '内存测试',
+  gpu: 'GPU测试',
+  disk: '存储测试',
+};
 
 const executionRows = computed<ExecutionRow[]>(() => {
   const hostName = (id: string) => hosts.value.find((item) => item.id === id)?.name || id || '本机';
   const runRows: ExecutionRow[] = runs.value.filter((run) => run.host_id).map((run) => ({
     id: run.id,
     kind: 'run',
-    name: `${hostName(run.host_id)} · ${(run.kinds ?? []).join(' + ')}`,
+    name: `${hostName(run.host_id)} · ${(run.kinds ?? []).map((kind) => kindLabels[kind] || kind).join(' + ')}`,
     target: run.hostname || run.host || hostName(run.host_id),
     status: run.status,
     startedAt: run.started_at,
@@ -165,6 +177,8 @@ async function load() {
 
 async function showExecution(row: ExecutionRow) {
   detailTitle.value = row.name;
+  detailKind.value = row.kind;
+  detailId.value = row.id;
   detailOpen.value = true;
   detailLoading.value = true;
   detailData.value = { ...row, logs: row.logs };
@@ -175,6 +189,9 @@ async function showExecution(row: ExecutionRow) {
     } else if (row.kind === 'gpu') {
       const job = await getGpuJobApi(row.id);
       detailData.value = { ...row, ...job };
+    } else if (row.kind === 'install') {
+      const job = await getStressInstallJobApi(row.id);
+      detailData.value = { ...row, ...job };
     }
   } finally {
     detailLoading.value = false;
@@ -183,12 +200,34 @@ async function showExecution(row: ExecutionRow) {
 
 async function showPlatformTask(task: TaskItem) {
   detailTitle.value = `平台任务 · ${task.id}`;
+  detailKind.value = 'platform';
+  detailId.value = task.id;
   detailOpen.value = true;
   detailLoading.value = true;
   try {
     detailData.value = await getTaskApi(task.id);
   } finally {
     detailLoading.value = false;
+  }
+}
+
+async function refreshDetail() {
+  if (!detailOpen.value || !detailId.value || detailLoading.value) return;
+  try {
+    if (detailKind.value === 'run') {
+      const run = await getStressRuntimeRunApi(detailId.value);
+      detailData.value = { ...detailData.value, ...run, logs: run.logs ?? [] };
+    } else if (detailKind.value === 'gpu') {
+      const job = await getGpuJobApi(detailId.value);
+      detailData.value = { ...detailData.value, ...job };
+    } else if (detailKind.value === 'install') {
+      const job = await getStressInstallJobApi(detailId.value);
+      detailData.value = { ...detailData.value, ...job };
+    } else if (detailKind.value === 'platform') {
+      detailData.value = await getTaskApi(detailId.value);
+    }
+  } catch {
+    /* 轮询失败保留上次内容 */
   }
 }
 
@@ -205,11 +244,12 @@ async function removeGpuJob(row: ExecutionRow) {
 }
 
 usePolling(load, { interval: 3000 });
+usePolling(refreshDetail, { interval: 1000, enabled: detailOpen });
 load();
 </script>
 
 <template>
-  <Page description="平台统一执行日志：汇总压力测试任务、平台任务和全局操作审计。" title="执行日志">
+  <Page description="平台统一任务和日志：汇总压力测试任务、平台任务和全局操作审计。" title="任务和日志">
     <template #extra>
       <Button :loading="loading" @click="load">刷新</Button>
     </template>
@@ -217,6 +257,9 @@ load();
     <Tabs v-model:active-key="activeTab">
       <Tabs.TabPane key="stress" tab="压力测试任务">
         <Card size="small" :title="`执行任务（${executionRows.length}）`">
+          <template #extra>
+            <Select v-model:value="exportFormat" :options="[{ label: 'Excel 报表', value: 'xlsx' }, { label: 'HTML 网页', value: 'html' }]" class="!w-36" size="small" />
+          </template>
           <Table :columns="executionColumns" :data-source="executionRows" :loading="loading" row-key="id" size="small" :pagination="{ pageSize: 20 }">
             <template #bodyCell="{ column, record }">
               <template v-if="column.dataIndex === 'status'">
@@ -227,7 +270,7 @@ load();
                 <Space :size="4">
                   <Button size="small" type="link" @click="showExecution(record as ExecutionRow)">查看</Button>
                   <Button v-if="record.kind === 'run' && ['pending', 'running'].includes(record.status)" size="small" type="link" @click="stopRun(record as ExecutionRow)">停止</Button>
-                  <Button v-if="record.kind === 'run' && record.status === 'done'" size="small" type="link" @click="exportStressRuntimeResultApi(record.id)">导出结果</Button>
+                  <Button v-if="record.kind === 'run' && ['done', 'stopped'].includes(record.status)" size="small" type="link" @click="exportStressRuntimeResultApi(record.id, exportFormat)">导出结果</Button>
                   <Popconfirm v-if="record.kind === 'gpu'" title="确认删除该任务？" @confirm="removeGpuJob(record as ExecutionRow)"><Button danger size="small" type="link">删除</Button></Popconfirm>
                 </Space>
               </template>
@@ -265,7 +308,54 @@ load();
     <Modal v-model:open="detailOpen" :title="detailTitle" width="960px" :footer="null">
       <Spin :spinning="detailLoading">
         <Alert v-if="detailData?.error" class="mb-3" type="error" show-icon :message="detailData.error" />
-        <pre class="max-h-[65vh] min-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]">{{ JSON.stringify(detailData, null, 2) }}</pre>
+        <template v-if="Array.isArray(detailData?.logs)">
+          <Card v-if="detailData.storage_report" size="small" class="mb-3" title="存储性能测试报告">
+            <div class="grid grid-cols-2 gap-2 text-xs md:grid-cols-4">
+              <div>设备型号：{{ detailData.storage_report.device.model }}</div>
+              <div>序列号：{{ detailData.storage_report.device.serial }}</div>
+              <div>文件系统：{{ detailData.storage_report.device.filesystem }}</div>
+              <div>内核版本：{{ detailData.storage_report.device.kernel_version }}</div>
+              <div>fio 版本：{{ detailData.storage_report.device.fio_version }}</div>
+              <div>读写模式：{{ detailData.storage_report.parameters.rw }}</div>
+              <div>块大小：{{ detailData.storage_report.parameters.bs }}</div>
+              <div>iodepth：{{ detailData.storage_report.parameters.iodepth }}</div>
+              <div>numjobs：{{ detailData.storage_report.parameters.numjobs }}</div>
+              <div>模式：{{ detailData.storage_report.parameters.direct_mode }}</div>
+              <div>测试时长：{{ detailData.storage_report.parameters.duration_sec }} 秒</div>
+              <div>预热时间：{{ detailData.storage_report.parameters.warmup_sec }} 秒</div>
+              <div>带宽：{{ detailData.storage_report.results.bandwidth_mib_s }} MiB/s</div>
+              <div>IOPS：{{ detailData.storage_report.results.iops }}</div>
+              <div>读速度：{{ detailData.storage_report.results.read_bandwidth_mib_s ?? 0 }} MiB/s</div>
+              <div>写速度：{{ detailData.storage_report.results.write_bandwidth_mib_s ?? 0 }} MiB/s</div>
+              <div>读 IOPS：{{ detailData.storage_report.results.read_iops ?? 0 }}</div>
+              <div>写 IOPS：{{ detailData.storage_report.results.write_iops ?? 0 }}</div>
+              <div>读数据量：{{ detailData.storage_report.results.read_total_gib ?? 0 }} GiB</div>
+              <div>写数据量：{{ detailData.storage_report.results.write_total_gib ?? 0 }} GiB</div>
+              <div>读平均延迟：{{ detailData.storage_report.results.read_avg_latency_ms ?? 0 }} ms</div>
+              <div>写平均延迟：{{ detailData.storage_report.results.write_avg_latency_ms ?? 0 }} ms</div>
+              <div>读 P99：{{ detailData.storage_report.results.read_p99_latency_ms ?? 0 }} ms</div>
+              <div>写 P99：{{ detailData.storage_report.results.write_p99_latency_ms ?? 0 }} ms</div>
+              <div>平均延迟：{{ detailData.storage_report.results.avg_latency_ms }} ms</div>
+              <div>P99 延迟：{{ detailData.storage_report.results.p99_latency_ms }} ms</div>
+              <div>P99.9 延迟：{{ detailData.storage_report.results.p999_latency_ms }} ms</div>
+              <div>错误数：{{ detailData.storage_report.results.errors }}</div>
+              <div>CPU 使用率：{{ detailData.storage_report.results.cpu_percent }}%</div>
+              <div>设备利用率：{{ detailData.storage_report.results.device_utilization_percent == null ? '未获取' : `${detailData.storage_report.results.device_utilization_percent}%` }}</div>
+            </div>
+            <div v-if="detailData.storage_report.as_ssd?.enabled" class="mt-3 border-t pt-3">
+              <div class="mb-2 font-medium">AS SSD Benchmark 测试</div>
+              <Table :data-source="detailData.storage_report.as_ssd.tests" row-key="name" size="small" :pagination="false" :columns="[{ title: '测试项目', dataIndex: 'label' }, { title: 'MB/s', dataIndex: 'bandwidth_mib_s' }, { title: 'IOPS', dataIndex: 'iops' }, { title: '访问时间 (ms)', dataIndex: 'avg_latency_ms' }]" />
+            </div>
+          </Card>
+          <div class="mb-3 grid grid-cols-2 gap-2 rounded bg-gray-50 p-3 text-xs dark:bg-gray-900">
+            <div>状态：<strong>{{ statusMeta[detailData.status]?.label || detailData.status || '-' }}</strong></div>
+            <div>开始时间：{{ formatTime(detailData.startedAt || detailData.started_at) }}</div>
+            <div class="col-span-2 break-all">执行命令：{{ detailData.command || '安装 / 管理任务' }}</div>
+          </div>
+          <div class="mb-2 font-medium">执行过程日志</div>
+          <pre class="max-h-[65vh] min-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]"><span v-for="(line, index) in detailData.logs" :key="index" class="block whitespace-pre-wrap">{{ line }}</span><span v-if="!detailData.logs.length" class="text-gray-500">暂无执行日志</span></pre>
+        </template>
+        <pre v-else class="max-h-[65vh] min-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]">{{ JSON.stringify(detailData, null, 2) }}</pre>
       </Spin>
     </Modal>
   </Page>

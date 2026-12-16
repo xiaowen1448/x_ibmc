@@ -18,7 +18,7 @@
     "supportEntry": "案例录入",
     "servers": "IBMC配置",
     "stress": "压力测试",
-    "execution": "执行日志",
+    "execution": "任务和日志",
     "users": "用户管理"
   }
 }

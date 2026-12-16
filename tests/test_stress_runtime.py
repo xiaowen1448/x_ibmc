@@ -935,6 +935,9 @@ def test_host_metrics_returns_remote_resources(client, monkeypatch):
         def close(self):
             pass
 
+        def put_text(self, remote, content):
+            pass
+
         def run(self, command, timeout=0):
             if command.startswith("python3 /tmp/xibmc-stress-tools/stress_metrics.py"):
                 return Result(json.dumps({
@@ -1492,12 +1495,13 @@ def test_storage_preview_and_export_include_parameters(client, monkeypatch):
     })
     assert response.status_code == 200
     assert response.json()["parameter_summary"]["disk"]["size"] == "4G"
-    run = SimpleNamespace(status="done", host_id="", logs=[], summary=lambda: {"id": "run-fio", "status": "done"}, params=SimpleNamespace(password="secret"))
+    run = SimpleNamespace(status="done", host_id="", logs=[], result={}, payload={}, kinds=["disk"], summary=lambda: {"id": "run-fio", "status": "done", "kinds": ["disk"]}, params=SimpleNamespace(password="secret"))
     monkeypatch.setattr(stress_route.runtime_manager, "get", lambda run_id: run if run_id == "run-fio" else None)
-    exported = client.get("/api/stress/v2/runs/run-fio/export")
+    exported = client.get("/api/stress/v2/runs/run-fio/export?format=html")
     assert exported.status_code == 200
-    assert exported.json()["run"]["id"] == "run-fio"
-    assert exported.json()["run"]["params"]["password"] == ""
+    assert exported.headers["content-type"].startswith("text/html")
+    assert "run-fio" in exported.text
+    assert "secret" not in exported.text
 
 
 def test_gpu_burn_requires_cuda_toolkit_before_upload(temp_db, tmp_path, monkeypatch):
@@ -1756,3 +1760,24 @@ def test_resolve_host_tools_matches_checked_kinds(monkeypatch):
     monkeypatch.setattr(stress_tools, "get_tool", lambda tool_id: None)
     resolved = stress_runtime.resolve_host_tools({"tool": "auto", "kinds": ["x86cpu", "memory", "gpu"]})
     assert [item["id"] for item in resolved] == ["cpu", "mem", "gpu"]
+
+
+def test_start_host_uses_latest_managed_parameter(client, monkeypatch):
+    from xibmc.api.routes import stress as stress_route
+
+    host = client.post("/api/stress/hosts", json={
+        "name": "node", "host": "192.0.2.69", "username": "root", "password": "pw",
+    }).json()["host"]
+    monkeypatch.setattr(stress_route, "check_host_tools", lambda host_id: {"available": True, "checks": []})
+    captured = {}
+
+    def fake_start(payload):
+        captured.update(payload)
+        return "run-parameter"
+
+    monkeypatch.setattr(stress_route.runtime_manager, "start", fake_start)
+    response = client.post(f"/api/stress/hosts/{host['id']}/start", json={"parameter_id": "memory-stress-ng-99"})
+    assert response.status_code == 200
+    assert captured["kinds"] == ["memory"]
+    assert captured["tool"] == "memory-stress-ng"
+    assert captured["duration_min"] == 10

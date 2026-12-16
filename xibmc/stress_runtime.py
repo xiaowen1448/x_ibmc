@@ -17,13 +17,14 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import operation_logs, storage, stress_hosts, stress_sources, stress_tasks, stress_tools
+from . import operation_logs, storage, storage_test, stress_hosts, stress_sources, stress_tasks, stress_tools
 from .stress import StressParams, _run_local_cpu, _run_local_gpu, _run_local_memory
 from .stress_workers import GPU_WORKER, METRICS_WORKER, STRESS_WORKER
 
 CPU_KINDS = ("cpu", "x86cpu", "armcpu")
 VALID_KINDS = (*CPU_KINDS, "memory", "disk", "gpu")
 TOOL_LABELS = {"auto": "自动选择", "stress-ng": "stress-ng", "memory-stress-ng": "stress-ng（内存）", "memory-stress-ng-floor": "stress-ng（内存保留 6GB）", "gpu_burn": "gpu_burn", "cuda-driver": "CUDA Driver API", "musa-stress": "MUSA / MTT S3000"}
+_LAST_DISK_IO: tuple[float, int, int] | None = None
 
 
 def tool_binary_name(tool: dict[str, Any]) -> str:
@@ -125,9 +126,20 @@ def parameter_summary(params: StressParams, payload: dict[str, Any] | None = Non
 
 
 def local_metrics() -> dict[str, Any]:
+    global _LAST_DISK_IO
     try:
         import psutil
         memory = psutil.virtual_memory()
+        disk = psutil.disk_io_counters()
+        now = time.time()
+        read_bytes = int(disk.read_bytes) if disk else 0
+        write_bytes = int(disk.write_bytes) if disk else 0
+        read_speed = write_speed = 0.0
+        if _LAST_DISK_IO:
+            elapsed = max(0.001, now - _LAST_DISK_IO[0])
+            read_speed = max(0, (read_bytes - _LAST_DISK_IO[1]) / elapsed)
+            write_speed = max(0, (write_bytes - _LAST_DISK_IO[2]) / elapsed)
+        _LAST_DISK_IO = (now, read_bytes, write_bytes)
         result = {
             "timestamp": time.time(),
             "cpu_percent": psutil.cpu_percent(interval=0.1),
@@ -135,6 +147,8 @@ def local_metrics() -> dict[str, Any]:
             "memory_used_bytes": memory.used,
             "memory_available_bytes": memory.available,
             "gpus": [],
+            "disk_read_bytes_sec": round(read_speed, 2),
+            "disk_write_bytes_sec": round(write_speed, 2),
         }
         gpus: list[dict[str, Any]] = []
         nvidia = shutil.which("nvidia-smi")
@@ -158,7 +172,7 @@ def local_metrics() -> dict[str, Any]:
         result["gpus"] = gpus
         return result
     except Exception:
-        return {"timestamp": time.time(), "cpu_percent": 0, "memory_total_bytes": 0, "memory_used_bytes": 0, "memory_available_bytes": 0, "gpus": []}
+        return {"timestamp": time.time(), "cpu_percent": 0, "memory_total_bytes": 0, "memory_used_bytes": 0, "memory_available_bytes": 0, "gpus": [], "disk_read_bytes_sec": 0, "disk_write_bytes_sec": 0}
 
 
 def _remote_metrics(transport: Any) -> dict[str, Any]:
@@ -387,9 +401,8 @@ def get_host_metrics(host_id: str) -> dict[str, Any]:
     transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=30)
     transport.connect()
     try:
-        if transport.run("test -f /tmp/xibmc-stress-tools/stress_metrics.py", timeout=15).exit_code != 0:
-            transport.run("mkdir -p /tmp/xibmc-stress-tools", timeout=30)
-            transport.put_text("/tmp/xibmc-stress-tools/stress_metrics.py", METRICS_WORKER)
+        transport.run("mkdir -p /tmp/xibmc-stress-tools", timeout=30)
+        transport.put_text("/tmp/xibmc-stress-tools/stress_metrics.py", METRICS_WORKER)
         return _remote_metrics(transport)
     finally:
         transport.close()
@@ -699,7 +712,11 @@ class RuntimeManager:
                 })
         except Exception as exc:
             run.status = "failed"
-            run.result = {"error": str(exc)}
+            if run.result.get("storage_report"):
+                run.result["error"] = str(exc)
+                run.result.setdefault("kinds", {})
+            else:
+                run.result = {"error": str(exc)}
             self._log(run, f"执行失败：{exc}")
         finally:
             run.finished_at = time.time()
@@ -757,6 +774,9 @@ class RuntimeManager:
         for thread in threads: thread.join()
         sampler_stop.set()
         run.result = {"kinds": results, "errors": errors}
+        disk_report = (results.get("disk") or {}).get("storage_report")
+        if disk_report:
+            run.result["storage_report"] = disk_report
         if errors:
             raise RuntimeError("；".join(errors))
 
@@ -798,7 +818,9 @@ class RuntimeManager:
                     process.wait(timeout=5)
                 except Exception:
                     process.kill()
-        return {"exit_code": process.returncode, "output": "\n".join(output)[-8000:], "options": options}
+        result = {"exit_code": process.returncode, "output": "\n".join(output)[-8000:], "options": options}
+        result["storage_report"] = storage_test.parse_report(result["output"], options, storage_test.collect_metadata(None, binary), run.params.duration_min * 60)
+        return result
 
     def _run_local_gpu_driver(self, run: RuntimeRun) -> dict[str, Any]:
         libraries = glob.glob("/usr/local/corex-*/lib64/libcuda.so.1")
@@ -870,7 +892,11 @@ class RuntimeManager:
                     process.wait(timeout=5)
                 except Exception:
                     process.kill()
-        return {"exit_code": process.returncode, "output": "\n".join(output)[-8000:], "tool": tool["name"]}
+        result = {"exit_code": process.returncode, "output": "\n".join(output)[-8000:], "tool": tool["name"]}
+        if kind == "disk":
+            metadata = storage_test.collect_metadata(None, binary)
+            result["storage_report"] = storage_test.parse_report(result["output"], run.params.disk_options, metadata, run.params.duration_min * 60)
+        return result
 
     def _deploy_custom_tool(self, transport: Any, tool: dict[str, Any], log: Any = None, on_step: Any = None) -> dict[str, Any]:
         def emit(text: str) -> None:
@@ -1072,7 +1098,7 @@ class RuntimeManager:
 
         transport = SshTransport(run.params.host, run.params.port or 22, run.params.username, run.params.password, timeout=30)
         transport.connect()
-        base = f"/tmp/xibmc-stress-{run.id}"
+        base = f"/root/.xibmc-stress-{run.id}"
         processes: list[int] = []
         try:
             host_record = stress_hosts.get_host(run.host_id) if run.host_id else None
@@ -1166,8 +1192,11 @@ class RuntimeManager:
                     text = result.stdout or ""
                     previous = offsets[kind]
                     if len(text) > previous:
-                        for line in text[previous:].splitlines():
-                            if line.strip(): self._log(run, f"[{kind}] {line}")
+                        if kind == "disk" and text.lstrip().startswith("{"):
+                            self._log(run, "[disk] fio 测试完成，正在生成存储性能报告")
+                        else:
+                            for line in text[previous:].splitlines():
+                                if line.strip(): self._log(run, f"[{kind}] {line}")
                         offsets[kind] = len(text)
                 run.stop_event.wait(0.1)
             if run.stop_event.is_set():
@@ -1178,11 +1207,26 @@ class RuntimeManager:
                     self._log(run, "远程压力测试进程已终止")
                     processes.clear()
             results = {}
+            storage_reports = {}
             for kind in kinds:
                 rc = transport.run(f"cat {base}/{kind}.rc 2>/dev/null", timeout=15).stdout.strip()
-                log = transport.run(f"tail -n 80 {base}/{kind}.log 2>/dev/null", timeout=15).stdout
+                log = transport.run(f"cat {base}/{kind}.log 2>/dev/null", timeout=30).stdout if kind == "disk" else transport.run(f"tail -n 80 {base}/{kind}.log 2>/dev/null", timeout=15).stdout
+                if kind == "disk":
+                    filename = str((run.params.disk_options or {}).get("filename") or "")
+                    metadata = storage_test.collect_device_metadata(transport, filename or "/root/xibmc-fio-disk.dat")
+                    storage_reports[kind] = storage_test.parse_report(log, run.params.disk_options, metadata, run.params.duration_min * 60)
+                    if filename:
+                        transport.run(f"rm -f -- {shlex.quote(filename)}", timeout=30)
                 results[kind] = {"exit_code": int(rc) if rc.isdigit() else -1, "log_tail": log[-8000:]}
+                if kind in storage_reports:
+                    results[kind]["storage_report"] = storage_reports[kind]
+                if not rc.isdigit():
+                    detail = log[-1000:].strip() or "未获取到进程退出码，请检查运行目录空间和远端进程状态"
+                    results[kind]["error"] = detail
+                    self._log(run, f"[{kind}] {detail}")
             run.result = {"kinds": results, "tools": tools}
+            if storage_reports:
+                run.result["storage_report"] = next(iter(storage_reports.values()))
             if any(item["exit_code"] != 0 for item in results.values()) and not run.stop_event.is_set():
                 raise RuntimeError("至少一个压力测试进程返回非零退出码")
         finally:

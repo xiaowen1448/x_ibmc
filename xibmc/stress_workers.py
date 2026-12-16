@@ -89,6 +89,16 @@ def read_cpu():
         values = [int(x) for x in f.readline().split()[1:9]]
     return values
 
+def read_disk():
+    read_sectors = write_sectors = 0
+    with open('/proc/diskstats') as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) >= 10:
+                read_sectors += int(parts[5])
+                write_sectors += int(parts[9])
+    return read_sectors * 512, write_sectors * 512
+
 first = read_cpu()
 first_idle = first[3] + first[4]
 time.sleep(0.15)
@@ -100,6 +110,12 @@ with open('/proc/meminfo') as f:
     for line in f:
         key, value = line.split(':', 1)
         mem[key] = int(value.split()[0]) * 1024
+disk_first = read_disk()
+time.sleep(0.2)
+disk_second = read_disk()
+disk_elapsed = 0.2
+disk_read_speed = max(0, (disk_second[0] - disk_first[0]) / disk_elapsed)
+disk_write_speed = max(0, (disk_second[1] - disk_first[1]) / disk_elapsed)
 gpus = []
 nvidia = shutil.which('nvidia-smi')
 if nvidia:
@@ -121,7 +137,8 @@ if not gpus and shutil.which('ixsmi'):
         pass
 print(json.dumps({'timestamp': time.time(), 'cpu_percent': cpu,
     'memory_total_bytes': mem.get('MemTotal', 0), 'memory_used_bytes': mem.get('MemTotal', 0) - mem.get('MemAvailable', 0),
-    'memory_available_bytes': mem.get('MemAvailable', 0), 'gpus': gpus}))
+    'memory_available_bytes': mem.get('MemAvailable', 0), 'gpus': gpus,
+    'disk_read_bytes_sec': round(disk_read_speed, 2), 'disk_write_bytes_sec': round(disk_write_speed, 2)}))
 '''
 
 STRESS_WORKER = r'''#!/usr/bin/env python3

@@ -16,6 +16,40 @@ export interface StressDiskOptions {
   iodepth?: number;
   ioengine?: string;
   direct?: boolean;
+  warmup_sec?: number;
+  rwmixread?: number;
+  verify?: boolean;
+  verify_fatal?: boolean;
+  continue_on_error?: boolean;
+  fsync?: boolean;
+  end_fsync?: boolean;
+  rate_iops?: number;
+  log_avg_msec?: number;
+  time_based?: boolean;
+  group_reporting?: boolean;
+  rate_mib_s?: number;
+  thinktime_us?: number;
+  nice?: number;
+  cpumask?: string;
+  numa_membind?: string;
+  clat_percentiles?: boolean;
+  repeat?: number;
+  unlink?: boolean;
+  overwrite?: boolean;
+  sparse?: boolean;
+  fallocate?: boolean;
+  write_barrier?: boolean;
+  iodepth_batch?: number;
+  iodepth_batch_complete?: number;
+  randseed?: number;
+  offset?: string;
+  area_unit?: string;
+  benchmark_mode?: 'custom' | 'as_ssd';
+  as_ssd_duration_sec?: number;
+  as_ssd_size?: string;
+  as_ssd_tests?: string[];
+  as_ssd_test_configs?: Record<string, { label: string; bs: string; numjobs: number; iodepth: number; duration_sec: number }>;
+  result_metrics?: string[];
 }
 
 export interface StressRunSummary {
@@ -67,6 +101,7 @@ export interface StressHost {
   exe_path: string;
   parameter_id: string;
   disk_options?: StressDiskOptions;
+  result_template_id?: string;
   gpu_install_enabled?: boolean;
   gpu_profile_id?: string;
 }
@@ -86,6 +121,7 @@ export interface StressRuntimePayload {
   exe_path?: string;
   tool?: string;
   disk_options?: StressDiskOptions;
+  result_template_id?: string;
 }
 
 export interface StressMetric {
@@ -94,6 +130,8 @@ export interface StressMetric {
   memory_total_bytes: number;
   memory_used_bytes: number;
   memory_available_bytes: number;
+  disk_read_bytes_sec?: number;
+  disk_write_bytes_sec?: number;
   gpus: {
     index: number;
     utilization: number;
@@ -109,6 +147,7 @@ export interface StressRuntimeRun extends StressRunSummary {
   kinds: StressKind[];
   metrics: StressMetric[];
   log_count: number;
+  logs?: string[];
   tool: string;
   parameter_summary?: Record<string, any>;
   stop_requested_at?: number;
@@ -160,6 +199,7 @@ export interface StressTool {
   kinds: StressKind[];
   duration_min: number;
   percent: number;
+  mem_mb: number;
   workers: number;
   cpu_method: string;
   gpu_index: number;
@@ -169,6 +209,7 @@ export interface StressTool {
   gpu_profile_id: string;
   host_id: string;
   disk_options?: StressDiskOptions;
+  result_template_id?: string;
 }
 
 export interface StressSource {
@@ -240,6 +281,7 @@ export interface StressToolPreset {
   tool: string;
   duration_min: number;
   percent: number;
+  mem_mb?: number;
   workers?: number;
   cpu_method?: string;
   gpu_index?: number;
@@ -252,6 +294,35 @@ export interface StressToolPreset {
   source_log: string;
   gpu_profile_id?: string;
   disk_options?: StressDiskOptions;
+  result_template_id?: string;
+}
+
+export interface StressResultTemplate {
+  id: string;
+  name: string;
+  kind: 'cpu' | 'memory' | 'gpu' | 'disk';
+  format: 'json' | 'markdown' | 'html' | 'text' | 'xlsx';
+  title: string;
+  include_metadata: boolean;
+  include_result: boolean;
+  include_logs: boolean;
+  include_raw: boolean;
+  enabled: boolean;
+  fields: string[];
+}
+
+export async function listStressResultTemplatesApi(): Promise<{ templates: StressResultTemplate[] }> {
+  return requestClient.get('/stress/result-templates');
+}
+
+export async function saveStressResultTemplateApi(data: Omit<StressResultTemplate, 'id'>, templateId = ''): Promise<{ template: StressResultTemplate }> {
+  return templateId
+    ? requestClient.put(`/stress/result-templates/${encodeURIComponent(templateId)}`, data)
+    : requestClient.post('/stress/result-templates', data);
+}
+
+export async function deleteStressResultTemplateApi(templateId: string): Promise<any> {
+  return requestClient.delete(`/stress/result-templates/${encodeURIComponent(templateId)}`);
 }
 
 export async function listStressHostsApi(): Promise<{ hosts: StressHost[] }> {
@@ -515,8 +586,8 @@ export async function testStressHostConnectionApi(hostId: string): Promise<any> 
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/test-connection`, undefined, { timeout: 60_000 });
 }
 
-export async function startStressHostTaskApi(hostId: string): Promise<{ ok: boolean; run_id: string }> {
-  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/start`);
+export async function startStressHostTaskApi(hostId: string, data?: { parameter_id?: string }): Promise<{ ok: boolean; run_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/start`, data ?? {});
 }
 
 export async function stopStressHostTaskApi(hostId: string): Promise<{ ok: boolean; run_id: string }> {
@@ -631,11 +702,11 @@ export async function uninstallStressToolApi(toolId: string, hostId: string): Pr
 }
 
 export async function exportStressHostResultApi(hostId: string): Promise<void> {
-  await downloadFile(`/stress/hosts/${encodeURIComponent(hostId)}/export`, { filename: `stress-result-${hostId}.json` });
+  await downloadFile(`/stress/hosts/${encodeURIComponent(hostId)}/export`);
 }
 
-export async function exportStressRuntimeResultApi(runId: string): Promise<void> {
-  await downloadFile(`/stress/v2/runs/${encodeURIComponent(runId)}/export`, { filename: `stress-result-${runId}.json` });
+export async function exportStressRuntimeResultApi(runId: string, format?: 'json' | 'markdown' | 'html' | 'text' | 'xlsx'): Promise<void> {
+  await downloadFile(`/stress/v2/runs/${encodeURIComponent(runId)}/export`, { params: format ? { format } : undefined });
 }
 
 export async function previewStressRuntimeApi(payload: StressRuntimePayload): Promise<{

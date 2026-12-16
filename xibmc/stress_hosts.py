@@ -26,6 +26,8 @@ _TASK_FIELDS = {
     "parameter_id": "",
     "gpu_install_enabled": False,
     "gpu_profile_id": "nvidia-570-cuda128",
+    "disk_options": {},
+    "result_template_id": "",
 }
 
 

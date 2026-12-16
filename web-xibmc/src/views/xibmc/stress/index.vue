@@ -31,7 +31,6 @@ import {
   deleteStressHostApi,
   disconnectStressHostApi,
   testStressHostConnectionApi,
-  exportStressHostResultApi,
   exportStressRuntimeResultApi,
   getStressRuntimeRunApi,
   getStressHostCredentialApi,
@@ -75,6 +74,7 @@ import {
 } from '#/api';
 
 import StressTools from './tools.vue';
+import StressResultTemplates from './result-templates.vue';
 import ButtonFunctionConfig from './button-function-config.vue';
 import SourceManager from './source-manager.vue';
 import BulkHostModal from './bulk-host-modal.vue';
@@ -165,6 +165,7 @@ const exePath = ref('');
 const selectedParameterId = ref('');
 const gpuProfileId = ref('');
 const gpuInstallEnabled = ref(false);
+const resultTemplateId = ref('');
 
 const bulkHostOpen = ref(false);
 
@@ -188,7 +189,7 @@ const logDetailPre = ref<HTMLElement | null>(null);
 const paramsOpen = ref(false);
 const monitorOpen = ref(false);
 const hostMetric = ref<StressMetric | null>(null);
-const monitorTab = ref<'cpu' | 'memory' | 'gpu'>('cpu');
+const monitorTab = ref<'cpu' | 'memory' | 'gpu' | 'disk'>('cpu');
 const diskOptions = ref<Record<string, any>>({});
 const monitorRequestPending = ref(false);
 
@@ -196,6 +197,8 @@ const selectedHost = computed(() => hosts.value.find((item) => item.id === selec
 const isLocal = computed(() => selectedHostId.value === 'local');
 const running = computed(() => ['pending', 'running'].includes(currentRun.value?.status ?? ''));
 const monitorMetric = computed(() => hostMetric.value ?? currentRun.value?.metrics?.at(-1) ?? null);
+const monitorParameter = computed(() => toolPresets.value.find((item) => item.id === (currentRun.value?.tool || selectedHost.value.parameter_id || selectedParameterId.value)));
+const monitorKinds = computed<StressKind[]>(() => currentRun.value?.kinds ?? monitorParameter.value?.kinds ?? selectedHost.value.kinds ?? []);
 function gpuJobTarget(job: GpuJob) {
   if (job.kind !== 'download') return job.profile?.name || job.filename || '';
   const component = job.components?.length === 1 ? job.components[0] : '';
@@ -321,6 +324,10 @@ const monitorPrimaryPercent = computed(() => {
   const gpus = monitorMetric.value?.gpus ?? [];
   return gpus.length ? Number((gpus.reduce((total, gpu) => total + Number(gpu.utilization || 0), 0) / gpus.length).toFixed(1)) : 0;
 });
+const monitorDiskRead = computed(() => Number(monitorMetric.value?.disk_read_bytes_sec ?? 0) / 1024 / 1024);
+const monitorDiskWrite = computed(() => Number(monitorMetric.value?.disk_write_bytes_sec ?? 0) / 1024 / 1024);
+const monitorPrimaryText = computed(() => monitorTab.value === 'disk' ? `${monitorDiskRead.value.toFixed(1)} / ${monitorDiskWrite.value.toFixed(1)} MB/s` : `${monitorPrimaryPercent.value}%`);
+const monitorProgressPercent = computed(() => monitorTab.value === 'disk' ? Math.min(100, Math.round((monitorDiskRead.value + monitorDiskWrite.value) / 2)) : monitorPrimaryPercent.value);
 const monitorResourceRows = computed(() => {
   const metric = monitorMetric.value;
   if (!metric) return [];
@@ -329,6 +336,9 @@ const monitorResourceRows = computed(() => {
   }
   if (monitorTab.value === 'memory') {
     return [{ key: 'memory', name: '物理内存', utilization: memoryPercent.value, usage: `${formatBytes(metric.memory_used_bytes)} / ${formatBytes(metric.memory_total_bytes)}`, temperature: '-' }];
+  }
+  if (monitorTab.value === 'disk') {
+    return [{ key: 'disk-read', name: '磁盘读取', utilization: `${monitorDiskRead.value.toFixed(1)} MB/s`, usage: '-', temperature: '-' }, { key: 'disk-write', name: '磁盘写入', utilization: `${monitorDiskWrite.value.toFixed(1)} MB/s`, usage: '-', temperature: '-' }];
   }
   return (metric.gpus ?? []).map((gpu) => ({
     key: `gpu-${gpu.index}`,
@@ -457,9 +467,14 @@ function sourceLinksFor(hostKinds: StressKind[], toolId: string) {
 }
 
 function hostSourceSummary(host: StressHost) {
-  const links = sourceLinksFor(host.kinds ?? [], host.tool ?? '');
+  const links = sourceLinksFor(hostTestKinds(host), host.tool ?? '');
   const names = links.map((item) => item.sourceName);
   return names.length ? names.join('、') : '未关联源码';
+}
+
+function hostTestKinds(host: StressHost): StressKind[] {
+  const parameter = toolPresets.value.find((item) => item.id === host.parameter_id);
+  return parameter?.kinds ?? host.kinds ?? [];
 }
 
 function hostParameterSummary(host: StressHost) {
@@ -491,7 +506,7 @@ function hostParameterTools(host: StressHost) {
   const selected = toolConfigs.value.find((item) => item.id === host.tool);
   const candidates = selected
     ? [selected]
-    : toolConfigs.value.filter((item) => item.source_id && item.kinds.some((kind) => (host.kinds ?? []).includes(kind)));
+    : toolConfigs.value.filter((item) => item.source_id && item.kinds.some((kind) => hostTestKinds(host).includes(kind)));
   const groups = new Map<string, { key: string; label: string; sourceId: string; toolIds: string[]; installed: boolean }>();
   for (const tool of candidates) {
     const sourceId = tool.source_id || tool.builtin_tool || tool.id;
@@ -518,7 +533,7 @@ function hostNeedsGpuEnvironment(host: StressHost) {
   const selected = toolConfigs.value.find((item) => item.id === host.tool);
   const candidates = selected
     ? [selected]
-    : toolConfigs.value.filter((item) => item.source_id && item.kinds.some((kind) => (host.kinds ?? []).includes(kind)));
+    : toolConfigs.value.filter((item) => item.source_id && item.kinds.some((kind) => hostTestKinds(host).includes(kind)));
   return candidates.some((tool) => {
     const source = stressSources.value.find((item) => item.id === tool.source_id);
     return tool.kinds.includes('gpu') && Boolean(tool.gpu_profile_id || /cuda/i.test(`${tool.dependencies || ''} ${source?.dependencies || ''}`));
@@ -539,6 +554,7 @@ function runtimePayload() {
     exe_path: exePath.value,
     tool: tool.value,
     disk_options: diskOptions.value,
+    result_template_id: resultTemplateId.value,
   };
 }
 
@@ -648,6 +664,7 @@ async function loadTools() {
       tool: item.id,
       duration_min: item.duration_min,
       percent: item.percent,
+      mem_mb: item.mem_mb,
       workers: item.workers,
       cpu_method: item.cpu_method,
       gpu_index: item.gpu_index,
@@ -660,6 +677,7 @@ async function loadTools() {
       source_log: '',
       gpu_profile_id: item.gpu_profile_id,
       disk_options: item.disk_options,
+      result_template_id: item.result_template_id,
     }));
     toolPresets.value = [...(presets.presets ?? []), ...customPresets];
   } catch {
@@ -824,15 +842,6 @@ async function recordUiOperation(action: string, host: StressHost, message: stri
   }
 }
 
-async function exportHostResult(host: StressHost) {
-  try {
-    await exportStressHostResultApi(host.id);
-    await recordUiOperation('export-result', host, '测试结果已导出');
-  } catch (error: any) {
-    await recordUiOperation('export-result', host, error?.message ?? '测试结果导出失败', 500);
-  }
-}
-
 async function exportRunResult(runId: string) {
   try {
     await exportStressRuntimeResultApi(runId);
@@ -859,14 +868,16 @@ async function fillParameters(host: StressHost) {
   selectedParameterId.value = host.parameter_id || toolPresets.value.find((item) => item.tool === host.tool)?.id || '';
   const parameter = toolPresets.value.find((item) => item.id === selectedParameterId.value);
   diskOptions.value = { ...(parameter?.disk_options ?? host.disk_options ?? {}) };
-  kinds.value = [...(host.kinds ?? ['x86cpu', 'memory', 'gpu'])];
-  durationMin.value = host.duration_min ?? 10;
-  percent.value = host.percent ?? 99;
-  workers.value = host.workers ?? 0;
-  cpuMethod.value = host.cpu_method ?? 'all';
+  resultTemplateId.value = parameter?.result_template_id ?? host.result_template_id ?? '';
+  kinds.value = [...(parameter?.kinds ?? host.kinds ?? ['x86cpu', 'memory', 'gpu'])];
+  durationMin.value = parameter?.duration_min ?? host.duration_min ?? 10;
+  percent.value = parameter?.percent ?? host.percent ?? 99;
+  memMb.value = parameter?.mem_mb ?? host.mem_mb ?? 0;
+  workers.value = parameter?.workers ?? host.workers ?? 0;
+  cpuMethod.value = parameter?.cpu_method ?? host.cpu_method ?? 'all';
   memMb.value = host.mem_mb ?? 0;
-  gpuIndex.value = host.gpu_index ?? 0;
-  tool.value = host.tool ?? 'auto';
+  gpuIndex.value = parameter?.gpu_index ?? host.gpu_index ?? 0;
+  tool.value = parameter?.tool ?? host.tool ?? 'auto';
   exePath.value = host.exe_path ?? '';
   gpuProfileId.value = host.gpu_profile_id ?? '';
   gpuInstallEnabled.value = Boolean(host.gpu_install_enabled);
@@ -890,9 +901,11 @@ async function fillParameters(host: StressHost) {
 function applyToolPreset(preset: StressToolPreset) {
   selectedParameterId.value = preset.id;
   diskOptions.value = { ...(preset.disk_options ?? {}) };
+  resultTemplateId.value = preset.result_template_id ?? '';
   kinds.value = [...preset.kinds];
   durationMin.value = preset.duration_min;
   percent.value = preset.percent;
+  memMb.value = preset.mem_mb ?? 0;
   workers.value = preset.workers ?? 0;
   cpuMethod.value = preset.cpu_method ?? 'all';
   gpuIndex.value = preset.gpu_index ?? 0;
@@ -909,9 +922,11 @@ function selectParameterPreset(parameterId: string) {
   if (!preset) return;
   selectedParameterId.value = preset.id;
   diskOptions.value = { ...(preset.disk_options ?? {}) };
+  resultTemplateId.value = preset.result_template_id ?? '';
   kinds.value = [...preset.kinds];
   durationMin.value = preset.duration_min;
   percent.value = preset.percent;
+  memMb.value = preset.mem_mb ?? 0;
   workers.value = preset.workers ?? 0;
   cpuMethod.value = preset.cpu_method ?? 'all';
   gpuIndex.value = preset.gpu_index ?? 0;
@@ -1023,6 +1038,9 @@ watch(gpuJobs, async () => {
 }, { deep: true });
 
 async function startSelected() {
+  if (!isLocal.value && selectedHost.value.parameter_id && selectedHost.value.parameter_id !== selectedParameterId.value) {
+    selectParameterPreset(selectedHost.value.parameter_id);
+  }
   if (isLocal.value && !kinds.value.length) {
     message.warning('请至少选择一种测试类型');
     return;
@@ -1032,13 +1050,13 @@ async function startSelected() {
   try {
     const result = isLocal.value
       ? await startStressRuntimeApi(runtimePayload())
-      : await startStressHostTaskApi(selectedHostId.value);
+      : await startStressHostTaskApi(selectedHostId.value, { parameter_id: selectedParameterId.value || selectedHost.value.parameter_id });
     currentRun.value = null;
     message.success(`压力测试已启动：${result.run_id}`);
     await refreshRun(result.run_id);
     await loadHosts();
     await loadRuntimeRuns();
-    activeTab.value = 'logs';
+    activeTab.value = 'hosts';
   } finally {
     starting.value = false;
   }
@@ -1080,6 +1098,9 @@ async function stopInstallForHost(host: StressHost) {
 async function openHostMonitor(host: StressHost = selectedHost.value) {
   await recordUiOperation('open-monitor', host, '打开实时监控');
   selectedHostId.value = host.id;
+  const parameter = toolPresets.value.find((item) => item.id === host.parameter_id);
+  const firstKind = parameter?.kinds?.[0] ?? host.kinds?.[0];
+  monitorTab.value = firstKind === 'disk' ? 'disk' : firstKind === 'memory' ? 'memory' : firstKind === 'gpu' ? 'gpu' : 'cpu';
   if (host.id === 'local') {
     message.warning('请选择远程测试主机');
     return;
@@ -1130,6 +1151,7 @@ onMounted(async () => {
     <Tabs v-model:active-key="activeTab" class="mb-3">
       <Tabs.TabPane key="hosts" tab="测试主机" />
       <Tabs.TabPane key="tools" tab="压力测试参数" />
+      <Tabs.TabPane key="result-templates" tab="测试结果模板" />
       <Tabs.TabPane key="tool-configs" tab="功能配置" />
       <Tabs.TabPane key="gpu" tab="GPU 驱动 / CUDA" />
       <Tabs.TabPane key="sources" tab="测试源码" />
@@ -1192,7 +1214,6 @@ onMounted(async () => {
               <Button size="small" type="link" @click="openHostMonitor(record as StressHost)">实时监控</Button>
               <Button :disabled="record.task_status === '运行中' || record.task_status === '安装工具中'" :loading="starting && selectedHostId === record.id" size="small" type="link" @click="selectedHostId = record.id; startSelected()">启动任务</Button>
               <Button :disabled="record.task_status !== '运行中'" danger size="small" type="link" @click="selectedHostId = record.id; stopSelected()">停止任务</Button>
-              <Button :disabled="record.task_status === '运行中'" size="small" type="link" @click="exportHostResult(record as StressHost)">导出测试结果</Button>
               <template v-if="record.id !== 'local'">
                 <Button v-if="record.connection_status !== 'connected'" size="small" type="link" @click="login(record as StressHost)">登录</Button>
                 <Button v-else size="small" type="link" @click="disconnect(record as StressHost)">登出</Button>
@@ -1210,6 +1231,7 @@ onMounted(async () => {
     </template>
 
     <StressTools v-else-if="activeTab === 'tools'" :host-id="selectedHostId" :host-kinds="selectedHost.kinds" @apply="applyToolPreset" />
+    <StressResultTemplates v-else-if="activeTab === 'result-templates'" />
     <ButtonFunctionConfig v-else-if="activeTab === 'tool-configs'" />
     <Card v-else-if="activeTab === 'sources'" size="small" title="测试源码">
       <SourceManager :sources="stressSources" @refresh="loadTools" />
@@ -1225,7 +1247,7 @@ onMounted(async () => {
           <template v-else-if="column.dataIndex === 'duration'">{{ formatDuration(record.startedAt, record.finishedAt) }}</template>
           <template v-else-if="column.dataIndex === 'action'">
             <Button size="small" type="link" @click="viewExecutionTask(record as ExecutionLogTask)">查看</Button>
-            <Button v-if="record.kind === 'run' && record.status === 'done'" size="small" type="link" @click="exportRunResult(record.id)">导出结果</Button>
+            <Button v-if="record.kind === 'run' && ['done', 'stopped'].includes(record.status)" size="small" type="link" @click="exportRunResult(record.id)">导出结果</Button>
             <Popconfirm v-if="record.deletable" title="删除任务并清理对应安装包和临时文件？" @confirm="deleteExecutionTask(record as ExecutionLogTask)"><Button danger size="small" type="link">删除</Button></Popconfirm>
           </template>
         </template>
@@ -1283,16 +1305,17 @@ onMounted(async () => {
           {{ monitorMetric ? `更新于 ${new Date(monitorMetric.timestamp * 1000).toLocaleTimeString('zh-CN', { hour12: false })}` : '数据异步采集更新中…' }}
         </div>
         <Tabs v-model:active-key="monitorTab">
-          <Tabs.TabPane key="cpu" tab="CPU利用率" />
-          <Tabs.TabPane key="memory" tab="内存利用率" />
-          <Tabs.TabPane key="gpu" tab="GPU利用率" />
+          <Tabs.TabPane v-if="monitorKinds.some((kind) => ['cpu', 'x86cpu', 'armcpu'].includes(kind))" key="cpu" tab="CPU利用率" />
+          <Tabs.TabPane v-if="monitorKinds.includes('memory')" key="memory" tab="内存利用率" />
+          <Tabs.TabPane v-if="monitorKinds.includes('gpu')" key="gpu" tab="GPU利用率" />
+          <Tabs.TabPane v-if="monitorKinds.includes('disk')" key="disk" tab="磁盘IO" />
         </Tabs>
         <div class="my-4 rounded bg-gray-50 p-4 dark:bg-gray-900">
           <div class="mb-2 flex items-center justify-between text-sm">
-            <span>{{ monitorTab === 'cpu' ? 'CPU 实时利用率' : monitorTab === 'memory' ? '内存实时利用率' : 'GPU 平均利用率' }}</span>
-            <span class="font-semibold">{{ monitorPrimaryPercent }}%</span>
+            <span>{{ monitorTab === 'disk' ? '磁盘读取 / 写入速率' : monitorTab === 'cpu' ? 'CPU 实时利用率' : monitorTab === 'memory' ? '内存实时利用率' : 'GPU 平均利用率' }}</span>
+            <span class="font-semibold">{{ monitorPrimaryText }}</span>
           </div>
-          <Progress :percent="monitorPrimaryPercent" :stroke-color="monitorTab === 'cpu' ? '#1677ff' : monitorTab === 'memory' ? '#52c41a' : '#722ed1'" />
+          <Progress :percent="monitorProgressPercent" :stroke-color="monitorTab === 'cpu' ? '#1677ff' : monitorTab === 'memory' ? '#52c41a' : monitorTab === 'disk' ? '#fa8c16' : '#722ed1'" />
         </div>
         <Table
           class="mt-3"
