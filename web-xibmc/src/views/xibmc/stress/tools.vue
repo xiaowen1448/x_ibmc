@@ -9,6 +9,7 @@ import {
   InputNumber,
   Modal,
   Progress,
+  Radio,
   Select,
   Table,
   Tag,
@@ -33,6 +34,7 @@ import {
   type StressHost,
   type StressKind,
   type StressInstallJob,
+  type StressDiskOptions,
   type GpuProfile,
 } from '#/api';
 
@@ -70,6 +72,7 @@ interface ToolRow {
   source_id?: string;
   gpu_profile_id?: string;
   host_id?: string;
+  disk_options?: StressDiskOptions;
   sample_result?: Record<string, any>;
 }
 
@@ -109,6 +112,7 @@ const form = ref({
   sourceId: '',
   gpuProfileId: '',
   hostId: '',
+  diskOptions: { filename: '/tmp/xibmc-fio-disk.dat', size: '1G', rw: 'write', bs: '1M', numjobs: 1, iodepth: 1, ioengine: 'sync', direct: true } as StressDiskOptions,
 });
 
 const systemOptions = [
@@ -213,6 +217,7 @@ async function load() {
       uninstall_timeout: 300, result_fields: item.result_fields, builtin_tool: item.tool,
       sample_result: item.sample_result,
       gpu_profile_id: '',
+      disk_options: {},
     }));
     const customRows: ToolRow[] = (customResult.tools ?? []).map((item) => ({
       id: item.id, builtin: false, name: item.name, kinds: item.kinds,
@@ -250,6 +255,7 @@ function resetForm() {
     buildCommand: '', installScript: '', uninstallScript: '', installTimeout: 1800,
     uninstallTimeout: 300, resultFields: '', builtinTool: '', sourceId: '', gpuProfileId: '', kindCommands: {},
     hostId: '',
+    diskOptions: { filename: '/tmp/xibmc-fio-disk.dat', size: '1G', rw: 'write', bs: '1M', numjobs: 1, iodepth: 1, ioengine: 'sync', direct: true },
   };
 }
 
@@ -285,6 +291,7 @@ function edit(row: ToolRow) {
     sourceId: row.source_id ?? '',
     gpuProfileId: row.gpu_profile_id ?? '',
     hostId: row.host_id ?? '',
+    diskOptions: { filename: '/tmp/xibmc-fio-disk.dat', size: '1G', rw: 'write', bs: '1M', numjobs: 1, iodepth: 1, ioengine: 'sync', direct: true, ...(row.disk_options ?? {}) },
   };
   if (form.value.hostId) selectHost(form.value.hostId);
   modalOpen.value = true;
@@ -358,6 +365,7 @@ async function save() {
       source_id: form.value.sourceId,
       gpu_profile_id: isGpuBurnSource.value ? form.value.gpuProfileId : '',
       host_id: form.value.hostId,
+      disk_options: form.value.diskOptions,
     };
     const result = editingId.value && !isBuiltinEdit.value
       ? await updateStressToolApi(editingId.value, payload)
@@ -383,6 +391,7 @@ async function save() {
         gpu_index: savedTool.gpu_index,
         tool: savedTool.id,
         parameter_id: savedTool.id,
+        disk_options: savedTool.disk_options,
         gpu_install_enabled: Boolean(savedTool.gpu_profile_id),
         gpu_profile_id: savedTool.gpu_profile_id || '',
       });
@@ -424,6 +433,7 @@ function apply(row: ToolRow) {
     result_fields: row.result_fields,
     sample_result: row.sample_result ?? {},
     source_log: '',
+    disk_options: row.disk_options,
     gpu_profile_id: row.gpu_profile_id,
   });
 }
@@ -505,6 +515,18 @@ onMounted(load);
           <Form.Item label="GPU 序号（0=全部）"><InputNumber v-model:value="form.gpuIndex" :min="0" :max="64" class="!w-full" /></Form.Item>
           <Form.Item label="硬件种类"><Select v-model:value="form.hardwareTypes" mode="multiple" :disabled="isGpuBurnSource && Boolean(form.gpuProfileId)" :options="formHardwareOptions" /></Form.Item>
         </div>
+        <Card v-if="form.kinds.includes('disk')" class="mb-3" size="small" title="存储测试参数">
+          <div class="grid grid-cols-2 gap-3">
+            <Form.Item label="测试文件路径"><Input v-model:value="form.diskOptions.filename" placeholder="/tmp/xibmc-fio-disk.dat" /></Form.Item>
+            <Form.Item label="测试文件大小"><Input v-model:value="form.diskOptions.size" placeholder="1G" /></Form.Item>
+            <Form.Item label="读写模式"><Select v-model:value="form.diskOptions.rw" :options="['write', 'read', 'randwrite', 'randread', 'readwrite', 'randrw'].map((value) => ({ label: value, value }))" /></Form.Item>
+            <Form.Item label="块大小"><Input v-model:value="form.diskOptions.bs" placeholder="1M" /></Form.Item>
+            <Form.Item label="并发任务数"><InputNumber v-model:value="form.diskOptions.numjobs" :min="1" :max="256" class="!w-full" /></Form.Item>
+            <Form.Item label="IO 深度"><InputNumber v-model:value="form.diskOptions.iodepth" :min="1" :max="1024" class="!w-full" /></Form.Item>
+            <Form.Item label="IO 引擎"><Select v-model:value="form.diskOptions.ioengine" :options="['sync', 'libaio', 'io_uring', 'psync'].map((value) => ({ label: value, value }))" /></Form.Item>
+            <Form.Item label="直写磁盘（绕过缓存）"><Radio.Group v-model:value="form.diskOptions.direct"><Radio :value="true">是</Radio><Radio :value="false">否</Radio></Radio.Group></Form.Item>
+          </div>
+        </Card>
         <Card class="mb-3" size="small" title="关联测试主机">
           <Form.Item label="选择测试主机">
             <Select v-model:value="form.hostId" :options="[{ label: '不关联测试主机', value: '' }, ...hosts.filter((item) => item.id !== 'local').map((item) => ({ label: item.name, value: item.id }))]" @change="(value: any) => selectHost(String(value || ''))" />

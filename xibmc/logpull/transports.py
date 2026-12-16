@@ -153,7 +153,7 @@ class SshTransport(Transport):
                 username=self.username or None, password=self.password or None,
                 key_filename=self.key_path or None,
                 timeout=self.timeout, banner_timeout=self.timeout,
-                auth_timeout=self.timeout, allow_agent=False, look_for_keys=False,
+                auth_timeout=self.timeout, allow_agent=not bool(self.password), look_for_keys=not bool(self.password),
             )
         except Exception as exc:  # noqa: BLE001 - 统一转成可展示的错误
             raise TransportError(f"SSH 连接失败 {self.host}:{self.port}："

@@ -1,4 +1,4 @@
-import { requestClient } from '#/api/request';
+import { requestClient, silentRequestClient } from '#/api/request';
 
 export interface OsConfigRecord {
   id: string;
@@ -13,6 +13,15 @@ export interface OsConfigRecord {
   created_at: number;
   duration_sec: number;
   template?: Record<string, any>;
+  status?: 'connected' | 'collected' | 'failed';
+  collection_config?: Partial<OsTemplateConfig>;
+  ipmi_client?: { installed: boolean; binary: string; version: string; checked_at: number; ibmc?: { present: boolean; version: string } | null };
+  has_password?: boolean;
+  template_id?: string;
+  template_name?: string;
+  ipmi_enabled?: boolean;
+  json_path?: string;
+  saved_at?: number;
 }
 
 export interface OsConfigTemplate {
@@ -24,6 +33,32 @@ export interface OsConfigTemplate {
   hardware_summary: Record<string, any>;
   created_at: number;
   temporary: boolean;
+  collection_config?: Partial<OsTemplateConfig>;
+  is_default?: boolean;
+  json_path?: string;
+}
+
+export interface OsTemplateConfig {
+  system: boolean;
+  ip_address: boolean;
+  analysis: boolean;
+  disk: boolean;
+  partitions: boolean;
+  cpu: boolean;
+  memory: boolean;
+  network: boolean;
+  gpu: boolean;
+  users: boolean;
+  ipmi_version: boolean;
+  ibmc: boolean;
+  ibmc_supported: boolean;
+}
+
+export interface OsTemplateField {
+  key: keyof OsTemplateConfig;
+  label: string;
+  description: string;
+  default: boolean;
 }
 
 export async function listOsConfigRecordsApi(): Promise<{ records: OsConfigRecord[] }> {
@@ -34,16 +69,36 @@ export async function scanOsConfigHostsApi(data: { targets: { mode: 'cidr' | 'ra
   return requestClient.post('/os-config/scan', data, { timeout: 120_000 });
 }
 
-export async function collectOsConfigApi(data: { name: string; host: string; port: number; username: string; password: string; use_ipmi: boolean }): Promise<{ record: OsConfigRecord }> {
+export async function collectOsConfigApi(data: { name: string; host: string; port: number; username: string; password: string; use_ipmi: boolean; collection_config?: Partial<OsTemplateConfig>; record_id?: string }): Promise<{ record: OsConfigRecord }> {
   return requestClient.post('/os-config/collect', data, { timeout: 900_000 });
+}
+
+export async function connectOsConfigHostApi(data: { name: string; host: string; port: number; username: string; password: string }): Promise<{ record: OsConfigRecord }> {
+  return silentRequestClient.post('/os-config/connect', data, { timeout: 60_000 });
 }
 
 export async function installOsIpmiApi(data: { host: string; port: number; username: string; password: string }): Promise<{ ok: boolean; binary: string; version: string }> {
   return requestClient.post('/os-config/install-ipmi', data, { timeout: 900_000 });
 }
 
+export async function manageOsIpmiApi(action: 'check' | 'install' | 'uninstall', data: { record_id: string; password: string }): Promise<{ ok: boolean; installed: boolean; binary: string; version: string; checked_at: number; ibmc?: { present: boolean; version: string } | null }> {
+  return requestClient.post(`/os-config/ipmi/${action}`, data, { timeout: 900_000 });
+}
+
 export async function getOsConfigRecordApi(recordId: string): Promise<{ record: OsConfigRecord }> {
   return requestClient.get(`/os-config/records/${encodeURIComponent(recordId)}`);
+}
+
+export async function getOsConfigRecordCredentialApi(recordId: string): Promise<{ username: string; password: string }> {
+  return requestClient.get(`/os-config/records/${encodeURIComponent(recordId)}/credential`);
+}
+
+export async function saveDefaultOsConfigTemplateApi(data: { name: string; collection_config: Partial<OsTemplateConfig> }): Promise<{ template: OsConfigTemplate }> {
+  return requestClient.post('/os-config/templates/default', data);
+}
+
+export async function updateOsConfigRecordApi(recordId: string, data: Record<string, any>): Promise<{ record: OsConfigRecord }> {
+  return requestClient.put(`/os-config/records/${encodeURIComponent(recordId)}`, data);
 }
 
 export async function deleteOsConfigRecordApi(recordId: string): Promise<any> {
@@ -58,10 +113,22 @@ export async function saveOsConfigTemplateApi(recordId: string, name: string): P
   return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/template`, { name });
 }
 
-export async function updateOsConfigTemplateApi(templateId: string, name: string): Promise<any> {
-  return requestClient.put(`/os-config/templates/${encodeURIComponent(templateId)}`, { name });
+export async function updateOsConfigTemplateApi(templateId: string, data: { name: string; collection_config?: Partial<OsTemplateConfig> }): Promise<any> {
+  return requestClient.put(`/os-config/templates/${encodeURIComponent(templateId)}`, data);
 }
 
 export async function deleteOsConfigTemplateApi(templateId: string): Promise<any> {
   return requestClient.delete(`/os-config/templates/${encodeURIComponent(templateId)}`);
+}
+
+export async function getOsConfigTemplateConfigApi(): Promise<{ config: OsTemplateConfig; fields: OsTemplateField[] }> {
+  return requestClient.get('/os-config/template-config');
+}
+
+export async function saveOsConfigTemplateConfigApi(config: OsTemplateConfig): Promise<{ config: OsTemplateConfig }> {
+  return requestClient.put('/os-config/template-config', config);
+}
+
+export async function previewOsConfigTemplateApi(config: OsTemplateConfig, name: string): Promise<{ preview: Record<string, any> }> {
+  return requestClient.post('/os-config/template-preview', { config, name });
 }

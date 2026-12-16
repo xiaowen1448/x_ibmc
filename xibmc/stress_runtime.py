@@ -118,7 +118,7 @@ def parameter_summary(params: StressParams, payload: dict[str, Any] | None = Non
         "x86cpu": {"percent": params.cpu_percent, "workers": params.workers or "auto", "method": params.cpu_method, "tool": "stress-ng"},
         "armcpu": {"percent": params.cpu_percent, "workers": params.workers or "auto", "method": params.cpu_method, "tool": "stress-ng"},
         "memory": {"percent": params.mem_percent, "size_mb": params.mem_mb or "auto", "tool": "stress-ng"},
-        "disk": {"percent": params.mem_percent, "size": "1 GiB", "tool": "stress-ng"},
+        "disk": {**(params.disk_options or (payload or {}).get("disk_options") or {}), "tool": (payload or {}).get("tool") or "stress-ng"},
         "gpu": {"memory_percent": params.mem_percent, "index": params.gpu_index or "all", "tool": tool, "exe_path": params.exe_path or "auto"},
     }
     return {key: value for key, value in summary.items() if key in kinds or key in ("duration_sec", "kinds")}
@@ -728,6 +728,8 @@ class RuntimeManager:
                     results[kind] = _run_local_cpu(run.params, run)  # type: ignore[arg-type]
                 elif kind == "memory":
                     results[kind] = _run_local_memory(run.params, run)  # type: ignore[arg-type]
+                elif kind == "disk":
+                    results[kind] = self._run_local_disk(run)
                 else:
                     if effective_tool != "gpu_burn" and not run.params.exe_path:
                         results[kind] = self._run_local_gpu_driver(run)
@@ -757,6 +759,46 @@ class RuntimeManager:
         run.result = {"kinds": results, "errors": errors}
         if errors:
             raise RuntimeError("；".join(errors))
+
+    def _run_local_disk(self, run: RuntimeRun) -> dict[str, Any]:
+        options = run.params.disk_options
+        custom = stress_tools.get_tool_internal(run.payload.get("tool") or "")
+        if custom:
+            binary = custom.get("binary_path") or ""
+            if not binary or not os.path.isfile(binary):
+                raise RuntimeError(f"工具 {custom['name']} 未上传编译好的二进制，无法在本机执行")
+            return self._run_local_custom(run, "disk", custom)
+        binary = run.params.exe_path or shutil.which("fio") or shutil.which("stress-ng") or ""
+        if not binary:
+            raise RuntimeError("本机未找到 fio 或 stress-ng，请先安装存储测试工具")
+        if "fio" in os.path.basename(binary).lower():
+            command = stress_tools.command_for({"name": "fio"}, binary, run.params.duration_min * 60, "disk", run.params)
+        else:
+            command = f"{shlex.quote(binary)} --hdd 1 --hdd-bytes 1G --timeout {run.params.duration_min * 60}s --metrics-brief"
+        self._log(run, f"启动 DISK 工具：{command}")
+        process = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        output: list[str] = []
+        try:
+            while True:
+                line = process.stdout.readline() if process.stdout else ""
+                if not line:
+                    if process.poll() is not None:
+                        break
+                    time.sleep(0.1)
+                    continue
+                output.append(line.rstrip())
+                self._log(run, line.rstrip())
+                if run.stop_event.is_set():
+                    process.terminate()
+                    break
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except Exception:
+                    process.kill()
+        return {"exit_code": process.returncode, "output": "\n".join(output)[-8000:], "options": options}
 
     def _run_local_gpu_driver(self, run: RuntimeRun) -> dict[str, Any]:
         libraries = glob.glob("/usr/local/corex-*/lib64/libcuda.so.1")

@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from xibmc import os_config, storage
@@ -8,15 +10,45 @@ def test_scan_expands_and_probes(tmp_path, monkeypatch):
     storage.init_db()
 
     class FakeSocket:
+        def __init__(self, banner=b"SSH-2.0-OpenSSH_9.0"):
+            self.banner = banner
+
         def __enter__(self):
             return self
 
         def __exit__(self, *args):
             return False
 
+        def settimeout(self, timeout):
+            pass
+
+        def recv(self, size):
+            return self.banner
+
     monkeypatch.setattr(os_config.socket, "create_connection", lambda *args, **kwargs: FakeSocket())
     result = os_config.scan_hosts([{"mode": "range", "start": "192.0.2.1", "end": "192.0.2.2"}], 22, 0.1)
     assert [item["host"] for item in result] == ["192.0.2.1", "192.0.2.2"]
+
+
+def test_scan_rejects_open_non_ssh_ports(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-scan.db")
+    storage.init_db()
+
+    class FakeSocket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def settimeout(self, timeout):
+            pass
+
+        def recv(self, size):
+            return b"HTTP/1.1 200 OK\r\n"
+
+    monkeypatch.setattr(os_config.socket, "create_connection", lambda *args, **kwargs: FakeSocket())
+    assert os_config.scan_hosts([{"mode": "cidr", "cidr": "192.0.2.1"}], 22, 0.1) == []
 
 
 def test_collect_creates_record_and_temporary_template(tmp_path, monkeypatch):
@@ -52,14 +84,19 @@ def test_collect_creates_record_and_temporary_template(tmp_path, monkeypatch):
             pass
 
     monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
-    monkeypatch.setattr(os_config, "collect_ipmi", lambda transport, log=None: {"binary": "/usr/sbin/ipmitool", "sections": {"fru": {"ok": True, "output": "FRU data"}}})
+    monkeypatch.setattr(os_config, "collect_ipmi", lambda transport, log=None, full=True: {"binary": "/usr/sbin/ipmitool", "sections": {"fru": {"ok": True, "output": "FRU data"}}})
     record = os_config.collect_record({"host": "192.0.2.10", "username": "root", "password": "secret", "use_ipmi": True})
     assert record["system"]["os_name"] == "Ubuntu"
     assert record["template"]["temporary"] is True
     assert "secret" not in str(record)
+    assert os_config.update_record(record["id"], {"name": "renamed-host"})["name"] == "renamed-host"
     assert os_config.get_record(record["id"])["host"] == "192.0.2.10"
-    assert os_config.list_templates()[0]["record_id"] == record["id"]
+    assert any(item["record_id"] == record["id"] for item in os_config.list_templates())
     template = os_config.update_template(record["template"]["id"], " renamed template ")
+    assert template["name"] == "renamed template"
+    template = os_config.update_template(template["id"], collection_config={"cpu": False, "gpu": True})
+    assert template["collection_config"]["cpu"] is False
+    assert template["collection_config"]["gpu"] is True
     assert template["name"] == "renamed template"
     _, filename, content = os_config.export_template(template["id"], "json")
     assert filename.endswith(".json") and "Ubuntu" in content
@@ -93,3 +130,223 @@ def test_ipmi_injection_requires_connection_and_returns_binary(tmp_path, monkeyp
     assert connected == [True]
     assert result["ok"] is True
     assert result["binary"] == "/usr/sbin/ipmitool"
+
+
+def test_connect_only_logs_in_then_collect_updates_same_record(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-connect.db")
+    storage.init_db()
+    commands = []
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def run(self, command, timeout):
+            commands.append(command)
+            return SimpleNamespace(exit_code=0, stdout='PRETTY_NAME="Ubuntu 22.04 LTS"\nID=ubuntu', stderr="")
+
+        def run_privileged(self, command, timeout):
+            return SimpleNamespace(exit_code=0, stdout="ok", stderr="")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
+    connected = os_config.connect_record({"name": "node", "host": "192.0.2.30", "username": "root", "password": "pw"})
+    assert connected["status"] == "connected"
+    assert connected["ipmi_enabled"] is False
+    assert connected["system"] == {}
+    assert commands == []
+    default = os_config.get_default_template()
+    assert connected["template_id"] == "default"
+    assert connected["template_name"] == default["name"]
+    assert connected["collection_config"] == default["collection_config"]
+    assert "pw" not in str(connected)
+    assert connected["has_password"] is True
+    assert os_config.get_record_credential(connected["id"])["password"] == "pw"
+    captured_configs = []
+    def fake_collect_system(transport, config, username):
+        captured_configs.append(config)
+        return {"pretty_name": "Ubuntu 22.04 LTS", "os_name": "Ubuntu"}
+
+    monkeypatch.setattr(os_config, "collect_system", fake_collect_system)
+    os_config.save_default_template({"name": "默认模板", "collection_config": {"cpu": False, "gpu": True}})
+    stale_config = os_config.os_template.default_config()
+    stale_config["cpu"] = True
+    collected = os_config.collect_record({"record_id": connected["id"], "password": "pw", "use_ipmi": False, "collection_config": stale_config})
+    assert collected["id"] == connected["id"]
+    assert collected["status"] == "collected"
+    assert collected["system"]["pretty_name"] == "Ubuntu 22.04 LTS"
+    assert any("系统识别" in line for line in collected["logs"])
+    assert os_config.get_record(connected["id"])["system"]["os_name"] == "Ubuntu"
+    assert captured_configs[0]["cpu"] is False
+    assert captured_configs[0]["gpu"] is True
+    assert Path(collected["json_path"]).is_file()
+    assert Path(collected["json_path"]).parent.name == "node_192.0.2.30"
+    assert json.loads(Path(collected["json_path"]).read_text(encoding="utf-8"))["id"] == connected["id"]
+    os_config.save_collection_json({**collected, "system": {"pretty_name": "updated"}})
+    assert json.loads(Path(collected["json_path"]).read_text(encoding="utf-8"))["system"]["pretty_name"] == "updated"
+    assert len(os_config.list_records()) == 1
+    assert any(item["record_id"] == connected["id"] for item in os_config.list_templates())
+    assert next(item for item in os_config.list_templates() if item["record_id"] == connected["id"])["json_path"] == collected["json_path"]
+
+
+def test_ipmi_client_check_install_uninstall_and_record_update(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-ipmi.db")
+    storage.init_db()
+    installed = False
+    removed = False
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def run(self, command, timeout):
+            if command == "command -v ipmitool":
+                output = "/usr/sbin/ipmitool" if installed else ""
+            else:
+                output = "ipmitool 1.8.19"
+            return SimpleNamespace(exit_code=0, stdout=output, stderr="")
+
+        def run_privileged(self, command, timeout):
+            nonlocal installed, removed
+            if "remove -y" in command:
+                installed = False
+                removed = True
+            else:
+                installed = True
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
+    record = os_config.connect_record({"name": "node", "host": "192.0.2.40", "username": "root", "password": "pw", "ipmi_enabled": True})
+    payload = {"record_id": record["id"]}
+    assert os_config.manage_ipmitool(payload, "check")["installed"] is False
+    assert os_config.manage_ipmitool(payload, "install")["installed"] is True
+    assert os_config.get_record(record["id"])["ipmi_client"]["installed"] is True
+    assert os_config.manage_ipmitool(payload, "uninstall")["installed"] is False
+    assert removed is True
+    updated = os_config.update_record(record["id"], {
+        "name": "renamed", "host": "192.0.2.41", "port": 2222, "username": "admin",
+        "password": "new-pw", "collection_config": {"cpu": False, "gpu": True},
+    })
+    assert updated["host"] == "192.0.2.41"
+    assert updated["username"] == "admin"
+    assert updated["collection_config"]["cpu"] is False
+    assert updated["collection_config"]["gpu"] is True
+    assert "new-pw" not in str(updated)
+    assert os_config.get_record_credential(record["id"])["password"] == "new-pw"
+    assert "password_enc" not in os_config.list_records()[0]
+    default = os_config.save_default_template({"name": "默认采集", "collection_config": {"cpu": False}})
+    assert default["name"] == "默认采集"
+    assert os_config.get_default_template()["collection_config"]["cpu"] is False
+    disabled = os_config.update_record(record["id"], {"ipmi_enabled": False})
+    assert disabled["ipmi_enabled"] is False
+    try:
+        os_config.manage_ipmitool({"record_id": record["id"]}, "check")
+    except ValueError as exc:
+        assert "未开启" in str(exc)
+    else:
+        raise AssertionError("disabled IPMI should reject client operations")
+
+
+def test_collect_users_lists_all_accounts_without_password_hashes(monkeypatch):
+    config = os_config.os_template.default_config()
+    for key in config:
+        config[key] = key == "users"
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            if "getent passwd" in command:
+                output = "root|0|0|/root|/bin/bash|P\nadmin|1000|1000|/home/admin|/bin/bash|L\ndaemon|1|1|/usr/sbin|/usr/sbin/nologin|L\n"
+            else:
+                output = "ok"
+            return SimpleNamespace(exit_code=0, stdout=output, stderr="")
+
+    result = os_config.collect_system(FakeTransport(), config, "root")
+    assert [item["username"] for item in result["users"]] == ["root", "admin"]
+    assert result["users"][0]["password_status"] == "已设置"
+    assert result["users"][1]["password_status"] == "已锁定"
+    assert all("password" not in item for item in result["users"])
+
+
+def test_detect_ibmc_chip_and_firmware_version():
+    class FakeTransport:
+        def run_privileged(self, command, timeout):
+            output = "Manufacturer: Huawei\nFirmware Revision: 7.25.00.00\n" if "fru print" in command else "Device ID: 0x21\n"
+            return SimpleNamespace(exit_code=0, stdout=output, stderr="")
+
+    assert os_config.detect_ibmc(FakeTransport(), "/usr/sbin/ipmitool") == {"present": True, "version": "7.25.00.00"}
+
+
+def test_detect_no_ibmc_chip():
+    class FakeTransport:
+        def run_privileged(self, command, timeout):
+            return SimpleNamespace(exit_code=0, stdout="Device ID: 0x21\n", stderr="")
+
+    assert os_config.detect_ibmc(FakeTransport(), "/usr/sbin/ipmitool") == {"present": False, "version": ""}
+
+
+def test_detect_ibmc_without_ipmitool():
+    class FakeTransport:
+        def run_privileged(self, command, timeout):
+            output = "Manufacturer: Huawei\nVersion: iBMC 7.25\n" if "dmidecode" in command else ""
+            return SimpleNamespace(exit_code=0, stdout=output, stderr="")
+
+    assert os_config.detect_ibmc(FakeTransport(), "") == {"present": True, "version": "iBMC 7.25"}
+
+
+def test_collect_detailed_hardware_commands():
+    config = os_config.os_template.default_config()
+    for key in config:
+        config[key] = key in {"disk", "cpu", "memory", "network", "gpu"}
+    commands = []
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            commands.append(command)
+            return SimpleNamespace(exit_code=0, stdout="basic output", stderr="")
+
+        def run_privileged(self, command, timeout):
+            commands.append(command)
+            return SimpleNamespace(exit_code=0, stdout="detailed output", stderr="")
+
+    result = os_config.collect_system(FakeTransport(), config, "root")
+    assert "SMART" in result["disk"] and "NVMe" in result["disk"]
+    assert any("dmidecode -t processor" in command for command in commands)
+    assert any("dmidecode -t memory" in command for command in commands)
+    assert any("ethtool -i" in command for command in commands)
+    assert any("nvidia-smi -q" in command for command in commands)
+    assert any("smartctl -i -A" in command for command in commands)
+
+
+def test_template_config_and_detailed_preview(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "template.db")
+    storage.init_db()
+    config = os_config.os_template.default_config()
+    config["ibmc_supported"] = True
+    config["ibmc"] = True
+    assert os_config.os_template.save_config(config) == config
+    assert os_config.os_template.get_config()["ibmc"] is True
+    preview = os_config.os_template.build_preview(config, "GPU 服务器临时模板")
+    assert preview["template_name"] == "GPU 服务器临时模板"
+    assert set(preview["sections"]) == {
+        "system", "ip_address", "analysis", "disk", "partitions", "cpu",
+        "memory", "network", "gpu", "users", "ipmi_version", "ibmc",
+    }
+    assert preview["sections"]["gpu"]["gpus"][0]["model"] == "NVIDIA H20-3e"
+    assert preview["sections"]["ibmc"]["model"] == "2288H V5"
+    config["ibmc_supported"] = False
+    assert "ibmc" not in os_config.os_template.build_preview(config)["sections"]

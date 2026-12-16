@@ -7,6 +7,17 @@ export type StressOs = 'windows' | 'linux';
 export type StressMode = 'local' | 'remote';
 export type StressKind = 'cpu' | 'x86cpu' | 'armcpu' | 'memory' | 'disk' | 'gpu';
 
+export interface StressDiskOptions {
+  filename?: string;
+  size?: string;
+  rw?: string;
+  bs?: string;
+  numjobs?: number;
+  iodepth?: number;
+  ioengine?: string;
+  direct?: boolean;
+}
+
 export interface StressRunSummary {
   id: string;
   mode: StressMode;
@@ -55,6 +66,7 @@ export interface StressHost {
   tool: string;
   exe_path: string;
   parameter_id: string;
+  disk_options?: StressDiskOptions;
   gpu_install_enabled?: boolean;
   gpu_profile_id?: string;
 }
@@ -73,6 +85,7 @@ export interface StressRuntimePayload {
   gpu_index?: number;
   exe_path?: string;
   tool?: string;
+  disk_options?: StressDiskOptions;
 }
 
 export interface StressMetric {
@@ -117,6 +130,7 @@ export interface StressTask {
   gpu_index: number;
   tool: string;
   exe_path: string;
+  disk_options?: StressDiskOptions;
   last_run_id?: string;
   last_status?: string;
   created_at: number;
@@ -154,6 +168,7 @@ export interface StressTool {
   source_id: string;
   gpu_profile_id: string;
   host_id: string;
+  disk_options?: StressDiskOptions;
 }
 
 export interface StressSource {
@@ -236,6 +251,7 @@ export interface StressToolPreset {
   sample_result: Record<string, any>;
   source_log: string;
   gpu_profile_id?: string;
+  disk_options?: StressDiskOptions;
 }
 
 export async function listStressHostsApi(): Promise<{ hosts: StressHost[] }> {
@@ -560,6 +576,7 @@ export async function saveStressToolApi(data: Record<string, any>, sourceFile?: 
   const form = new FormData();
   for (const [key, value] of Object.entries(data)) {
     if (Array.isArray(value)) form.append(key, value.join(','));
+    else if (typeof value === 'object') form.append(key, JSON.stringify(value));
     else if (value !== undefined && value !== null) form.append(key, String(value));
   }
   if (sourceFile) form.append('source_file', sourceFile);
@@ -572,6 +589,7 @@ export async function updateStressToolApi(toolId: string, data: Record<string, a
   const form = new FormData();
   for (const [key, value] of Object.entries(data)) {
     if (Array.isArray(value)) form.append(key, value.join(','));
+    else if (typeof value === 'object') form.append(key, JSON.stringify(value));
     else if (value !== undefined && value !== null) form.append(key, String(value));
   }
   if (sourceFile) form.append('source_file', sourceFile);
@@ -614,6 +632,10 @@ export async function uninstallStressToolApi(toolId: string, hostId: string): Pr
 
 export async function exportStressHostResultApi(hostId: string): Promise<void> {
   await downloadFile(`/stress/hosts/${encodeURIComponent(hostId)}/export`, { filename: `stress-result-${hostId}.json` });
+}
+
+export async function exportStressRuntimeResultApi(runId: string): Promise<void> {
+  await downloadFile(`/stress/v2/runs/${encodeURIComponent(runId)}/export`, { filename: `stress-result-${runId}.json` });
 }
 
 export async function previewStressRuntimeApi(payload: StressRuntimePayload): Promise<{

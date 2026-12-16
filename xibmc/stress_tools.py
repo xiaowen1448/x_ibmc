@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import threading
 import time
@@ -222,6 +223,7 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "workers": int(item.get("workers") or 0),
         "cpu_method": item.get("cpu_method") or "all",
         "gpu_index": int(item.get("gpu_index") or 0),
+        "disk_options": item.get("disk_options") or {},
         "result_fields": item.get("result_fields") or [],
         "builtin_tool": item.get("builtin_tool") or "",
         "source_id": item.get("source_id") or "",
@@ -296,6 +298,7 @@ def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any
             "workers": int(payload.get("workers") or 0),
             "cpu_method": str(payload.get("cpu_method") or "all"),
             "gpu_index": int(payload.get("gpu_index") or 0),
+            "disk_options": dict(payload.get("disk_options") or {}),
             "result_fields": payload.get("result_fields") or [],
             "builtin_tool": str(payload.get("builtin_tool") or ""),
             "source_id": str(payload.get("source_id") or ""),
@@ -353,6 +356,21 @@ def update_tool_scripts(tool_id: str, payload: dict[str, Any]) -> dict[str, Any]
 
 
 def command_for(tool: dict[str, Any], remote_path: str, duration: int, kind: str, params: Any = None) -> str:
+    options = getattr(params, "disk_options", {}) or {}
+    if kind == "disk" and options and "fio" in f"{tool.get('name')} {tool.get('source_name')}".lower():
+        filename = shlex.quote(str(options.get("filename") or "/tmp/xibmc-fio-disk.dat"))
+        direct = "--direct=1" if options.get("direct", True) else "--direct=0"
+        size = shlex.quote(str(options.get("size") or "1G"))
+        rw = shlex.quote(str(options.get("rw") or "write"))
+        bs = shlex.quote(str(options.get("bs") or "1M"))
+        ioengine = shlex.quote(str(options.get("ioengine") or "sync"))
+        return (
+            f"{shlex.quote(remote_path)} --name=stress --filename={filename} --size={size} "
+            f"--rw={rw} --bs={bs} "
+            f"--numjobs={int(options.get('numjobs') or 1)} --iodepth={int(options.get('iodepth') or 1)} "
+            f"--ioengine={ioengine} --time_based --runtime={duration} "
+            f"{direct} --group_reporting"
+        )
     command = (tool.get("kind_commands") or {}).get(kind) or tool["command"]
     return command.format(
         tool=remote_path,

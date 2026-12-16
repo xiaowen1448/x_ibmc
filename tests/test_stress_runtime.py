@@ -1463,6 +1463,43 @@ def test_fio_source_profile_and_build(temp_db, tmp_path, monkeypatch):
     assert any("./configure" in command for command in transport.commands)
 
 
+def test_fio_storage_parameters_round_trip_and_command(temp_db):
+    from xibmc import stress_runtime, stress_tools
+
+    options = {"filename": "/data/fio test.dat", "size": "8G", "rw": "randread", "bs": "4k", "numjobs": 4, "iodepth": 32, "ioengine": "libaio", "direct": True}
+    saved = stress_tools.save_tool({"name": "fio", "kinds": ["disk"], "source_id": "fio-source", "command": "{tool} --time_based", "disk_options": options})
+    assert saved["disk_options"] == options
+    assert stress_tools.get_tool(saved["id"])["disk_options"] == options
+    params = stress_runtime.normalize_request({"kinds": ["disk"], "duration_min": 2, "disk_options": options})
+    command = stress_tools.command_for(saved, "/usr/local/bin/fio", 120, "disk", params)
+    assert "filename='/data/fio test.dat'" in command
+    assert "--size=8G" in command
+    assert "--rw=randread" in command
+    assert "--numjobs=4" in command
+    assert "--iodepth=32" in command
+    assert "--direct=1" in command
+    assert "--runtime=120" in command
+    assert stress_runtime.parameter_summary(params, {"kinds": ["disk"], "tool": saved["id"]})["disk"]["size"] == "8G"
+
+
+def test_storage_preview_and_export_include_parameters(client, monkeypatch):
+    from types import SimpleNamespace
+    from xibmc.api.routes import stress as stress_route
+
+    response = client.post("/api/stress/v2/preview", json={
+        "kinds": ["disk"], "duration_min": 2, "tool": "fio",
+        "disk_options": {"size": "4G", "rw": "randwrite"},
+    })
+    assert response.status_code == 200
+    assert response.json()["parameter_summary"]["disk"]["size"] == "4G"
+    run = SimpleNamespace(status="done", host_id="", logs=[], summary=lambda: {"id": "run-fio", "status": "done"}, params=SimpleNamespace(password="secret"))
+    monkeypatch.setattr(stress_route.runtime_manager, "get", lambda run_id: run if run_id == "run-fio" else None)
+    exported = client.get("/api/stress/v2/runs/run-fio/export")
+    assert exported.status_code == 200
+    assert exported.json()["run"]["id"] == "run-fio"
+    assert exported.json()["run"]["params"]["password"] == ""
+
+
 def test_gpu_burn_requires_cuda_toolkit_before_upload(temp_db, tmp_path, monkeypatch):
     from xibmc import stress_runtime, stress_sources
 

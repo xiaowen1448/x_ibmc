@@ -9,6 +9,7 @@ import {
   Alert,
   Button,
   Card,
+  Cascader,
   Descriptions,
   DescriptionsItem,
   Modal,
@@ -96,8 +97,29 @@ const addOpen = ref(false);
 const installOpen = ref(false);
 const actionKind = ref<'' | 'media' | 'raid' | 'firmware' | 'bios'>('');
 const actionTarget = ref<Row | null>(null);
+const batchAction = ref<string[]>([]);
 
 const selectedIds = computed(() => selected.value.map((row) => row.id));
+const batchActionOptions = [
+  { value: 'power', label: '电源操作', children: [
+    { value: 'on', label: '开机' },
+    { value: 'off', label: '关机' },
+    { value: 'reset', label: '重启' },
+    { value: 'cycle', label: '电源循环' },
+  ] },
+  { value: 'config', label: 'IBMC配置', children: [
+    { value: 'media', label: '挂载 / 卸载 ISO' },
+    { value: 'raid', label: '配置 RAID' },
+    { value: 'bios', label: '设置 BIOS' },
+    { value: 'firmware', label: '固件升级' },
+  ] },
+  { value: 'manage', label: '管理操作', children: [
+    { value: 'identify', label: '识别机型' },
+    { value: 'install', label: 'IBMC 装机' },
+    { value: 'export', label: '导出报表' },
+    { value: 'refresh', label: '刷新状态' },
+  ] },
+];
 
 const gridOptions: VxeGridProps<Row> = {
   columns: [
@@ -122,7 +144,8 @@ const gridOptions: VxeGridProps<Row> = {
   ],
   keepSource: true,
   pagerConfig: { enabled: false },
-  height: 'auto',
+  height: 'calc(100vh - 220px)',
+  autoResize: true,
   rowConfig: { height: 40 },
   checkboxConfig: { reserve: true },
 };
@@ -296,6 +319,18 @@ async function doExportReport() {
   } catch (error) {
     message.error((error as Error).message);
   }
+}
+
+async function handleBatchAction(path: unknown[]) {
+  const action = String(path.at(-1) ?? '');
+  batchAction.value = [];
+  if (!ensureSelected('批量操作')) return;
+  if (['on', 'off', 'reset', 'cycle'].includes(action)) return doPower(action);
+  if (['media', 'raid', 'bios', 'firmware'].includes(action)) return openAction(action as 'media' | 'raid' | 'bios' | 'firmware');
+  if (action === 'identify') return doIdentify();
+  if (action === 'install') installOpen.value = true;
+  if (action === 'export') return doExportReport();
+  if (action === 'refresh') return loadBmcs();
 }
 
 // ---------------- IBMC 装机状态（按 bmc_id 展示在表格「装机状态」列） ----------------
@@ -516,7 +551,7 @@ loadRecentInstalls();
 <template>
   <Page
     description="服务器带外（BMC）资产台账：批量电源、启动项、虚拟媒体、RAID、BIOS 与固件操作；执行结果在「任务」页跟踪。"
-    title="服务器配置"
+    title="IBMC配置"
   >
     <template #extra>
       <Space wrap>
@@ -525,24 +560,11 @@ loadRecentInstalls();
       </Space>
     </template>
 
-    <Card class="mb-4" size="small" title="批量操作">
-      <Space wrap>
-        <Button :disabled="busy" @click="doPower('on')">开机</Button>
-        <Button :disabled="busy" danger @click="doPower('off')">关机</Button>
-        <Button :disabled="busy" @click="doPower('reset')">重启</Button>
-        <Button :disabled="busy" @click="doPower('cycle')">电源循环</Button>
-        <Button :disabled="busy" @click="openAction('media')">挂载 / 卸载 ISO</Button>
-        <Button :disabled="busy" @click="openAction('raid')">配置 RAID</Button>
-        <Button :disabled="busy" @click="openAction('bios')">设置 BIOS</Button>
-        <Button :disabled="busy" danger @click="openAction('firmware')">固件升级</Button>
-        <Button :disabled="busy" @click="doIdentify">识别机型</Button>
-        <Button :disabled="busy" @click="installOpen = true">IBMC 装机</Button>
-        <Button :disabled="busy" @click="doExportReport">导出报表</Button>
-      </Space>
-    </Card>
-
-    <Card size="small" :title="`服务器（${rows.length}）`">
+    <Card size="small" :title="`服务器列表（${rows.length}）`">
       <Grid @checkbox-change="onSelectionChange" @checkbox-all="onSelectionChange">
+        <template #toolbar-actions>
+          <Cascader v-model:value="batchAction" class="server-batch-action" style="width: 120px" :options="batchActionOptions" placeholder="操作" :disabled="busy" @change="handleBatchAction" />
+        </template>
         <template #vendor="{ row }">
           {{ vendors[row.vendor]?.label ?? row.vendor }}
         </template>
@@ -559,26 +581,26 @@ loadRecentInstalls();
           </Tag>
         </template>
         <template #action="{ row }">
-          <Space :size="4" wrap>
-            <Button size="small" type="link" @click="loadBmcs">状态</Button>
-            <Dropdown placement="bottomRight">
-              <Button size="small" type="link">更多</Button>
+          <Dropdown placement="bottomRight">
+              <Button size="small">操作</Button>
               <template #overlay>
                 <Menu>
+                  <MenuItem key="status" @click="loadBmcs">刷新状态</MenuItem>
                   <MenuItem key="hardware" @click="openHardware(row)">硬件详情</MenuItem>
                   <MenuItem key="logs" @click="openBmcLogs(row)">iBMC 详细日志</MenuItem>
-                  <MenuItem key="identify" @click="doIdentifyRow(row)">识别</MenuItem>
-                  <MenuItem key="media" @click="openAction('media', row)">挂载</MenuItem>
-                  <MenuItem key="raid" @click="openAction('raid', row)">RAID</MenuItem>
-                  <MenuItem key="firmware" @click="openAction('firmware', row)">固件</MenuItem>
-                  <MenuItem key="bios" @click="openAction('bios', row)">BIOS</MenuItem>
+                  <MenuItem key="identify" @click="doIdentifyRow(row)">识别机型</MenuItem>
+                  <MenuDivider />
+                  <MenuItem key="media" @click="openAction('media', row)">挂载 / 卸载 ISO</MenuItem>
+                  <MenuItem key="raid" @click="openAction('raid', row)">配置 RAID</MenuItem>
+                  <MenuItem key="firmware" @click="openAction('firmware', row)">固件升级</MenuItem>
+                  <MenuItem key="bios" @click="openAction('bios', row)">设置 BIOS</MenuItem>
+                  <MenuItem key="install" @click="installOpen = true">IBMC 装机</MenuItem>
                   <MenuItem key="console" @click="openConsole(row)">控制台</MenuItem>
                   <MenuDivider />
                   <MenuItem key="delete" danger @click="doDelete(row)">删除</MenuItem>
                 </Menu>
               </template>
             </Dropdown>
-          </Space>
         </template>
       </Grid>
     </Card>
@@ -767,3 +789,25 @@ loadRecentInstalls();
     <BmcAddModal v-model:open="addOpen" @saved="loadBmcs" />
   </Page>
 </template>
+
+<style scoped>
+.server-batch-action :deep(.ant-select-selector) {
+  background-color: #1677ff !important;
+  border-color: #1677ff !important;
+}
+
+.server-batch-action :deep(.ant-select-selection-placeholder),
+.server-batch-action :deep(.ant-select-arrow) {
+  color: #fff !important;
+}
+
+.server-batch-action.ant-select-disabled :deep(.ant-select-selector) {
+  background-color: #f5f5f5 !important;
+  border-color: #d9d9d9 !important;
+}
+
+.server-batch-action.ant-select-disabled :deep(.ant-select-selection-placeholder),
+.server-batch-action.ant-select-disabled :deep(.ant-select-arrow) {
+  color: #bfbfbf !important;
+}
+</style>

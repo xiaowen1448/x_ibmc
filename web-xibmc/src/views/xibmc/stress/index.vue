@@ -32,6 +32,7 @@ import {
   disconnectStressHostApi,
   testStressHostConnectionApi,
   exportStressHostResultApi,
+  exportStressRuntimeResultApi,
   getStressRuntimeRunApi,
   getStressHostCredentialApi,
   listOperationLogsApi,
@@ -188,6 +189,7 @@ const paramsOpen = ref(false);
 const monitorOpen = ref(false);
 const hostMetric = ref<StressMetric | null>(null);
 const monitorTab = ref<'cpu' | 'memory' | 'gpu'>('cpu');
+const diskOptions = ref<Record<string, any>>({});
 const monitorRequestPending = ref(false);
 
 const selectedHost = computed(() => hosts.value.find((item) => item.id === selectedHostId.value) ?? LOCAL_HOST);
@@ -375,7 +377,7 @@ const runStatusMeta: Record<string, string> = {
   failed: '失败',
   stopped: '已停止',
 };
-const kindLabels: Record<string, string> = { cpu: 'CPU（兼容）', x86cpu: 'x86 CPU', armcpu: 'ARM CPU', memory: '内存', disk: '硬盘', gpu: 'GPU' };
+const kindLabels: Record<string, string> = { cpu: 'CPU（兼容）', x86cpu: 'x86 CPU', armcpu: 'ARM CPU', memory: '内存', disk: '存储（硬盘）', gpu: 'GPU' };
 const hostColumns = [
   { title: '任务名称', dataIndex: 'name', key: 'name', width: 190 },
   { title: 'IP 地址 / 主机名', dataIndex: 'host', key: 'host', width: 210 },
@@ -534,6 +536,7 @@ function runtimePayload() {
     gpu_index: gpuIndex.value,
     exe_path: exePath.value,
     tool: tool.value,
+    disk_options: diskOptions.value,
   };
 }
 
@@ -558,6 +561,7 @@ function hostPayload() {
     tool: tool.value,
     exe_path: exePath.value,
     parameter_id: selectedParameterId.value,
+    disk_options: diskOptions.value,
     gpu_install_enabled: gpuInstallEnabled.value,
     gpu_profile_id: gpuProfileId.value,
   };
@@ -653,6 +657,7 @@ async function loadTools() {
       sample_result: {},
       source_log: '',
       gpu_profile_id: item.gpu_profile_id,
+      disk_options: item.disk_options,
     }));
     toolPresets.value = [...(presets.presets ?? []), ...customPresets];
   } catch {
@@ -826,6 +831,15 @@ async function exportHostResult(host: StressHost) {
   }
 }
 
+async function exportRunResult(runId: string) {
+  try {
+    await exportStressRuntimeResultApi(runId);
+    message.success('测试结果已导出');
+  } catch (error: any) {
+    message.error(error?.message ?? '测试结果导出失败');
+  }
+}
+
 async function fillParameters(host: StressHost) {
   await recordUiOperation('edit-host', host, '打开主机和参数编辑');
   selectedHostId.value = host.id;
@@ -841,6 +855,8 @@ async function fillParameters(host: StressHost) {
     accountId: '',
   };
   selectedParameterId.value = host.parameter_id || toolPresets.value.find((item) => item.tool === host.tool)?.id || '';
+  const parameter = toolPresets.value.find((item) => item.id === selectedParameterId.value);
+  diskOptions.value = { ...(parameter?.disk_options ?? host.disk_options ?? {}) };
   kinds.value = [...(host.kinds ?? ['x86cpu', 'memory', 'gpu'])];
   durationMin.value = host.duration_min ?? 10;
   percent.value = host.percent ?? 99;
@@ -871,6 +887,7 @@ async function fillParameters(host: StressHost) {
 
 function applyToolPreset(preset: StressToolPreset) {
   selectedParameterId.value = preset.id;
+  diskOptions.value = { ...(preset.disk_options ?? {}) };
   kinds.value = [...preset.kinds];
   durationMin.value = preset.duration_min;
   percent.value = preset.percent;
@@ -889,6 +906,7 @@ function selectParameterPreset(parameterId: string) {
   const preset = toolPresets.value.find((item) => item.id === parameterId);
   if (!preset) return;
   selectedParameterId.value = preset.id;
+  diskOptions.value = { ...(preset.disk_options ?? {}) };
   kinds.value = [...preset.kinds];
   durationMin.value = preset.duration_min;
   percent.value = preset.percent;
@@ -1102,7 +1120,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Page description="新建测试主机，配置 CPU、内存、GPU 参数，并通过主机列表直接编辑、启动或停止任务。" title="压力测试">
+  <Page description="新建测试主机，配置 CPU、内存、GPU、存储参数，并通过主机列表直接编辑、启动或停止任务。" title="压力测试">
     <template #extra>
       <Button type="primary" @click="bulkHostOpen = true">添加主机</Button>
     </template>
@@ -1206,6 +1224,7 @@ onMounted(async () => {
           <template v-else-if="column.dataIndex === 'duration'">{{ formatDuration(record.startedAt, record.finishedAt) }}</template>
           <template v-else-if="column.dataIndex === 'action'">
             <Button size="small" type="link" @click="viewExecutionTask(record as ExecutionLogTask)">查看</Button>
+            <Button v-if="record.kind === 'run' && record.status === 'done'" size="small" type="link" @click="exportRunResult(record.id)">导出结果</Button>
             <Popconfirm v-if="record.deletable" title="删除任务并清理对应安装包和临时文件？" @confirm="deleteExecutionTask(record as ExecutionLogTask)"><Button danger size="small" type="link">删除</Button></Popconfirm>
           </template>
         </template>

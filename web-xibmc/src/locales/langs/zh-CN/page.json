@@ -16,7 +16,7 @@
     "support": "售后技术支持",
     "supportQuery": "案例查询",
     "supportEntry": "案例录入",
-    "servers": "服务器配置",
+    "servers": "IBMC配置",
     "stress": "压力测试"
   }
 }

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from . import config
@@ -15,7 +15,7 @@ from . import config
 STRESS_OS = ("windows", "linux")
 STRESS_MODES = ("local", "remote")
 CPU_KINDS = ("cpu", "x86cpu", "armcpu")
-STRESS_KINDS = (*CPU_KINDS, "memory", "gpu")
+STRESS_KINDS = (*CPU_KINDS, "memory", "disk", "gpu")
 CPU_METHODS = ("all", "int32", "int64", "float", "matrix")
 VM_METHODS = ("all", "write", "read", "copy")
 _DEFAULT_GPU_LOCAL_NAMES = ("gpu_burn", "gpu_burn.exe")
@@ -40,6 +40,7 @@ class StressParams:
     vm_method: str = "all"
     gpu_index: int = 0
     exe_path: str = ""
+    disk_options: dict[str, Any] = field(default_factory=dict)
 
     def normalized(self) -> "StressParams":
         params = StressParams(**self.__dict__)
@@ -54,6 +55,7 @@ class StressParams:
         params.mem_mb = max(0, int(params.mem_mb or 0))
         params.workers = max(0, int(params.workers or 0))
         params.gpu_index = max(0, int(params.gpu_index or 0))
+        params.disk_options = dict(self.disk_options or {})
         params.port = max(0, int(params.port or 0))
         params.vm_bytes = (params.vm_bytes or "4G").strip() or "4G"
         return params

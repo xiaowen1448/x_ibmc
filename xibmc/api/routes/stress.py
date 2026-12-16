@@ -62,6 +62,7 @@ class StressHostIn(BaseModel):
     parameter_id: str = ""
     gpu_install_enabled: bool = False
     gpu_profile_id: str = "nvidia-570-cuda128"
+    disk_options: dict[str, Any] = {}
 
 
 class RuntimeRunIn(BaseModel):
@@ -86,6 +87,7 @@ class RuntimeRunIn(BaseModel):
     gpu_index: int = 0
     exe_path: str = ""
     tool: str = "auto"
+    disk_options: dict[str, Any] = {}
 
 
 class StressTaskIn(BaseModel):
@@ -101,6 +103,7 @@ class StressTaskIn(BaseModel):
     gpu_index: int = 0
     tool: str = "auto"
     exe_path: str = ""
+    disk_options: dict[str, Any] = {}
 
 
 class StressSourceIn(BaseModel):
@@ -198,7 +201,7 @@ def update_host(host_id: str, body: StressHostIn) -> dict[str, Any]:
         "name", "host", "port", "username", "os", "system_type", "distro",
         "transport", "note", "kinds", "duration_min", "percent", "workers",
         "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path", "parameter_id",
-        "gpu_install_enabled", "gpu_profile_id",
+        "gpu_install_enabled", "gpu_profile_id", "disk_options",
     )}
     payload.update(body.model_dump(exclude_unset=True))
     try:
@@ -594,6 +597,7 @@ def start_host_task(host_id: str) -> dict[str, Any]:
         "gpu_index": host.get("gpu_index") or 0,
         "tool": host.get("tool") or "auto",
         "exe_path": host.get("exe_path") or "",
+        "disk_options": host.get("disk_options") or {},
     }
     try:
         run_id = runtime_manager.start(payload)
@@ -677,6 +681,30 @@ def export_host_result(host_id: str) -> Response:
     )
 
 
+@router.get("/v2/runs/{run_id}/export")
+def export_runtime_result(run_id: str) -> Response:
+    run = runtime_manager.get(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="运行记录不存在")
+    if run.status != "done":
+        raise HTTPException(status_code=409, detail=f"压力测试任务尚未完成，当前状态：{run.status}")
+    detail = run.summary()
+    detail["logs"] = run.logs
+    host = stress_hosts.get_host(run.host_id) if run.host_id else None
+    detail["params"] = {**run.params.__dict__, "password": ""}
+    payload = {"host": host, "run": detail, "exported_at": time.time()}
+    filename = f"stress-result-{run_id}.json"
+    export_dir = config.DATA_DIR / "stress_results"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    (export_dir / filename).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    operation_logs.record("EXPORT", f"run:{run_id}", 200, 0, f"测试结果已导出：{filename}")
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
 @router.get("/tools")
 def list_tools() -> dict[str, Any]:
     items = [{"value": key, "label": label, "custom": False} for key, label in TOOL_LABELS.items()]
@@ -713,7 +741,7 @@ async def _tool_request(request: Request) -> tuple[dict[str, Any], Any, Any]:
         "install_script", "uninstall_script", "install_timeout", "uninstall_timeout",
         "percent", "workers", "cpu_method", "gpu_index", "result_fields",
         "builtin_tool", "source_id", "gpu_profile_id", "kind_commands",
-        "host_id",
+        "host_id", "disk_options",
     ):
         if key in form:
             payload[key] = form[key]
@@ -726,6 +754,11 @@ async def _tool_request(request: Request) -> tuple[dict[str, Any], Any, Any]:
             payload["kind_commands"] = json.loads(payload["kind_commands"] or "{}")
         except ValueError:
             payload["kind_commands"] = {}
+    if isinstance(payload.get("disk_options"), str):
+        try:
+            payload["disk_options"] = json.loads(payload["disk_options"] or "{}")
+        except ValueError:
+            payload["disk_options"] = {}
     return payload, form.get("source_file"), form.get("binary_file")
 
 
@@ -824,7 +857,7 @@ def uninstall_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
 def preview_runtime(body: RuntimeRunIn) -> dict[str, Any]:
     payload = body.model_dump()
     params = normalize_request(payload)
-    kinds = [kind for kind in payload.get("kinds", []) if kind in ("cpu", "x86cpu", "armcpu", "memory", "gpu")]
+    kinds = [kind for kind in payload.get("kinds", []) if kind in ("cpu", "x86cpu", "armcpu", "memory", "disk", "gpu")]
     if not kinds:
         raise HTTPException(status_code=400, detail="请至少选择一种测试类型")
     tools = {"cuda_driver": payload.get("tool") in ("auto", "cuda-driver"), "gpu_burn": True, "stress_ng": True}
@@ -930,7 +963,7 @@ def start_task(task_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="任务不存在")
     payload = {key: task.get(key) for key in (
         "mode", "host_id", "kinds", "duration_min", "percent", "workers",
-        "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path",
+        "cpu_method", "mem_mb", "gpu_index", "tool", "exe_path", "disk_options",
     )}
     payload["task_id"] = task_id
     try:

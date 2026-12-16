@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
-from ... import os_config
+from ... import operation_logs, os_config, os_template
 
 router = APIRouter(prefix="/os-config", tags=["servers"])
 
@@ -25,13 +25,16 @@ class CollectIn(BaseModel):
     username: str
     password: str = ""
     use_ipmi: bool = True
+    collection_config: dict[str, bool] = {}
+    record_id: str = ""
 
 
 class InstallIpmiIn(BaseModel):
-    host: str
+    host: str = ""
     port: int = 22
-    username: str
+    username: str = ""
     password: str = ""
+    record_id: str = ""
 
 
 @router.get("/records")
@@ -54,6 +57,18 @@ def collect(payload: CollectIn) -> dict[str, Any]:
         return {"ok": True, "record": os_config.collect_record(payload.model_dump())}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/connect")
+def connect(payload: CollectIn) -> dict[str, Any]:
+    try:
+        return {"ok": True, "record": os_config.connect_record(payload.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/install-ipmi")
@@ -61,6 +76,18 @@ def install_ipmi(payload: InstallIpmiIn) -> dict[str, Any]:
     try:
         return os_config.install_ipmitool(payload.model_dump())
     except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ipmi/{action}")
+def manage_ipmi(action: str, payload: InstallIpmiIn) -> dict[str, Any]:
+    if action not in ("check", "install", "uninstall"):
+        raise HTTPException(status_code=404, detail="不支持的 IPMI 操作")
+    try:
+        return os_config.manage_ipmitool(payload.model_dump(), action)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -76,6 +103,24 @@ def get_record(record_id: str) -> dict[str, Any]:
     return {"record": record}
 
 
+@router.get("/records/{record_id}/credential")
+def get_record_credential(record_id: str) -> dict[str, Any]:
+    try:
+        credential = os_config.get_record_credential(record_id)
+        operation_logs.record("CREDENTIAL_VIEW", f"os-config:{record_id}", 200, 0, "查看主机登录凭据")
+        return {"ok": True, **credential}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/records/{record_id}")
+def update_record(record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "record": os_config.update_record(record_id, payload)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.delete("/records/{record_id}")
 def delete_record(record_id: str) -> dict[str, Any]:
     if not os_config.delete_record(record_id):
@@ -88,6 +133,22 @@ def list_templates() -> dict[str, Any]:
     return {"templates": os_config.list_templates()}
 
 
+@router.get("/template-config")
+def get_template_config() -> dict[str, Any]:
+    return {"ok": True, "config": os_template.get_config(), "fields": os_template.COLLECTION_FIELDS}
+
+
+@router.put("/template-config")
+def save_template_config(payload: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "config": os_template.save_config(payload)}
+
+
+@router.post("/template-preview")
+def preview_template(payload: dict[str, Any]) -> dict[str, Any]:
+    config = os_template.normalize_config(payload.get("config"))
+    return {"ok": True, "preview": os_template.build_preview(config, str(payload.get("name") or ""))}
+
+
 @router.post("/records/{record_id}/template")
 def save_template(record_id: str, body: dict[str, str]) -> dict[str, Any]:
     try:
@@ -96,10 +157,15 @@ def save_template(record_id: str, body: dict[str, str]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/templates/default")
+def save_default_template(body: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "template": os_config.save_default_template(body)}
+
+
 @router.put("/templates/{template_id}")
-def update_template(template_id: str, body: dict[str, str]) -> dict[str, Any]:
+def update_template(template_id: str, body: dict[str, Any]) -> dict[str, Any]:
     try:
-        return {"ok": True, "template": os_config.update_template(template_id, body.get("name") or "")}
+        return {"ok": True, "template": os_config.update_template(template_id, body.get("name") or "", body.get("collection_config"))}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
