@@ -19,3 +19,4 @@ export * from './stress';
 export * from './reports';
 export * from './menu';
 export * from './user';
+export * from './users';

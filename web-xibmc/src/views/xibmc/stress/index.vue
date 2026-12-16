@@ -463,10 +463,12 @@ function hostSourceSummary(host: StressHost) {
 }
 
 function hostParameterSummary(host: StressHost) {
+  if (!toolPresets.value.length && !toolConfigs.value.length) return '未关联';
   const preset = toolPresets.value.find((item) => item.id === host.parameter_id);
   if (preset) return preset.name;
   const config = toolConfigs.value.find((item) => item.id === host.tool);
   if (config) return config.name;
+  if (host.parameter_id || (host.tool && host.tool !== 'auto')) return '未关联';
   const kinds = (host.kinds ?? []).map((kind) => kindLabels[kind] ?? kind).join(' + ');
   return `${kinds} · ${host.duration_min ?? 10}分钟 · ${host.percent ?? 99}% · worker ${host.workers || 'auto'} · ${host.cpu_method || 'all'}`;
 }
@@ -1131,7 +1133,6 @@ onMounted(async () => {
       <Tabs.TabPane key="tool-configs" tab="功能配置" />
       <Tabs.TabPane key="gpu" tab="GPU 驱动 / CUDA" />
       <Tabs.TabPane key="sources" tab="测试源码" />
-      <Tabs.TabPane key="logs" tab="执行任务和日志" />
     </Tabs>
 
     <template v-if="activeTab === 'hosts'">

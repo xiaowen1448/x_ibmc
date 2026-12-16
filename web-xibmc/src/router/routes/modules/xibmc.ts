@@ -103,6 +103,26 @@ const xibmcRoutes: RouteRecordRaw[] = [
     path: '/xibmc/implementation',
     component: () => import('#/views/xibmc/implementation/index.vue'),
   },
+  {
+    meta: {
+      icon: 'lucide:scroll-text',
+      order: 946,
+      title: $t('page.xibmc.execution'),
+    },
+    name: 'XibmcExecutionLogs',
+    path: '/xibmc/execution',
+    component: () => import('#/views/xibmc/execution/index.vue'),
+  },
+  {
+    meta: {
+      icon: 'lucide:users',
+      order: 947,
+      title: $t('page.xibmc.users'),
+    },
+    name: 'XibmcUsers',
+    path: '/xibmc/users',
+    component: () => import('#/views/xibmc/users/index.vue'),
+  },
 ];
 
 export default xibmcRoutes;

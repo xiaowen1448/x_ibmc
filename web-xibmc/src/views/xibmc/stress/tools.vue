@@ -156,6 +156,12 @@ const availableKinds = computed(() => {
 });
 const selectedSource = computed(() => sources.value.find((item) => item.id === form.value.sourceId));
 const isGpuBurnSource = computed(() => /gpu[-_]?burn/i.test(selectedSource.value?.name || ''));
+const activeKinds = computed(() => form.value.kinds.length ? form.value.kinds : selectedSource.value?.kinds ?? []);
+const showParameters = computed(() => Boolean(form.value.sourceId) || isBuiltinEdit.value);
+const isCpuParameter = computed(() => activeKinds.value.some((kind) => ['cpu', 'x86cpu', 'armcpu'].includes(kind)));
+const isMemoryParameter = computed(() => activeKinds.value.includes('memory'));
+const isGpuParameter = computed(() => activeKinds.value.includes('gpu'));
+const isStorageParameter = computed(() => activeKinds.value.includes('disk'));
 const selectedGpuProfile = computed(() => gpuProfiles.value.find((item) => item.id === form.value.gpuProfileId));
 const formSystemOptions = computed(() => {
   if (!selectedGpuProfile.value) return systemOptions;
@@ -447,7 +453,7 @@ onMounted(load);
   <div class="flex flex-col gap-4">
   <Card v-if="currentInstallJob" size="small" :title="`工具安装任务 · ${selectedHost?.name ?? currentInstallJob.host_id}`">
     <Progress :percent="currentInstallJob.progress" size="small" />
-    <div class="mt-1 text-xs text-gray-500">任务 ID：{{ currentInstallJob.id }} · 详细日志请在“执行任务和日志”页查看。</div>
+    <div class="mt-1 text-xs text-gray-500">任务 ID：{{ currentInstallJob.id }} · 详细日志请在“执行日志”菜单查看。</div>
     <pre ref="installLogPre" class="mt-2 max-h-40 overflow-auto rounded bg-[#1e1e1e] p-2 font-mono text-xs leading-5 text-[#d4d4d4]"><span v-for="(line, index) in currentInstallJob.logs.slice(-6)" :key="index" class="block whitespace-pre-wrap">{{ displayInstallLog(line) }}</span></pre>
   </Card>
   <Card size="small" title="测试参数">
@@ -508,14 +514,14 @@ onMounted(load);
           </Form.Item>
           <Form.Item label="测试类型"><Select v-model:value="form.kinds" mode="multiple" :disabled="!availableKinds.length || Boolean(form.sourceId)" :options="availableKinds.map((value) => ({ label: value.toUpperCase(), value }))" placeholder="请先选择源代码" /></Form.Item>
           <Form.Item label="适配系统"><Select v-model:value="form.systemTypes" mode="multiple" :disabled="Boolean(form.sourceId)" :options="formSystemOptions" /></Form.Item>
-          <Form.Item label="测试时长（分钟）"><InputNumber v-model:value="form.durationMin" :min="1" :max="10080" class="!w-full" /></Form.Item>
-          <Form.Item label="目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
-          <Form.Item label="CPU worker（0=自动）"><InputNumber v-model:value="form.workers" :min="0" :max="1024" class="!w-full" /></Form.Item>
-          <Form.Item label="CPU 负载方式"><Select v-model:value="form.cpuMethod" :options="['all', 'int32', 'int64', 'float', 'matrix'].map((value) => ({ label: value, value }))" /></Form.Item>
-          <Form.Item label="GPU 序号（0=全部）"><InputNumber v-model:value="form.gpuIndex" :min="0" :max="64" class="!w-full" /></Form.Item>
-          <Form.Item label="硬件种类"><Select v-model:value="form.hardwareTypes" mode="multiple" :disabled="isGpuBurnSource && Boolean(form.gpuProfileId)" :options="formHardwareOptions" /></Form.Item>
+          <Form.Item v-if="showParameters" label="测试时长（分钟）"><InputNumber v-model:value="form.durationMin" :min="1" :max="10080" class="!w-full" /></Form.Item>
+          <Form.Item v-if="showParameters && (isCpuParameter || isMemoryParameter)" label="目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
+          <Form.Item v-if="showParameters && isCpuParameter" label="CPU worker（0=自动）"><InputNumber v-model:value="form.workers" :min="0" :max="1024" class="!w-full" /></Form.Item>
+          <Form.Item v-if="showParameters && isCpuParameter" label="CPU 负载方式"><Select v-model:value="form.cpuMethod" :options="['all', 'int32', 'int64', 'float', 'matrix'].map((value) => ({ label: value, value }))" /></Form.Item>
+          <Form.Item v-if="showParameters && isGpuParameter" label="GPU 序号（0=全部）"><InputNumber v-model:value="form.gpuIndex" :min="0" :max="64" class="!w-full" /></Form.Item>
+          <Form.Item v-if="showParameters && (isCpuParameter || isMemoryParameter || isGpuParameter)" label="硬件种类"><Select v-model:value="form.hardwareTypes" mode="multiple" :disabled="isGpuBurnSource && Boolean(form.gpuProfileId)" :options="formHardwareOptions" /></Form.Item>
         </div>
-        <Card v-if="form.kinds.includes('disk')" class="mb-3" size="small" title="存储测试参数">
+        <Card v-if="showParameters && isStorageParameter" class="mb-3" size="small" title="存储测试参数">
           <div class="grid grid-cols-2 gap-3">
             <Form.Item label="测试文件路径"><Input v-model:value="form.diskOptions.filename" placeholder="/tmp/xibmc-fio-disk.dat" /></Form.Item>
             <Form.Item label="测试文件大小"><Input v-model:value="form.diskOptions.size" placeholder="1G" /></Form.Item>
