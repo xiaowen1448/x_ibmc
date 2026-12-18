@@ -47,7 +47,7 @@ PROFILES = [
         "reference": "gpu-install-linux/packages/nvidia/NVIDIA-Linux-x86_64-580.167.08.run",
         "tested": ["NVIDIA 580 驱动包（CUDA 13.0 组合待目标机验证）"],
         "systems": ["ubuntu2204", "ubuntu2404", "generic"],
-        "gpu_models": ["NVIDIA RTX 40 系列", "NVIDIA H100", "NVIDIA H200", "NVIDIA B200", "NVIDIA GB200"],
+        "gpu_models": ["NVIDIA RTX 40 系列", "NVIDIA L40", "NVIDIA H20-3e", "NVIDIA H100", "NVIDIA H200", "NVIDIA B200", "NVIDIA GB200"],
     },
     {
         "id": "nvidia-550-cuda124",
@@ -65,6 +65,39 @@ PROFILES = [
     },
 ]
 
+COMMON_PROFILE_SPECS = [
+    ("520.61.05", "11.8", "11.8.0", "x86_64", ["NVIDIA T4", "NVIDIA V100", "NVIDIA A100", "NVIDIA A800"]),
+    ("525.60.13", "12.0", "12.0.0", "x86_64", ["NVIDIA A100", "NVIDIA A800", "NVIDIA V100"]),
+    ("530.30.02", "12.1", "12.1.1", "x86_64", ["NVIDIA A100", "NVIDIA A800", "NVIDIA RTX 30 系列"]),
+    ("535.54.03", "12.2", "12.2.2", "x86_64", ["NVIDIA A100", "NVIDIA A800", "NVIDIA RTX 30 系列", "NVIDIA T4"]),
+    ("545.23.06", "12.3", "12.3.2", "x86_64", ["NVIDIA A100", "NVIDIA A800", "NVIDIA RTX 40 系列", "NVIDIA L20"]),
+    ("560.35.05", "12.6", "12.6.3", "x86_64", ["NVIDIA L20", "NVIDIA L40", "NVIDIA A100", "NVIDIA A800", "NVIDIA H100"]),
+    ("575.57.08", "12.9", "12.9.1", "x86_64", ["NVIDIA H100", "NVIDIA H200", "NVIDIA L40", "NVIDIA RTX 40 系列"]),
+    ("580.178.04", "13.0", "13.0.2", "x86_64", ["NVIDIA L40", "NVIDIA H20-3e", "NVIDIA H100", "NVIDIA H200", "NVIDIA RTX 40 系列"]),
+    ("550.54.15", "12.4", "12.4.1", "aarch64", ["NVIDIA Grace H100", "NVIDIA Grace H200", "NVIDIA GB200"]),
+    ("570.148.08", "12.8", "12.8.2", "aarch64", ["NVIDIA Grace H100", "NVIDIA Grace H200", "NVIDIA GB200"]),
+    ("580.167.08", "13.0", "13.0.2", "aarch64", ["NVIDIA Grace H100", "NVIDIA Grace H200", "NVIDIA GB200", "NVIDIA B200"]),
+]
+
+for driver_version, cuda_version, cuda_full, arch, gpu_models in COMMON_PROFILE_SPECS:
+    driver_platform = "Linux-x86_64" if arch == "x86_64" else "Linux-aarch64"
+    cuda_suffix = "linux" if arch == "x86_64" else "linux_sbsa"
+    cuda_package_driver = "580.95.05" if driver_version == "580.178.04" else driver_version
+    PROFILES.append({
+        "id": f"nvidia-{driver_version.split('.')[0]}-cuda{cuda_version.replace('.', '')}-{arch}",
+        "name": f"NVIDIA {driver_version} + CUDA {cuda_version} ({arch})",
+        "driver_version": driver_version,
+        "cuda_version": cuda_version,
+        "minimum_driver": driver_version,
+        "arch": arch,
+        "driver_url": f"https://download.nvidia.com/XFree86/{driver_platform}/{driver_version}/NVIDIA-{driver_platform}-{driver_version}.run",
+        "cuda_url": f"https://developer.download.nvidia.com/compute/cuda/{cuda_full}/local_installers/cuda_{cuda_full}_{cuda_package_driver}_{cuda_suffix}.run",
+        "reference": "NVIDIA 官方 Linux 驱动与 CUDA Toolkit 安装包",
+        "tested": ["常用兼容组合，安装前请确认目标 GPU 与内核支持情况"],
+        "systems": ["ubuntu2204", "ubuntu2404", "kylin-v10", "kylin-v11", "rhel9", "openeuler2203sp3", "openeuler2203sp4", "openeuler2403", "generic"],
+        "gpu_models": gpu_models,
+    })
+
 SYSTEMS = [
     {"id": "ubuntu2204", "label": "Ubuntu 22.04", "arch": "x86_64", "repository": "ubuntu2204"},
     {"id": "ubuntu2404", "label": "Ubuntu 24.04", "arch": "x86_64", "repository": "ubuntu2404"},
@@ -76,7 +109,9 @@ SYSTEMS = [
 CUDA_MINIMUM_DRIVERS = {
     "11.8": "520.61.05",
     "12.0": "525.60.13",
+    "12.1": "525.60.13",
     "12.2": "525.60.13",
+    "12.3": "545.23.06",
     "12.4": "550.54.15",
     "12.6": "525.60.13",
     "12.8": "525.60.13",
@@ -725,7 +760,7 @@ class GpuJobManager:
         threading.Thread(target=self._install, args=(job,), daemon=True).start()
         return job["id"]
 
-    def start_auto(self, host_id: str, components: list[str] | None = None) -> str:
+    def start_auto(self, host_id: str, components: list[str] | None = None, profile_id: str = "") -> str:
         host = stress_hosts.get_host(host_id)
         if not host:
             raise ValueError("测试主机不存在")
@@ -734,6 +769,8 @@ class GpuJobManager:
         components = components or ["driver", "cuda"]
         if any(item not in ("driver", "cuda") for item in components):
             raise ValueError("GPU 安装组件不正确")
+        if any(item.get("host_id") == host_id and item.get("status") == "running" for item in self.list()):
+            raise ValueError("该主机已有 GPU 任务正在运行")
         distro = str(host.get("distro") or host.get("detected_distro") or "generic").lower()
         version = str(host.get("os_version") or "")
         system = "ubuntu2404" if distro == "ubuntu" and version.startswith("24.") else {
@@ -741,11 +778,14 @@ class GpuJobManager:
             "redhat": "rhel9", "centos": "rhel9", "rocky": "rhel9", "almalinux": "rhel9",
         }.get(distro, "generic")
         packages = list_packages()
-        candidates = [item for item in list_profiles() if system in item.get("systems", [])]
-        candidates.sort(key=lambda item: sum(
-            any(pkg["kind"] == component and pkg["version"] == item[f"{component}_version"] for pkg in packages)
-            for component in components
-        ), reverse=True)
+        if profile_id:
+            candidates = [get_profile(profile_id)]
+        else:
+            candidates = [item for item in list_profiles() if system in item.get("systems", [])]
+            candidates.sort(key=lambda item: sum(
+                any(pkg["kind"] == component and pkg["version"] == item[f"{component}_version"] for pkg in packages)
+                for component in components
+            ), reverse=True)
         if not candidates:
             raise ValueError(f"没有适配 {distro} {version} 的 NVIDIA / CUDA 版本配置")
         profile = candidates[0]
@@ -763,7 +803,7 @@ class GpuJobManager:
         threading.Thread(target=self._install, args=(job,), daemon=True).start()
         return job["id"]
 
-    def start_uninstall(self, host_id: str) -> str:
+    def start_uninstall(self, host_id: str, components: list[str] | None = None) -> str:
         host = stress_hosts.get_host(host_id)
         if not host:
             raise ValueError("测试主机不存在")
@@ -771,7 +811,10 @@ class GpuJobManager:
             raise ValueError("NVIDIA 卸载仅支持 Linux SSH 测试主机")
         if any(item.get("host_id") == host_id and item.get("status") == "running" for item in self.list()):
             raise ValueError("该主机已有 GPU 任务正在运行")
-        job = self._new_job("uninstall", host_id=host_id, components=["driver", "cuda"])
+        components = components or ["driver", "cuda"]
+        if any(component not in ("driver", "cuda") for component in components):
+            raise ValueError("GPU 卸载组件不正确")
+        job = self._new_job("uninstall", host_id=host_id, components=components)
         job["steps"] = [
             {"key": "connect", "title": "连接主机并检查系统", "status": "pending"},
             {"key": "driver", "title": "卸载 NVIDIA 驱动", "status": "pending"},
@@ -1080,12 +1123,14 @@ class GpuJobManager:
             else:
                 self.step(job, "cuda", "skipped")
             self.step(job, "verify", "running")
-            verification = transport.run(
-                "nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>&1; "
-                "if [ -x /usr/local/cuda/bin/nvcc ]; then /usr/local/cuda/bin/nvcc --version; fi",
-                timeout=60,
-            )
-            self.log(job, verification.stdout or verification.stderr)
+            if "driver" in job["components"]:
+                verification = transport.run("nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", timeout=60)
+                self.log(job, verification.stdout or verification.stderr)
+            if "cuda" in job["components"]:
+                verification = transport.run("/usr/local/cuda/bin/nvcc --version", timeout=60)
+                self.log(job, verification.stdout or verification.stderr)
+                if verification.exit_code != 0:
+                    raise RuntimeError("CUDA nvcc verification failed")
             if "driver" in job["components"] and verification.exit_code != 0:
                 raise RuntimeError("驱动安装后 nvidia-smi 仍不可用；如刚禁用 nouveau，请重启主机后重试")
             self.step(job, "verify", "done")
@@ -1096,6 +1141,11 @@ class GpuJobManager:
                 "cuda_version": job["profile"]["cuda_version"],
                 "installed_at": time.time(), "job_id": job["id"],
             }
+            tools["cuda_driver"] = True
+            tools["cuda_driver_version"] = job["profile"]["driver_version"]
+            if "cuda" in job["components"]:
+                tools["cuda_toolkit"] = True
+                tools["cuda_toolkit_version"] = job["profile"]["cuda_version"]
             stress_hosts.update_status(job["host_id"], "connected", "NVIDIA GPU 环境已就绪", tools)
             if job.get("reboot_after"):
                 self.log(job, "安装完成，3 秒后重启主机；请等待主机恢复后重新登录", 95)
@@ -1138,8 +1188,13 @@ class GpuJobManager:
             if transport.os_family == "windows":
                 raise ValueError("NVIDIA 卸载仅支持 Linux")
             self.step(job, "connect", "done")
-            self.step(job, "driver", "running")
-            script = """set -euo pipefail
+            components = set(job.get("components") or ["driver", "cuda"])
+            for key in ("driver", "cuda"):
+                if key not in components:
+                    self.step(job, key, "skipped")
+            if "driver" in components:
+                self.step(job, "driver", "running")
+                script = """set -euo pipefail
 if [ -x /usr/bin/nvidia-uninstall ]; then
   /usr/bin/nvidia-uninstall --silent
 elif command -v apt-get >/dev/null; then
@@ -1151,33 +1206,39 @@ elif command -v yum >/dev/null; then
 fi
 rm -f /etc/modprobe.d/blacklist-nouveau.conf /etc/modprobe.d/nvidia-drm-nomodeset.conf
 """
-            transport.put_text("/tmp/xibmc-gpu-uninstall.sh", script)
-            result = transport.run_privileged("bash /tmp/xibmc-gpu-uninstall.sh", timeout=600)
-            self.log(job, (result.stdout or "") + (result.stderr or ""))
-            if result.exit_code != 0:
-                raise RuntimeError("NVIDIA 驱动卸载失败")
-            self.step(job, "driver", "done")
-            self.step(job, "cuda", "running")
-            cuda_script = """set -euo pipefail
+                transport.put_text("/tmp/xibmc-gpu-uninstall.sh", script)
+                result = transport.run_privileged("bash /tmp/xibmc-gpu-uninstall.sh", timeout=600)
+                self.log(job, (result.stdout or "") + (result.stderr or ""))
+                if result.exit_code != 0:
+                    raise RuntimeError("NVIDIA 驱动卸载失败")
+                self.step(job, "driver", "done")
+            if "cuda" in components:
+                self.step(job, "cuda", "running")
+                cuda_script = """set -euo pipefail
 rm -f /usr/local/cuda
 rm -f /etc/profile.d/xibmc-cuda-*.sh
 for directory in /usr/local/cuda-*; do
   [ -f "$directory/.xibmc-installed" ] && rm -rf "$directory"
 done
 """
-            transport.put_text("/tmp/xibmc-cuda-uninstall.sh", cuda_script)
-            result = transport.run_privileged("bash /tmp/xibmc-cuda-uninstall.sh", timeout=300)
-            self.log(job, (result.stdout or "") + (result.stderr or ""))
-            if result.exit_code != 0:
-                raise RuntimeError("CUDA Toolkit 卸载失败")
-            self.step(job, "cuda", "done")
+                transport.put_text("/tmp/xibmc-cuda-uninstall.sh", cuda_script)
+                result = transport.run_privileged("bash /tmp/xibmc-cuda-uninstall.sh", timeout=300)
+                self.log(job, (result.stdout or "") + (result.stderr or ""))
+                if result.exit_code != 0:
+                    raise RuntimeError("CUDA Toolkit 卸载失败")
+                self.step(job, "cuda", "done")
             self.step(job, "verify", "running")
             verification = transport.run("command -v nvidia-smi || true; command -v nvcc || true; find /usr/local -path '*/lib64/libcuda.so.1' -print -quit 2>/dev/null", timeout=30)
             self.log(job, verification.stdout or verification.stderr)
             self.step(job, "verify", "done")
             tools = dict(host.get("tools") or {})
             tools.pop("gpu_environment", None)
-            tools["cuda_driver"] = False
+            if "driver" in components:
+                tools["cuda_driver"] = False
+                tools.pop("cuda_driver_version", None)
+            if "cuda" in components:
+                tools["cuda_toolkit"] = False
+                tools.pop("cuda_toolkit_version", None)
             stress_hosts.update_status(job["host_id"], "connected", "NVIDIA GPU 驱动与 CUDA 已卸载", tools)
             job.update(status="done", progress=100, finished_at=time.time())
             self.log(job, "NVIDIA GPU 驱动与 CUDA 卸载完成", 100)

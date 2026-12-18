@@ -3,16 +3,21 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Alert, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Popover, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, message } from 'ant-design-vue';
+import { Alert, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Popover, Progress, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, message } from 'ant-design-vue';
 
-import { collectOsConfigApi, deleteOsConfigRecordApi, getOsConfigTemplateConfigApi, listAccountsApi, listLocalNicsApi, listOsConfigRecordsApi, listOsConfigTemplatesApi, previewOsConfigTemplateApi, resolveAccountApi, saveOsConfigTemplateConfigApi, scanOsConfigHostsApi, updateOsConfigRecordApi, type AccountItem, type OsConfigRecord, type OsConfigTemplate, type OsTemplateConfig } from '#/api';
+import { collectOsConfigApi, deleteOsConfigRecordApi, detectOsConfigGpuApi, getGpuJobApi, getOsConfigTemplateConfigApi, installOsConfigGpuApi, listAccountsApi, listLocalNicsApi, listOsConfigRecordsApi, listOsConfigTemplatesApi, previewOsConfigTemplateApi, resolveAccountApi, saveOsConfigTemplateConfigApi, scanOsConfigHostsApi, uninstallOsConfigGpuApi, updateOsConfigRecordApi, type AccountItem, type OsConfigRecord, type OsConfigTemplate, type OsTemplateConfig } from '#/api';
 import { downloadFile } from '#/api/download';
 import { connectOsConfigHostApi } from '#/api';
+import { setOsConfigSshApi } from '#/api';
+import { selectOsConfigGpuProfileApi } from '#/api';
 import { manageOsIpmiApi } from '#/api';
 import { updateOsConfigTemplateApi } from '#/api';
 import { getOsConfigRecordCredentialApi, saveDefaultOsConfigTemplateApi } from '#/api';
 import { listOperationLogsApi, recordStressOperationApi, type OperationLog } from '#/api';
 import { deleteOsConfigTemplateApi } from '#/api';
+import { listGpuProfilesApi, type GpuProfile } from '#/api';
+import ToolAction from '../shared/ToolAction.vue';
+import HardwareInfoTabs from './hardware-info-tabs.vue';
 
 defineOptions({ name: 'XibmcServersOsConfig' });
 
@@ -46,6 +51,17 @@ const scanning = ref(false);
 const collecting = ref(false);
 const dataViewOpen = ref(false);
 const ipmiRunning = ref('');
+const gpuRunning = ref('');
+const gpuJob = ref<any>(null);
+const gpuProfiles = ref<GpuProfile[]>([]);
+const gpuInstallOpen = ref(false);
+const gpuInstallRecord = ref<OsConfigRecord | null>(null);
+const gpuSettingsOpen = ref(false);
+const gpuSettingsRecord = ref<OsConfigRecord | null>(null);
+const gpuSettingsProfileId = ref('');
+const gpuInstallProfileId = ref('');
+const gpuInstallComponents = ref<('driver' | 'cuda')[]>(['driver', 'cuda']);
+const sshRunning = ref('');
 const targets = ref<ScanTarget[]>([]);
 const nics = ref<{ name: string; ip: string; cidr: string; virtual: boolean }[]>([]);
 const accounts = ref<AccountItem[]>([]);
@@ -87,10 +103,30 @@ const templateConfig = ref<OsTemplateConfig>({
   gpu: true,
   users: true,
   ipmi_version: true,
+  ipmi_fru: true,
+  ipmi_lan: true,
+  ipmi_chassis: true,
+  ipmi_sensors: true,
+  ipmi_sel: true,
+  ipmi_cpu: true,
+  ipmi_pci: true,
+  ipmi_mc: true,
+  ipmi_sdr: true,
+  ipmi_channels: true,
+  ipmi_sessions: false,
+  ipmi_users: false,
+  ipmi_power: true,
+  ipmi_firmware: true,
+  ipmi_memory: true,
+  ipmi_disk: true,
+  ipmi_raid: true,
+  ipmi_network: true,
+  ipmi_gpu: true,
   ibmc: false,
   ibmc_supported: false,
 });
 const templatePreview = ref<Record<string, any> | null>(null);
+const selectedCollectionField = ref('system');
 const templateConfigSaving = ref(false);
 const templatePreviewLoading = ref(false);
 const collectionFields: { key: keyof OsTemplateConfig; label: string; description: string }[] = [
@@ -105,15 +141,55 @@ const collectionFields: { key: keyof OsTemplateConfig; label: string; descriptio
   { key: 'gpu', label: 'GPU 信息', description: '型号、数量、显存、驱动、CUDA、PCIe 与 NVLink' },
   { key: 'users', label: '系统级用户密码', description: '用户、登录凭据来源与密码是否已配置，不保存明文密码' },
   { key: 'ipmi_version', label: 'IPMI 版本', description: 'ipmitool 客户端版本与可执行文件路径' },
+  { key: 'ipmi_fru', label: 'IPMI 产品 / 主板信息', description: '厂商、型号、序列号、部件号与主板信息' },
+  { key: 'ipmi_lan', label: 'IPMI BMC 网络信息', description: 'BMC IP、MAC、子网掩码与网关' },
+  { key: 'ipmi_chassis', label: 'IPMI 电源 / 机箱信息', description: '电源状态、风扇与机箱入侵状态' },
+  { key: 'ipmi_sensors', label: 'IPMI 传感器信息', description: '温度、电压、风扇与电源传感器' },
+  { key: 'ipmi_sel', label: 'IPMI 系统事件日志', description: 'SEL 硬件事件与故障记录' },
+  { key: 'ipmi_cpu', label: 'IPMI CPU 信息', description: '独立采集 CPU 型号、架构、核心数与线程数' },
+  { key: 'ipmi_pci', label: 'IPMI PCI 设备', description: '采集 PCI 设备型号、厂商、设备 ID 与驱动' },
+  { key: 'ipmi_mc', label: 'IPMI BMC 控制器信息', description: 'BMC 型号、固件、GUID 与设备支持能力' },
+  { key: 'ipmi_sdr', label: 'IPMI 传感器原始记录', description: '完整 SDR 传感器记录与读数' },
+  { key: 'ipmi_channels', label: 'IPMI 通道信息', description: 'LAN、串口等 IPMI 通道配置' },
+  { key: 'ipmi_sessions', label: 'IPMI 会话信息', description: '当前 IPMI 会话与活动连接' },
+  { key: 'ipmi_users', label: 'IPMI 用户信息', description: 'IPMI 用户、权限与通道状态' },
+  { key: 'ipmi_power', label: 'IPMI 功耗信息', description: 'DCMI 实时功耗、峰值与电源统计' },
+  { key: 'ipmi_firmware', label: 'IPMI 固件信息', description: 'BMC 与可升级固件组件状态' },
+  { key: 'ipmi_memory', label: 'IPMI 内存信息', description: '内存总量、DIMM 数量、型号与容量' },
+  { key: 'ipmi_disk', label: 'IPMI 硬盘信息', description: '物理硬盘、NVMe、型号、序列号与容量' },
+  { key: 'ipmi_raid', label: 'IPMI RAID 信息', description: 'RAID 控制器、虚拟盘与硬盘状态' },
+  { key: 'ipmi_network', label: 'IPMI 网卡信息', description: '网卡型号、MAC、速率与驱动' },
+  { key: 'ipmi_gpu', label: 'IPMI GPU 信息', description: 'GPU 型号、数量、显存、驱动与温度' },
   { key: 'ibmc', label: 'iBMC 信息', description: '目标系统支持时采集 FRU、LAN、机箱、传感器与 SEL' },
 ];
+const visibleCollectionFields = computed(() => collectionFields.filter((field) => !String(field.key).startsWith('ipmi_') || field.key === 'ipmi_version' || templateConfig.value.ipmi_version));
+const visibleTemplateFields = computed(() => collectionFields.filter((field) => !String(field.key).startsWith('ipmi_') || field.key === 'ipmi_version' || templateFormConfig.value.ipmi_version));
+const collectionFieldPreview = computed(() => {
+  if (!selectedCollectionField.value) return templatePreview.value;
+  const key = selectedCollectionField.value;
+  const section = key.startsWith('ipmi_') && key !== 'ipmi_version'
+    ? (templatePreview.value?.available_sections ?? templatePreview.value?.sections)?.ipmi_hardware?.[key.replace(/^ipmi_/, '')]
+    : (templatePreview.value?.available_sections ?? templatePreview.value?.sections)?.[key];
+  return section ?? { enabled: Boolean(templateConfig.value[key as keyof OsTemplateConfig]) };
+});
+const collectionFieldPreviewTitle = computed(() => selectedCollectionField.value
+  ? `${collectionFields.find((field) => field.key === selectedCollectionField.value)?.label || selectedCollectionField.value} · JSON 预览`
+  : '完整模板 · JSON 预览');
+const ipmiSectionLabels: Record<string, string> = {
+  fru: 'IPMI 产品 / 主板信息', lan: 'IPMI BMC 网络信息', chassis: 'IPMI 电源 / 机箱信息',
+  sensors: 'IPMI 传感器信息', sel: 'IPMI 系统事件日志（SEL）', cpu: 'IPMI CPU 信息', pci: 'IPMI PCI 设备',
+  mc: 'IPMI BMC 控制器信息', sdr: 'IPMI 传感器原始记录', channels: 'IPMI 通道信息', sessions: 'IPMI 会话信息',
+  users: 'IPMI 用户信息', power: 'IPMI 功耗信息', firmware: 'IPMI 固件信息', memory: 'IPMI 内存信息',
+  disk: 'IPMI 硬盘信息', raid: 'IPMI RAID 信息', network: 'IPMI 网卡信息', gpu: 'IPMI GPU 信息',
+};
 let sequence = 0;
 
 const recordColumns = [
   { title: '主机名称', dataIndex: 'name', key: 'name', width: 150 },
   { title: 'IP 地址', dataIndex: 'host', key: 'host', width: 140 },
-  { title: '状态', dataIndex: 'status', key: 'status', width: 110 },
+  { title: '状态', dataIndex: 'status', key: 'status', width: 160 },
   { title: '操作系统', dataIndex: 'system', key: 'system', width: 210 },
+  { title: 'GPU 驱动', dataIndex: 'gpu', key: 'gpu', width: 280 },
   { title: 'IPMI', dataIndex: 'ipmi', key: 'ipmi', width: 220 },
   { title: '数据模板', dataIndex: 'template', key: 'template', width: 220 },
   { title: '操作', dataIndex: 'action', key: 'action', width: 360 },
@@ -162,9 +238,10 @@ function collectionBaseFolder(path: string) {
 async function load() {
   loading.value = true;
   try {
-    const [recordResult, templateResult] = await Promise.all([listOsConfigRecordsApi(), listOsConfigTemplatesApi()]);
+    const [recordResult, templateResult, gpuResult] = await Promise.all([listOsConfigRecordsApi(), listOsConfigTemplatesApi(), listGpuProfilesApi()]);
     records.value = recordResult.records ?? [];
     templates.value = templateResult.templates ?? [];
+    gpuProfiles.value = gpuResult.profiles ?? [];
     if (!current.value && records.value[0]) current.value = records.value[0];
   } finally {
     loading.value = false;
@@ -409,6 +486,146 @@ async function runIpmiAction(record: OsConfigRecord, action: 'check' | 'install'
   }
 }
 
+function updateGpuRecord(record: OsConfigRecord) {
+  records.value = records.value.map((item) => item.id === record.id ? record : item);
+}
+
+async function toggleSsh(record: OsConfigRecord) {
+  if (sshRunning.value) return;
+  sshRunning.value = record.id;
+  try {
+    const result = await setOsConfigSshApi(record.id, record.connection_status === 'connected' ? 'disconnect' : 'connect');
+    updateGpuRecord(result.record);
+    message.success(result.record.connection_status === 'connected' ? 'SSH 已连接' : 'SSH 已断开');
+  } catch (error: any) {
+    message.error(error?.message ?? 'SSH 操作失败');
+    await load();
+  } finally {
+    sshRunning.value = '';
+  }
+}
+
+function ipmiSectionRows(section: { output?: string }) {
+  const rows = (section.output || '').split('\n').map((line) => {
+    const match = line.match(/^([^:=]+?)\s*[:=]\s*(.*)$/);
+    return match ? { key: (match[1] || '').trim(), value: (match[2] || '').trim() } : null;
+  }).filter((item): item is { key: string; value: string } => Boolean(item));
+  return rows;
+}
+
+function gpuProfileOptions(record: OsConfigRecord) {
+  const system = record.system ?? {};
+  const distro = String(system.distro || system.id || 'generic').toLowerCase();
+  const version = String(system.version_id || system.version || '');
+  const systemId = distro === 'ubuntu'
+    ? (version.startsWith('24.') ? 'ubuntu2404' : 'ubuntu2204')
+    : distro === 'kylin'
+      ? 'kylin-v10'
+      : ['rhel', 'redhat', 'centos', 'rocky', 'almalinux'].includes(distro)
+        ? 'rhel9'
+        : distro === 'openeuler'
+          ? (version.startsWith('24.03') ? 'openeuler2403' : String(system.pretty_name || '').toUpperCase().includes('SP4') ? 'openeuler2203sp4' : 'openeuler2203sp3')
+          : 'generic';
+  const arch = String(system.arch || '').toLowerCase();
+  const detected = record.gpu_info?.profiles?.length ? record.gpu_info.profiles : gpuProfiles.value;
+  return detected.filter((profile) => profile.systems.includes(systemId) && (!arch || !profile.arch || profile.arch.toLowerCase() === arch)).map((profile) => ({
+    label: `${profile.name} · 驱动 ${profile.driver_version} · CUDA ${profile.cuda_version}`,
+    value: profile.id,
+  }));
+}
+
+function gpuProfileMismatch(record: OsConfigRecord) {
+  if (!record.gpu_info?.profile_id) return false;
+  return Boolean(record.gpu_info.profile_mismatch) || !gpuProfileOptions(record).some((profile) => profile.value === record.gpu_info?.profile_id);
+}
+
+const selectedGpuInstallProfile = computed(() => {
+  const profiles = gpuInstallRecord.value?.gpu_info?.profiles?.length ? gpuInstallRecord.value.gpu_info.profiles : gpuProfiles.value;
+  return profiles.find((profile) => profile.id === gpuInstallProfileId.value);
+});
+
+function openGpuInstall(record: OsConfigRecord, component: 'driver' | 'cuda' = 'driver') {
+  if (!record.gpu_info?.profile_id) {
+    message.warning('请先选择驱动和 CUDA 版本');
+    openGpuSettings(record);
+    return;
+  }
+  if (gpuProfileMismatch(record)) {
+    message.warning('压力测试参数不匹配，请重新选择驱动和 CUDA 版本');
+    return;
+  }
+  gpuInstallRecord.value = record;
+  gpuInstallProfileId.value = record.gpu_info?.profile_id || gpuProfileOptions(record)[0]?.value || '';
+  gpuInstallComponents.value = [component];
+  gpuInstallOpen.value = true;
+}
+
+function openGpuSettings(record: OsConfigRecord) {
+  gpuSettingsRecord.value = record;
+  gpuSettingsProfileId.value = record.gpu_info?.profile_id || gpuProfileOptions(record)[0]?.value || '';
+  gpuSettingsOpen.value = true;
+}
+
+async function saveGpuSettings() {
+  if (!gpuSettingsRecord.value || !gpuSettingsProfileId.value) return message.warning('请选择驱动和 CUDA 版本');
+  try {
+    const result = await selectOsConfigGpuProfileApi(gpuSettingsRecord.value.id, gpuSettingsProfileId.value);
+    updateGpuRecord(result.record);
+    gpuSettingsOpen.value = false;
+    message.success('驱动 / CUDA 版本已选择');
+  } catch (error: any) {
+    message.error(error?.message ?? '版本选择失败');
+  }
+}
+
+function gpuComponents(record: OsConfigRecord) {
+  return [
+    { key: 'driver' as const, label: 'NVIDIA 驱动', installed: Boolean(record.gpu_info?.driver_installed), version: record.gpu_info?.driver_version || '' },
+    { key: 'cuda' as const, label: 'CUDA', installed: Boolean(record.gpu_info?.cuda_installed), version: record.gpu_info?.cuda_version || '' },
+  ];
+}
+
+async function detectGpu(record: OsConfigRecord) {
+  gpuRunning.value = `${record.id}:detect`;
+  try {
+    const result = await detectOsConfigGpuApi(record.id);
+    updateGpuRecord(result.record);
+    message.success(result.gpu_info.models.length ? `检测到 GPU：${result.gpu_info.models.join('、')}` : '未检测到 GPU 硬件');
+  } catch (error: any) {
+    message.error(error?.message ?? 'GPU 检测失败');
+  } finally {
+    gpuRunning.value = '';
+  }
+}
+
+async function runGpuAction(record: OsConfigRecord, action: 'install' | 'uninstall', component: 'driver' | 'cuda' = 'driver') {
+  gpuRunning.value = `${record.id}:${action === 'install' ? gpuInstallComponents.value.join(',') : component}:${action}`;
+  gpuJob.value = null;
+  try {
+    const result = action === 'install' ? await installOsConfigGpuApi(record.id, gpuInstallProfileId.value, gpuInstallComponents.value) : await uninstallOsConfigGpuApi(record.id, [component]);
+    if (action === 'install') gpuInstallOpen.value = false;
+    message.success({ content: action === 'install' ? 'GPU 驱动 / CUDA 安装任务已启动' : 'GPU 驱动 / CUDA 卸载任务已启动', key: `os-gpu-${record.id}`, duration: 0 });
+    const deadline = Date.now() + 2 * 60 * 60 * 1000;
+    while (Date.now() < deadline) {
+      const job = await getGpuJobApi(result.job_id);
+      gpuJob.value = job;
+      if (['done', 'failed', 'stopped'].includes(job.status)) {
+        if (job.status === 'done') message.success({ content: action === 'install' ? 'GPU 驱动 / CUDA 安装完成' : 'GPU 驱动 / CUDA 卸载完成', key: `os-gpu-${record.id}` });
+        else message.error({ content: job.error || 'GPU 任务执行失败', key: `os-gpu-${record.id}` });
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    const detected = await detectOsConfigGpuApi(record.id);
+    updateGpuRecord(detected.record);
+  } catch (error: any) {
+    message.error({ content: error?.message ?? 'GPU 操作失败', key: `os-gpu-${record.id}` });
+  } finally {
+    gpuRunning.value = '';
+    gpuJob.value = null;
+  }
+}
+
 async function recollectRecord(record: OsConfigRecord) {
   const password = sessionPasswords.get(record.id) ?? '';
   collectionProgressRecord.value = record;
@@ -434,7 +651,7 @@ async function recollectRecord(record: OsConfigRecord) {
       port: record.port,
       username: record.username,
       password,
-      use_ipmi: record.ipmi_enabled === true && Boolean(collectionConfig.ipmi_version || (collectionConfig.ibmc && collectionConfig.ibmc_supported)),
+      use_ipmi: Boolean(collectionConfig.ipmi_version || (collectionConfig.ibmc && collectionConfig.ibmc_supported)),
       collection_config: selectedTemplate ? undefined : collectionConfig,
     });
     current.value = result.record;
@@ -547,8 +764,40 @@ onMounted(async () => {
     <Card class="mb-4" size="small" title="主机列表">
       <Table :columns="recordColumns" :data-source="records" :loading="loading" row-key="id" size="small" :pagination="{ pageSize: 10 }">
         <template #bodyCell="{ column, record }">
-          <template v-if="column.dataIndex === 'status'"><Tag :color="recordStatus(record) === 'collected' ? 'success' : recordStatus(record) === 'failed' ? 'error' : 'processing'">{{ recordStatus(record) === 'collected' ? '已采集' : recordStatus(record) === 'failed' ? '采集失败' : '待采集' }}</Tag></template>
-          <template v-else-if="column.dataIndex === 'system'">{{ record.system.pretty_name || record.system.os_name || '尚未采集' }}{{ record.system.kernel ? ` · ${record.system.kernel}` : '' }}</template>
+          <template v-if="column.dataIndex === 'status'">
+            <div class="space-y-1">
+              <div class="text-xs text-gray-500">SSH</div>
+              <button type="button" class="flex items-center gap-1 text-xs hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50" :disabled="sshRunning === record.id" :title="record.connection_message || (record.connection_status === 'connected' ? '点击断开 SSH' : '点击连接 SSH')" @click="toggleSsh(record as OsConfigRecord)">
+                <svg v-if="sshRunning === record.id" class="h-4 w-4 shrink-0 animate-spin text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" opacity="0.25" /><path d="M21 12a9 9 0 0 0-9-9" /></svg>
+                <svg v-else-if="record.connection_status === 'connected'" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
+                <svg v-else class="h-4 w-4 shrink-0 text-red-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m9 9 6 6m0-6-6 6" /></svg>
+                <span :class="record.connection_status === 'connected' ? 'text-green-600' : 'text-red-500'">{{ sshRunning === record.id ? '连接中' : record.connection_status === 'connected' ? '已连接' : '已断开' }}</span>
+              </button>
+              <Tag :color="recordStatus(record) === 'collected' ? 'success' : recordStatus(record) === 'failed' ? 'error' : 'processing'">{{ recordStatus(record) === 'collected' ? '已采集' : recordStatus(record) === 'failed' ? '采集失败' : '待采集' }}</Tag>
+            </div>
+          </template>
+          <template v-else-if="column.dataIndex === 'system'">
+            <div>{{ record.system.pretty_name || [record.system.os_name, record.system.version_id || record.system.version].filter(Boolean).join(' ') || '尚未采集' }}</div>
+            <div v-if="record.system.kernel" class="text-xs text-gray-400">{{ record.system.kernel }}</div>
+          </template>
+          <template v-else-if="column.dataIndex === 'gpu'">
+            <div class="space-y-1 text-xs">
+              <div class="divide-y divide-gray-100 dark:divide-gray-800">
+                <div v-if="gpuProfileMismatch(record as OsConfigRecord)" class="py-1 text-xs text-red-500">压力测试参数不匹配</div>
+                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.key" class="flex min-w-0 items-center gap-1 py-1.5">
+                  <svg v-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
+                  <ToolAction v-else icon="install" :label="`安装${component.label}`" icon-only :disabled="gpuProfileMismatch(record as OsConfigRecord)" :loading="gpuRunning === `${record.id}:${component.key}:install`" @click="openGpuInstall(record as OsConfigRecord, component.key)" />
+                  <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">{{ component.label }}</span>
+                  <span class="shrink-0" :class="component.installed ? 'text-green-600' : 'text-orange-500'">{{ component.installed ? '已安装' : '未安装' }}</span>
+                  <span v-if="record.gpu_info?.profile_id" class="max-w-24 shrink-0 truncate font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
+                  <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key)" />
+                  <ToolAction icon="detect" :label="`检测${component.label}`" icon-only :loading="gpuRunning === `${record.id}:detect`" @click="detectGpu(record as OsConfigRecord)" />
+                  <ToolAction icon="config" label="选择驱动 / CUDA 版本" icon-only @click="openGpuSettings(record as OsConfigRecord)" />
+                </div>
+              </div>
+              <Progress v-if="gpuJob && (gpuRunning.endsWith(':install') || gpuRunning.endsWith(':uninstall'))" :percent="gpuJob.progress || 0" size="small" class="mt-2" />
+            </div>
+          </template>
           <template v-else-if="column.dataIndex === 'ipmi'">
             <template v-if="record.ipmi_enabled !== true"><Tag color="default">未开启</Tag></template>
             <template v-else>
@@ -598,11 +847,16 @@ onMounted(async () => {
             <template #bodyCell="{ column, record }"><pre v-if="column.dataIndex === 'value'" class="m-0 max-h-80 overflow-auto whitespace-pre-wrap text-xs">{{ typeof record.value === 'object' ? JSON.stringify(record.value, null, 2) : record.value }}</pre></template>
           </Table>
         </Tabs.TabPane>
+        <Tabs.TabPane key="hardware" tab="硬件详情">
+          <HardwareInfoTabs v-if="current.hardware" :hardware="current.hardware" />
+          <Empty v-else description="暂无硬件详情，请重新采集" />
+        </Tabs.TabPane>
         <Tabs.TabPane key="ipmi" tab="IPMI 硬件信息">
           <Alert v-if="current.ipmi.error" class="mb-3" type="error" show-icon :message="current.ipmi.error" />
           <div v-for="(section, key) in current.ipmi.sections" :key="key" class="mb-4">
-            <div class="mb-2 font-medium">{{ key }} <Tag :color="section.ok ? 'success' : 'error'">{{ section.ok ? '成功' : '失败' }}</Tag></div>
-            <pre class="max-h-96 overflow-auto rounded bg-[#1e1e1e] p-3 text-xs leading-5 text-[#d4d4d4]">{{ section.output }}</pre>
+            <div class="mb-2 font-medium">{{ ipmiSectionLabels[String(key)] || key }} <Tag :color="section.ok ? 'success' : 'error'">{{ section.ok ? '成功' : '失败' }}</Tag></div>
+            <Table v-if="ipmiSectionRows(section).length" :data-source="ipmiSectionRows(section)" row-key="key" size="small" :pagination="false" :scroll="{ y: 320 }" :columns="[{ title: '硬件参数', dataIndex: 'key', width: 280 }, { title: '采集信息', dataIndex: 'value' }]" />
+            <pre v-else class="max-h-96 overflow-auto rounded bg-[#1e1e1e] p-3 text-xs leading-5 text-[#d4d4d4]">{{ section.output }}</pre>
           </div>
           <Empty v-if="!Object.keys(current.ipmi.sections || {}).length" description="未采集到 IPMI 硬件信息" />
         </Tabs.TabPane>
@@ -697,7 +951,7 @@ onMounted(async () => {
         <Form.Item label="模板名称"><Input v-model:value="templateName" /></Form.Item>
         <Card v-if="editingTemplateId" size="small" title="采集项配置">
           <div class="grid grid-cols-2 gap-3">
-            <Form.Item v-for="field in collectionFields" :key="field.key" :label="field.label" :extra="field.description">
+            <Form.Item v-for="field in visibleTemplateFields" :key="field.key" :label="field.label" :extra="field.description">
               <Switch v-model:checked="templateFormConfig[field.key]" :disabled="field.key === 'ibmc' && !templateFormConfig.ibmc_supported" />
             </Form.Item>
           </div>
@@ -710,27 +964,31 @@ onMounted(async () => {
       <Tabs v-model:activeKey="templateConfigTab">
         <Tabs.TabPane key="config" tab="采集配置与预览">
           <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card size="small" title="采集项配置">
+            <Card size="small" title="采集项配置" class="flex h-[62vh] min-h-0 flex-col">
               <Form layout="vertical">
                 <Form.Item label="模板名称">
                   <Input v-model:value="templateConfigName" @change="previewTemplate" />
                 </Form.Item>
               </Form>
+              <div class="max-h-[42vh] overflow-y-auto">
               <Table
                 :columns="[
                   { dataIndex: 'label', key: 'label' },
                   { dataIndex: 'enabled', key: 'enabled', width: 70 },
                 ]"
-                :data-source="collectionFields"
+                :data-source="visibleCollectionFields"
                 row-key="key"
+                :row-class-name="(record: any) => record.key === selectedCollectionField ? 'bg-blue-50 dark:bg-blue-950/30' : ''"
                 size="small"
                 :pagination="false"
                 :show-header="false"
               >
                 <template #bodyCell="{ column, record }">
                   <template v-if="column.dataIndex === 'label'">
-                    <div class="font-medium">{{ record.label }}</div>
-                    <div class="text-xs text-gray-500">{{ record.description }}</div>
+                    <button type="button" class="block w-full text-left" @click="selectedCollectionField = record.key">
+                      <div class="font-medium">{{ record.label }}</div>
+                      <div class="text-xs text-gray-500">{{ record.description }}</div>
+                    </button>
                   </template>
                   <template v-else>
                     <Switch
@@ -741,6 +999,7 @@ onMounted(async () => {
                   </template>
                 </template>
               </Table>
+              </div>
               <div class="mt-3 flex items-center justify-between rounded border border-dashed p-3">
                 <div>
                   <div class="font-medium">目标系统支持 iBMC</div>
@@ -753,13 +1012,12 @@ onMounted(async () => {
                 <Button :loading="templateConfigSaving" type="primary" @click="saveTemplateConfig">保存默认模板</Button>
               </div>
             </Card>
-            <Card size="small" title="系统模板数据格式预览">
+            <Card size="small" :title="collectionFieldPreviewTitle" class="flex h-[62vh] min-h-0 flex-col">
               <template #extra>
-                <Button :loading="templatePreviewLoading" size="small" @click="previewTemplate">刷新预览</Button>
+                <Button size="small" @click="selectedCollectionField = ''">完整预览</Button>
               </template>
-              <Alert class="mb-3" type="info" show-icon message="预览数据参考 gpu-install-linux 中的 Ubuntu 22.04 + 8×NVIDIA H20-3e 服务器报告，仅用于展示模板结构。" />
-              <Spin :spinning="templatePreviewLoading">
-                <pre class="max-h-[62vh] min-h-[420px] overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]">{{ JSON.stringify(templatePreview, null, 2) }}</pre>
+              <Spin :spinning="templatePreviewLoading" class="min-h-0 flex-1">
+                <pre class="h-[52vh] overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]">{{ JSON.stringify(collectionFieldPreview, null, 2) }}</pre>
               </Spin>
             </Card>
           </div>
@@ -780,6 +1038,23 @@ onMounted(async () => {
           <Empty v-if="!templates.length" description="采集主机后自动生成系统模板" />
         </Tabs.TabPane>
       </Tabs>
+    </Modal>
+    <Modal v-model:open="gpuSettingsOpen" title="选择 NVIDIA 驱动 / CUDA 版本" ok-text="保存选择" @ok="saveGpuSettings">
+      <Form layout="vertical">
+        <Form.Item label="目标主机"><Input :value="gpuSettingsRecord ? `${gpuSettingsRecord.name} · ${gpuSettingsRecord.host}` : ''" disabled /></Form.Item>
+        <Form.Item label="系统类型 / 架构"><Input :value="gpuSettingsRecord ? `${gpuSettingsRecord.system?.pretty_name || gpuSettingsRecord.system?.distro || '-'} · ${gpuSettingsRecord.system?.arch || '-'}` : ''" disabled /></Form.Item>
+        <Form.Item label="驱动和 CUDA 版本">
+          <Select v-model:value="gpuSettingsProfileId" class="w-full" :options="gpuSettingsRecord ? gpuProfileOptions(gpuSettingsRecord) : []" placeholder="选择兼容的驱动和 CUDA 版本" />
+        </Form.Item>
+      </Form>
+      <Alert type="info" show-icon message="仅展示与主机系统类型和架构兼容的配置。" />
+    </Modal>
+
+    <Modal v-model:open="gpuInstallOpen" title="安装 NVIDIA GPU 驱动 / CUDA" :confirm-loading="gpuRunning === `${gpuInstallRecord?.id}:${gpuInstallComponents.join(',')}:install`" ok-text="开始安装" @ok="gpuInstallRecord && runGpuAction(gpuInstallRecord, 'install', gpuInstallComponents[0] || 'driver')">
+      <Form layout="vertical">
+        <Form.Item label="目标主机"><Input :value="gpuInstallRecord ? `${gpuInstallRecord.name} · ${gpuInstallRecord.host}` : ''" disabled /></Form.Item>
+      </Form>
+      <Alert v-if="selectedGpuInstallProfile" class="mb-3" type="info" show-icon :message="`NVIDIA 驱动 ${selectedGpuInstallProfile.driver_version} · CUDA ${selectedGpuInstallProfile.cuda_version}`" description="将安装当前选择版本，安装步骤和日志可在“任务和日志”页面查看。" />
     </Modal>
   </Page>
 </template>

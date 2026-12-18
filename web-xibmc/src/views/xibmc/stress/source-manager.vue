@@ -34,6 +34,7 @@ const columns = [
   { title: '依赖', dataIndex: 'dependency_status', key: 'dependency_status', width: 280 },
   { title: '文件数', dataIndex: 'file_count', key: 'file_count', width: 90 },
   { title: '大小', dataIndex: 'size_bytes', key: 'size_bytes', width: 110 },
+  { title: '预编译文件', dataIndex: 'precompiled', key: 'precompiled', width: 300 },
   { title: '操作', dataIndex: 'action', key: 'action', width: 130 },
 ];
 
@@ -128,6 +129,13 @@ async function remove(source: StressSource) {
           </Tag>
         </template>
         <template v-else-if="column.dataIndex === 'size_bytes'">{{ formatSize(record.size_bytes) }}</template>
+        <template v-else-if="column.dataIndex === 'precompiled'">
+          <div v-if="!record.precompiled?.length" class="text-xs text-gray-400">暂无预编译文件</div>
+          <div v-for="item in record.precompiled" :key="`${item.os_family}-${item.os_version}-${item.arch}-${item.binary_name}`" class="text-xs">
+            <div class="font-mono">{{ item.binary_name }} · {{ formatSize(item.size_bytes) }}</div>
+            <div class="text-gray-400">{{ item.os_family }} {{ item.os_version }} · {{ item.arch }}</div>
+          </div>
+        </template>
         <template v-else-if="column.dataIndex === 'location'"><span class="block truncate font-mono text-xs" :title="formatLocation(record as StressSource)">{{ formatLocation(record as StressSource) }}</span></template>
         <template v-else-if="column.dataIndex === 'kinds'">
           <Tag v-for="kind in displayKinds(record.kinds)" :key="kind" color="blue">{{ kind }}</Tag>

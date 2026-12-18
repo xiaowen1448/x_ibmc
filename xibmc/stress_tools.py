@@ -221,6 +221,8 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "has_binary": bool(item.get("binary_path")),
         "kinds": item.get("kinds") or ["x86cpu"],
         "duration_min": int(item.get("duration_min") or 10),
+        "cpu_duration_min": int(item.get("cpu_duration_min") or item.get("duration_min") or 10),
+        "memory_duration_min": int(item.get("memory_duration_min") or item.get("duration_min") or 10),
         "percent": int(item.get("percent") or 99),
         "mem_mb": int(item.get("mem_mb") or 0),
         "workers": int(item.get("workers") or 0),
@@ -228,9 +230,11 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "gpu_index": int(item.get("gpu_index") or 0),
         "disk_options": item.get("disk_options") or {},
         "result_template_id": item.get("result_template_id") or "",
+        "result_template_ids": item.get("result_template_ids") or ([item.get("result_template_id")] if item.get("result_template_id") else []),
         "result_fields": normalized_fields,
         "builtin_tool": item.get("builtin_tool") or "",
         "source_id": item.get("source_id") or "",
+        "source_ids": item.get("source_ids") or ([item.get("source_id")] if item.get("source_id") else []),
         "gpu_profile_id": item.get("gpu_profile_id") or "",
         "host_id": item.get("host_id") or "",
         "created_at": item.get("created_at") or 0,
@@ -253,14 +257,31 @@ def _with_source_profile(item: dict[str, Any]) -> dict[str, Any]:
     source_name = str((source or {}).get("name") or item.get("name") or "")
     profile = stress_sources.infer_source_profile(source_name)
     result = dict(item)
-    for key in ("dependencies", "build_command"):
-        if not result.get(key) and profile.get(key):
-            result[key] = profile[key]
-    if not result.get("kind_commands") and profile.get("kind_commands"):
-        result["kind_commands"] = profile["kind_commands"]
-    if result.get("command") in ("", "{tool} -d {duration}") and profile.get("kind_commands"):
-        result["command"] = next(iter(profile["kind_commands"].values()))
+    if source:
+        for key in ("dependencies", "build_command"):
+            if profile.get(key):
+                result[key] = profile[key]
+        if profile.get("kind_commands"):
+            result["kind_commands"] = dict(profile["kind_commands"])
+            result["command"] = next(iter(profile["kind_commands"].values()))
     return result
+
+
+def tool_source_variants(tool: dict[str, Any]) -> list[dict[str, Any]]:
+    source_ids = tool.get("source_ids") or ([tool.get("source_id")] if tool.get("source_id") else [])
+    if not source_ids:
+        return [dict(tool)]
+    variants: list[dict[str, Any]] = []
+    for source_id in source_ids:
+        source = stress_sources.get_source(source_id)
+        variant = dict(tool)
+        variant["source_id"] = source_id
+        variant["source_ids"] = list(source_ids)
+        variant["kinds"] = [kind for kind in tool.get("kinds") or [] if kind in (source or {}).get("kinds", [])]
+        if not variant["kinds"]:
+            continue
+        variants.append(_with_source_profile(variant))
+    return variants
 
 
 def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any = None, tool_id: str = "") -> dict[str, Any]:
@@ -273,6 +294,21 @@ def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any
         kinds = [kinds]
     if not kinds:
         raise ValueError("请至少选择一种测试类型")
+    source_ids = payload.get("source_ids") or ([payload.get("source_id")] if payload.get("source_id") else [])
+    if isinstance(source_ids, str):
+        source_ids = [item.strip() for item in source_ids.split(",") if item.strip()]
+    source_ids = list(dict.fromkeys(str(item) for item in source_ids if str(item)))
+    result_template_id = str(payload.get("result_template_id") or "")
+    result_template_ids = payload.get("result_template_ids") or ([result_template_id] if result_template_id else [])
+    if isinstance(result_template_ids, str):
+        result_template_ids = [item.strip() for item in result_template_ids.split(",") if item.strip()]
+    result_template_ids = list(dict.fromkeys(str(item) for item in result_template_ids if str(item)))
+    if not result_template_ids:
+        from .stress_result_templates import list_templates
+
+        template_kinds = {"cpu" if kind in {"cpu", "x86cpu", "armcpu"} else kind for kind in kinds}
+        result_template_ids = [item["id"] for item in list_templates() if item.get("enabled") and item.get("kind") in template_kinds]
+    result_template_id = result_template_ids[0] if result_template_ids else result_template_id
     if not payload.get("builtin_tool") and "{tool}" not in command:
         raise ValueError("执行命令必须包含 {tool} 占位符")
     with _LOCK:
@@ -300,16 +336,20 @@ def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any
             "source_text": str(payload.get("source_text") or ""),
             "kinds": kinds,
             "duration_min": int(payload.get("duration_min") or 10),
+            "cpu_duration_min": int(payload.get("cpu_duration_min") or payload.get("duration_min") or 10),
+            "memory_duration_min": int(payload.get("memory_duration_min") or payload.get("duration_min") or 10),
             "percent": int(payload.get("percent") or 99),
             "mem_mb": int(payload.get("mem_mb") or 0),
             "workers": int(payload.get("workers") or 0),
             "cpu_method": str(payload.get("cpu_method") or "all"),
             "gpu_index": int(payload.get("gpu_index") or 0),
             "disk_options": dict(payload.get("disk_options") or {}),
-            "result_template_id": str(payload.get("result_template_id") or ""),
+            "result_template_id": result_template_id,
+            "result_template_ids": result_template_ids,
             "result_fields": [value.strip() for value in str(payload.get("result_fields") or "").split(",") if value.strip()] if isinstance(payload.get("result_fields"), str) else payload.get("result_fields") or [],
             "builtin_tool": str(payload.get("builtin_tool") or ""),
-            "source_id": str(payload.get("source_id") or ""),
+            "source_id": source_ids[0] if source_ids else "",
+            "source_ids": source_ids,
             "gpu_profile_id": str(payload.get("gpu_profile_id") or ""),
             "host_id": str(payload.get("host_id") or ""),
             "updated_at": now,

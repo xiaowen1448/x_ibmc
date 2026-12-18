@@ -41,6 +41,22 @@ async def delete_image_entry(entry_id: str) -> dict[str, Any]:
     return {"ok": True, "deleted": entry_id}
 
 
+@router.put("/image-lib/entries/{entry_id}")
+async def update_image_entry(entry_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    from ... import storage
+    import json
+    try:
+        items = json.loads(storage.get_setting("image.lib.entries", "[]"))
+    except (TypeError, ValueError):
+        items = []
+    item = next((entry for entry in items if entry.get("id") == entry_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="镜像记录不存在")
+    item.update({"name": str(payload.get("name") or item.get("name") or "").strip(), "note": str(payload.get("note") or "").strip()})
+    storage.set_setting("image.lib.entries", json.dumps(items, ensure_ascii=False))
+    return {"ok": True, "item": item}
+
+
 @router.get("/image-lib/isos")
 async def list_isos() -> dict[str, Any]:
     return {"ok": True, "items": [record.to_dict() for record in iso_catalog.ISOCatalog().list_isos()]}
@@ -65,6 +81,44 @@ async def import_iso(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     eiso.reset_index()
     return {"ok": True, "item": record.to_dict()}
+
+
+@router.post("/image-lib/isos/import-folder")
+async def import_iso_folder(payload: dict[str, Any]) -> dict[str, Any]:
+    from fastapi.concurrency import run_in_threadpool
+    try:
+        return {"ok": True, **await run_in_threadpool(imagelib.import_local_directory, str((payload or {}).get("directory") or ""))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/image-lib/isos/{iso_id}")
+async def update_iso(iso_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    from ... import storage
+    catalog = iso_catalog.ISOCatalog()
+    record = catalog.get(iso_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="ISO 不存在")
+    filename = str((payload or {}).get("filename") or "").strip()
+    if filename:
+        if Path(filename).name != filename or filename in {".", ".."} or Path(filename).suffix.lower() not in {".iso", ".img"}:
+            raise HTTPException(status_code=400, detail="文件名必须为 .iso 或 .img，且不能包含路径")
+        old_path = (media_svc.iso_dir() / record.filename).resolve()
+        new_path = (media_svc.iso_dir() / filename).resolve()
+        try:
+            old_path.relative_to(media_svc.iso_dir().resolve())
+            new_path.relative_to(media_svc.iso_dir().resolve())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="非法镜像路径") from exc
+        if new_path.exists() and new_path != old_path:
+            raise HTTPException(status_code=400, detail="目标文件名已存在")
+        if new_path != old_path:
+            old_path.rename(new_path)
+            storage.update_pxe_iso(iso_id, {"filename": filename})
+    if "note" in payload:
+        imagelib.set_image_note(iso_id, str(payload.get("note") or ""))
+    eiso.reset_index()
+    return {"ok": True, "item": catalog.get(iso_id).to_dict()}
 
 
 @router.post("/image-lib/isos/{iso_id}/import")

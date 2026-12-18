@@ -18,6 +18,7 @@ export interface BmcItem {
 export interface BmcState {
   power_state: string;
   model: string;
+  product_name?: string | null;
   manufacturer: string;
   serial: string;
   bios_version: string;

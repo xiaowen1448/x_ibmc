@@ -43,6 +43,21 @@ _RESET_MAP = {
 # 统一启动设备 → Redfish BootSourceOverrideTarget
 _BOOT_MAP = {"pxe": "Pxe", "cd": "Cd", "hdd": "Hdd", "none": "None"}
 
+def _system_product_name(doc: dict[str, Any]) -> str:
+    """整机产品名优先使用 OEM 名称，避免把主板型号当作服务器型号。"""
+    oem = doc.get("Oem") if isinstance(doc.get("Oem"), dict) else {}
+    for namespace in ("Huawei", "xFusion"):
+        values = oem.get(namespace) if isinstance(oem.get(namespace), dict) else {}
+        product = str(values.get("ProductName") or values.get("ProductAlias") or "").strip()
+        if not product:
+            continue
+        alias = str(values.get("ProductAlias") or "").strip()
+        if alias and alias.casefold() not in product.casefold():
+            product = f"{product}({alias})"
+        return product
+    return str(doc.get("Model") or "").strip()
+
+
 # Redfish 未返回 ProductName 的板卡，用厂商部件编码补全产品名称。
 _BOARD_PRODUCT_NAMES_BY_PART = {
     "0302Y201": "XC470C-M-8i 4G",
@@ -430,7 +445,7 @@ class RedfishAdapter(BmcAdapter):
                 bmc_version = self._clean(manager.get("FirmwareVersion"))
         except Exception:
             pass
-        model = self._clean(sys.get("Model") or sys.get("Name") or sys.get("Manufacturer"))
+        model = _system_product_name(sys) or self._clean(sys.get("Name") or sys.get("Manufacturer"))
         # 浪潮老版本 BiosVersion 可能为 "NA"，视为无值
         bios_version = self._clean(sys.get("BiosVersion"))
         mem_summary = sys.get("MemorySummary") or {}
@@ -548,10 +563,7 @@ class RedfishAdapter(BmcAdapter):
             pass
 
         return {
-            "product_name": self._clean(
-                sys.get("Model") or sys_oem.get("ProductName") or
-                sys_oem.get("ProductAlias") or chassis_oem.get("ProductName")
-            ),
+            "product_name": _system_product_name(sys) or self._clean(chassis_oem.get("ProductName")),
             "asset_tag": self._clean(sys.get("AssetTag") or chassis.get("AssetTag")),
             "product_location": self._clean(
                 chassis_oem.get("DeviceLocation") or chassis.get("DeviceLocator") or

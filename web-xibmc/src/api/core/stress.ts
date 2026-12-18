@@ -48,7 +48,9 @@ export interface StressDiskOptions {
   as_ssd_duration_sec?: number;
   as_ssd_size?: string;
   as_ssd_tests?: string[];
-  as_ssd_test_configs?: Record<string, { label: string; bs: string; numjobs: number; iodepth: number; duration_sec: number }>;
+  iodepth_scan_values?: number[];
+  numjobs_scan_values?: number[];
+  as_ssd_test_configs?: Record<string, { label: string; bs: string; bssplit?: string; numjobs: number; iodepth: number; rwmixread?: number; duration_sec: number }>;
   result_metrics?: string[];
 }
 
@@ -95,6 +97,8 @@ export interface StressHost {
   percent: number;
   workers: number;
   cpu_method: string;
+  cpu_duration_min?: number;
+  memory_duration_min?: number;
   mem_mb: number;
   gpu_index: number;
   tool: string;
@@ -102,6 +106,7 @@ export interface StressHost {
   parameter_id: string;
   disk_options?: StressDiskOptions;
   result_template_id?: string;
+  result_template_ids?: string[];
   gpu_install_enabled?: boolean;
   gpu_profile_id?: string;
 }
@@ -116,12 +121,15 @@ export interface StressRuntimePayload {
   percent: number;
   workers?: number;
   cpu_method?: string;
+  cpu_duration_min?: number;
+  memory_duration_min?: number;
   mem_mb?: number;
   gpu_index?: number;
   exe_path?: string;
   tool?: string;
   disk_options?: StressDiskOptions;
   result_template_id?: string;
+  result_template_ids?: string[];
 }
 
 export interface StressMetric {
@@ -149,10 +157,15 @@ export interface StressRuntimeRun extends StressRunSummary {
   log_count: number;
   logs?: string[];
   tool: string;
+  result_template_id?: string;
+  result_template_format?: string;
   parameter_summary?: Record<string, any>;
   stop_requested_at?: number;
   stop_reason?: string;
   elapsed_sec?: number;
+  progress?: number;
+  current_step?: string;
+  steps?: { key: string; kind: string; label: string; status: string }[];
 }
 
 export interface StressTask {
@@ -206,10 +219,12 @@ export interface StressTool {
   result_fields: string[];
   builtin_tool: string;
   source_id: string;
+  source_ids?: string[];
   gpu_profile_id: string;
   host_id: string;
   disk_options?: StressDiskOptions;
   result_template_id?: string;
+  result_template_ids?: string[];
 }
 
 export interface StressSource {
@@ -226,12 +241,17 @@ export interface StressSource {
   kind_commands: Record<string, string>;
   result_fields: string[];
   created_at: number;
+  precompiled?: { binary_name: string; os_family: string; os_version: string; arch: string; size_bytes: number; path: string }[];
 }
 
 export interface StressInstallJob {
   id: string;
   host_id: string;
   tool_id: string;
+  source_id?: string;
+  tool_name?: string;
+  source_name?: string;
+  failed_step?: string;
   status: 'running' | 'paused' | 'stopped' | 'done' | 'failed';
   progress: number;
   current_step: string;
@@ -292,15 +312,18 @@ export interface StressToolPreset {
   result_fields: string[];
   sample_result: Record<string, any>;
   source_log: string;
+  source_ids?: string[];
   gpu_profile_id?: string;
   disk_options?: StressDiskOptions;
   result_template_id?: string;
+  result_template_ids?: string[];
 }
 
 export interface StressResultTemplate {
   id: string;
   name: string;
   kind: 'cpu' | 'memory' | 'gpu' | 'disk';
+  kinds?: ('cpu' | 'memory' | 'gpu' | 'disk')[];
   format: 'json' | 'markdown' | 'html' | 'text' | 'xlsx';
   title: string;
   include_metadata: boolean;
@@ -353,18 +376,20 @@ export async function loginStressHostApi(hostId: string): Promise<any> {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/login`);
 }
 
-export async function installStressHostToolsApi(hostId: string): Promise<{ ok: boolean; job_id: string }> {
-  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/install-tools`);
+export async function installStressHostToolsApi(hostId: string, toolId = '', sourceId = ''): Promise<{ ok: boolean; job_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/install-tools`, {}, { params: { ...(toolId ? { tool_id: toolId } : {}), ...(sourceId ? { source_id: sourceId } : {}) } });
 }
 
-export async function checkStressHostToolsApi(hostId: string): Promise<{
+export async function checkStressHostToolsApi(hostId: string, toolId = '', sourceId = ''): Promise<{
   ok: boolean;
   available: boolean;
   checks: { name: string; ok: boolean; required?: boolean; detail: string }[];
   tools?: { name: string; ok: boolean; detail: string }[];
   display_checks?: { name: string; ok: boolean; detail: string }[];
+  tool_states?: Record<string, { ok: boolean; detail: string; name: string }>;
+  host?: StressHost;
 }> {
-  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/check-tools`, undefined, { timeout: 120_000 });
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/check-tools`, undefined, { timeout: 120_000, params: { ...(toolId ? { tool_id: toolId } : {}), ...(sourceId ? { source_id: sourceId } : {}) } });
 }
 
 export async function getStressHostMetricsApi(hostId: string): Promise<StressMetric> {
@@ -389,6 +414,10 @@ export async function saveButtonScriptApi(action: string, data: { enabled: boole
 
 export async function resetButtonScriptApi(action: string): Promise<any> {
   return requestClient.post(`/stress/button-scripts/${encodeURIComponent(action)}/reset`);
+}
+
+export async function runHostButtonScriptApi(hostId: string, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia'): Promise<{ ok: boolean; job_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/button-scripts/${encodeURIComponent(action)}`, undefined, { timeout: 120_000 });
 }
 
 export async function stopStressInstallJobApi(jobId: string): Promise<{ ok: boolean; job_id: string }> {
@@ -542,8 +571,8 @@ export async function installHostGpuApi(hostId: string, data: {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-install`, data);
 }
 
-export async function autoInstallHostGpuApi(hostId: string): Promise<{ job_id: string }> {
-  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-auto-install`);
+export async function autoInstallHostGpuApi(hostId: string, components: ('driver' | 'cuda')[] = ['driver', 'cuda']): Promise<{ job_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-auto-install`, { components });
 }
 
 export async function uninstallHostGpuApi(hostId: string): Promise<{ job_id: string }> {
@@ -697,8 +726,8 @@ export async function checkStressToolApi(toolId: string, hostId: string): Promis
   return requestClient.post(`/stress/tools/${encodeURIComponent(toolId)}/check`, { host_id: hostId });
 }
 
-export async function uninstallStressToolApi(toolId: string, hostId: string): Promise<{ ok: boolean; removed_paths: string[] }> {
-  return requestClient.post(`/stress/tools/${encodeURIComponent(toolId)}/uninstall`, { host_id: hostId });
+export async function uninstallStressToolApi(toolId: string, hostId: string, sourceId = ''): Promise<{ ok: boolean; removed_paths: string[] }> {
+  return requestClient.post(`/stress/tools/${encodeURIComponent(toolId)}/uninstall`, { host_id: hostId, source_id: sourceId });
 }
 
 export async function exportStressHostResultApi(hostId: string): Promise<void> {

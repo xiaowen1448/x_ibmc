@@ -9,17 +9,36 @@ export interface OsConfigRecord {
   system: Record<string, any>;
   ipmi: { binary?: string; error?: string; sections: Record<string, { ok: boolean; output: string }> };
   hardware_summary: Record<string, any>;
+  hardware?: Record<string, any>;
   logs: string[];
   created_at: number;
   duration_sec: number;
   template?: Record<string, any>;
   status?: 'connected' | 'collected' | 'failed';
+  connection_status?: 'connected' | 'disconnected' | 'connecting';
+  connection_message?: string;
+  connection_checked_at?: number;
   collection_config?: Partial<OsTemplateConfig>;
   ipmi_client?: { installed: boolean; binary: string; version: string; checked_at: number; ibmc?: { present: boolean; version: string } | null };
   has_password?: boolean;
   template_id?: string;
   template_name?: string;
   ipmi_enabled?: boolean;
+  gpu_info?: {
+    models: string[];
+    profile_id: string;
+    profile_name: string;
+    driver_version: string;
+    cuda_version: string;
+    driver_installed: boolean;
+    cuda_installed: boolean;
+    checked_at: number;
+    stress_host_id: string;
+    last_job_id?: string;
+    environment_error?: string;
+    profile_mismatch?: boolean;
+    profiles?: { id: string; name: string; driver_version: string; cuda_version: string; gpu_models: string[]; systems: string[]; arch: string }[];
+  };
   json_path?: string;
   saved_at?: number;
 }
@@ -50,6 +69,25 @@ export interface OsTemplateConfig {
   gpu: boolean;
   users: boolean;
   ipmi_version: boolean;
+  ipmi_fru: boolean;
+  ipmi_lan: boolean;
+  ipmi_chassis: boolean;
+  ipmi_sensors: boolean;
+  ipmi_sel: boolean;
+  ipmi_cpu: boolean;
+  ipmi_pci: boolean;
+  ipmi_mc: boolean;
+  ipmi_sdr: boolean;
+  ipmi_channels: boolean;
+  ipmi_sessions: boolean;
+  ipmi_users: boolean;
+  ipmi_power: boolean;
+  ipmi_firmware: boolean;
+  ipmi_memory: boolean;
+  ipmi_disk: boolean;
+  ipmi_raid: boolean;
+  ipmi_network: boolean;
+  ipmi_gpu: boolean;
   ibmc: boolean;
   ibmc_supported: boolean;
 }
@@ -75,6 +113,10 @@ export async function collectOsConfigApi(data: { name: string; host: string; por
 
 export async function connectOsConfigHostApi(data: { name: string; host: string; port: number; username: string; password: string }): Promise<{ record: OsConfigRecord }> {
   return silentRequestClient.post('/os-config/connect', data, { timeout: 60_000 });
+}
+
+export async function setOsConfigSshApi(recordId: string, action: 'connect' | 'disconnect'): Promise<{ ok: boolean; record: OsConfigRecord }> {
+  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/ssh/${action}`, undefined, { timeout: 60_000 });
 }
 
 export async function installOsIpmiApi(data: { host: string; port: number; username: string; password: string }): Promise<{ ok: boolean; binary: string; version: string }> {
@@ -103,6 +145,22 @@ export async function updateOsConfigRecordApi(recordId: string, data: Record<str
 
 export async function deleteOsConfigRecordApi(recordId: string): Promise<any> {
   return requestClient.delete(`/os-config/records/${encodeURIComponent(recordId)}`);
+}
+
+export async function detectOsConfigGpuApi(recordId: string): Promise<{ ok: boolean; record: OsConfigRecord; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
+  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/detect`, undefined, { timeout: 120_000 });
+}
+
+export async function installOsConfigGpuApi(recordId: string, profileId: string, components: ('driver' | 'cuda')[] = ['driver', 'cuda']): Promise<{ ok: boolean; job_id: string; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
+  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/install`, { profile_id: profileId, components }, { timeout: 120_000 });
+}
+
+export async function selectOsConfigGpuProfileApi(recordId: string, profileId: string): Promise<{ ok: boolean; record: OsConfigRecord; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
+  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/profile`, { profile_id: profileId }, { timeout: 60_000 });
+}
+
+export async function uninstallOsConfigGpuApi(recordId: string, components: ('driver' | 'cuda')[] = ['driver', 'cuda']): Promise<{ ok: boolean; job_id: string; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
+  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/uninstall`, { components }, { timeout: 120_000 });
 }
 
 export async function listOsConfigTemplatesApi(): Promise<{ templates: OsConfigTemplate[] }> {

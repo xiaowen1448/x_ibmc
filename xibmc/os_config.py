@@ -47,6 +47,9 @@ def _public_record(record: dict[str, Any] | None) -> dict[str, Any] | None:
         return None
     result = dict(record)
     result["has_password"] = bool(result.get("password_enc"))
+    result.setdefault("connection_status", "connected" if result.get("status") in {"connected", "collected"} else "disconnected")
+    result.setdefault("connection_message", "")
+    result.setdefault("connection_checked_at", 0)
     result.pop("password_enc", None)
     return result
 
@@ -99,6 +102,8 @@ def update_record(record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         record["ipmi_enabled"] = bool(payload.get("ipmi_enabled"))
     if connection_changed:
         record["status"] = "connected"
+        record["connection_status"] = "disconnected"
+        record["connection_message"] = "连接信息已更改，请重新连接"
         record["system"] = {}
         record["ipmi"] = {"sections": {}}
         record["hardware_summary"] = {}
@@ -140,6 +145,7 @@ def connect_record(payload: dict[str, Any]) -> dict[str, Any]:
             "name": str(payload.get("name") or host).strip() or host,
             "host": host, "port": port, "username": username,
             "status": "connected", "system": {}, "ipmi": {"sections": {}},
+            "connection_status": "connected", "connection_message": "SSH 连接成功", "connection_checked_at": time.time(),
             "ipmi_enabled": bool(payload.get("ipmi_enabled", False)),
             "password_enc": crypto.encrypt(str(payload.get("password") or "")),
             "template_id": default_template["id"], "template_name": default_template["name"],
@@ -158,6 +164,43 @@ def connect_record(payload: dict[str, Any]) -> dict[str, Any]:
         raise
     finally:
         transport.close()
+
+
+def set_record_connection(record_id: str, action: str) -> dict[str, Any]:
+    from .logpull.transports import SshTransport
+
+    if action not in {"connect", "disconnect"}:
+        raise ValueError("不支持的 SSH 操作")
+    items = _load(_RECORDS_KEY)
+    record = next((item for item in items if item.get("id") == record_id), None)
+    if not record:
+        raise ValueError("系统配置记录不存在")
+    if action == "disconnect":
+        record["connection_status"] = "disconnected"
+        record["connection_message"] = "已断开 SSH 连接"
+        record["connection_checked_at"] = time.time()
+        _save(_RECORDS_KEY, items)
+        return {"ok": True, "record": _public_record(record)}
+    credential = get_record_credential(record_id)
+    transport = SshTransport(record["host"], int(record.get("port") or 22), credential["username"], credential["password"], timeout=30)
+    try:
+        transport.connect()
+        if transport.os_family == "windows":
+            raise ValueError("当前仅支持 Linux SSH 主机")
+        record["connection_status"] = "connected"
+        record["connection_message"] = "SSH 连接成功"
+        record["connection_checked_at"] = time.time()
+    except Exception as exc:
+        record["connection_status"] = "disconnected"
+        record["connection_message"] = str(exc)
+        record["connection_checked_at"] = time.time()
+        _save(_RECORDS_KEY, items)
+        raise
+    finally:
+        transport.close()
+    record["updated_at"] = time.time()
+    _save(_RECORDS_KEY, items)
+    return {"ok": True, "record": _public_record(record)}
 
 
 def list_templates() -> list[dict[str, Any]]:
@@ -343,6 +386,7 @@ def collect_system(transport: Any, config: dict[str, bool] | None = None, userna
             "pretty_name": values.get("PRETTY_NAME") or "",
             "distro": (values.get("ID") or "linux").lower(),
             "os_release": os_release,
+            "hardware": _run_hardware(transport, "dmidecode -t system,baseboard,bios 2>/dev/null || true", timeout=90),
         })
     if config["ip_address"]:
         result["ip_address"] = _run(transport, "hostname -I 2>/dev/null || ip -br addr 2>/dev/null")
@@ -484,20 +528,40 @@ def ensure_ipmitool(transport: Any, log: Any = None) -> str:
     return installed.splitlines()[0]
 
 
-def collect_ipmi(transport: Any, log: Any = None, full: bool = True) -> dict[str, Any]:
+IPMI_SECTION_KEYS = ("fru", "lan", "chassis", "sensors", "sel", "cpu", "pci", "mc", "sdr", "channels", "sessions", "users", "power", "firmware", "memory", "disk", "raid", "network", "gpu")
+
+
+def collect_ipmi(transport: Any, log: Any = None, full: bool = True, sections: list[str] | None = None) -> dict[str, Any]:
     binary = ensure_ipmitool(transport, log)
     result: dict[str, Any] = {"binary": binary, "version": _run(transport, f"{binary} -V", timeout=20), "sections": {}}
     commands = {
-        "fru": "fru print",
-        "lan": "lan print",
-        "chassis": "chassis status",
-        "sensors": "sensor list",
-        "sel": "sel list",
-    } if full else {}
+        "fru": f"{binary} fru print",
+        "lan": f"{binary} lan print",
+        "chassis": f"{binary} chassis status",
+        "sensors": f"{binary} sensor list",
+        "sel": f"{binary} sel list",
+        "cpu": "lscpu",
+        "pci": "lspci -nnk",
+        "mc": f"{binary} mc info",
+        "sdr": f"{binary} sdr",
+        "channels": f"{binary} channel info",
+        "sessions": f"{binary} session info",
+        "users": f"{binary} user list",
+        "power": f"{binary} dcmi power reading",
+        "firmware": f"{binary} hpm status; {binary} mc info",
+        "memory": "dmidecode -t memory",
+        "disk": "lsblk -b -d -o NAME,TYPE,MODEL,SERIAL,SIZE,ROTA,TRAN,VENDOR,REV,WWID; nvme list 2>/dev/null || true",
+        "raid": "lspci -nn | grep -iE 'raid|sas|sata|ahci' || true; for tool in storcli64 storcli megacli64 MegaCli perccli64; do command -v $tool >/dev/null 2>&1 && $tool /c0 show all; done",
+        "network": "ip -br link; lspci -nnk | grep -iA 8 -E 'Ethernet controller|Network controller' || true",
+        "gpu": "nvidia-smi --query-gpu=index,name,serial,uuid,memory.total,driver_version,temperature.gpu --format=csv 2>/dev/null || true; lspci -nn | grep -iE 'NVIDIA|3D controller|Display controller' || true",
+    }
+    if not full:
+        selected = set(sections or [])
+        commands = {key: value for key, value in commands.items() if key in selected}
     for key, arguments in commands.items():
         log = log or (lambda text: None)
         log(f"采集 IPMI {key} 信息")
-        command = transport.run_privileged(f"{binary} {arguments}", timeout=120)
+        command = transport.run_privileged(arguments, timeout=120)
         result["sections"][key] = {
             "ok": command.exit_code == 0,
             "output": ((command.stdout or "") + (command.stderr or "")).strip()[-30000:],
@@ -603,11 +667,13 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
     logs: list[str] = []
     transport = SshTransport(host, port, username, password, timeout=30)
     started = time.time()
+    connection_established = False
     try:
         logs.append(f"连接 {host}:{port}")
         transport.connect()
         if transport.os_family == "windows":
             raise ValueError("当前仅支持 Linux SSH 主机")
+        connection_established = True
         logs.append("连接成功，采集操作系统配置")
         selected_template = next((item for item in list_templates() if item.get("id") == (existing or {}).get("template_id")), None)
         collection_config = os_template.normalize_config(
@@ -618,13 +684,16 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
         logs.append(f"系统识别：{system.get('pretty_name') or system.get('os_name') or '未采集'}")
         ipmi: dict[str, Any] = {}
         collect_ibmc = collection_config["ibmc"] and collection_config["ibmc_supported"]
-        ipmi_enabled = (existing or {}).get("ipmi_enabled", False)
-        if ipmi_enabled and payload.get("use_ipmi", True) and (collection_config["ipmi_version"] or collect_ibmc):
+        if payload.get("use_ipmi", True) and (collection_config["ipmi_version"] or collect_ibmc):
             try:
-                ipmi = collect_ipmi(transport, logs.append, full=collect_ibmc)
+                ipmi_sections = [key for key in IPMI_SECTION_KEYS if collection_config.get(f"ipmi_{key}")]
+                ipmi = collect_ipmi(transport, logs.append, full=collect_ibmc, sections=ipmi_sections)
             except Exception as exc:
                 logs.append(f"IPMI 采集失败：{exc}")
                 ipmi = {"error": str(exc), "sections": {}}
+        from .os_hardware import build_hardware
+
+        hardware = build_hardware(system, ipmi)
         default_template = get_default_template()
         record = existing or {
             "id": uuid.uuid4().hex[:12],
@@ -638,12 +707,15 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
             "ipmi": ipmi,
             "collection_config": collection_config,
             "hardware_summary": {
+                "model": hardware.get("product_name") or "",
+                "serial": hardware.get("serial") or "",
                 "cpu": (system.get("cpu") or "").splitlines()[0] if system.get("cpu") else "",
                 "memory": (system.get("memory") or "").splitlines()[1] if len((system.get("memory") or "").splitlines()) > 1 else "",
                 "ipmi_available": bool(ipmi.get("sections")),
                 "fru_available": bool((ipmi.get("sections") or {}).get("fru", {}).get("ok")),
             },
             "logs": logs,
+            "hardware": hardware,
             "created_at": started,
             "duration_sec": round(time.time() - started, 2),
         }
@@ -659,15 +731,21 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
             "template_name": (selected_template or {}).get("name") or record.get("template_name") or "",
             "ipmi_enabled": bool(record.get("ipmi_enabled", False)),
             "hardware_summary": {
+                "model": hardware.get("product_name") or "",
+                "serial": hardware.get("serial") or "",
                 "cpu": (system.get("cpu") or "").splitlines()[0] if system.get("cpu") else "",
                 "memory": (system.get("memory") or "").splitlines()[1] if len((system.get("memory") or "").splitlines()) > 1 else "",
                 "ipmi_available": bool(ipmi.get("sections")),
                 "fru_available": bool((ipmi.get("sections") or {}).get("fru", {}).get("ok")),
             },
             "logs": logs,
+            "hardware": hardware,
             "duration_sec": round(time.time() - started, 2),
         })
         record["status"] = "collected"
+        record["connection_status"] = "connected"
+        record["connection_message"] = "SSH 连接成功"
+        record["connection_checked_at"] = time.time()
         record["updated_at"] = time.time()
         previous_json_path = (existing or {}).get("json_path") or ""
         record["json_path"] = str(collection_json_path(record))
@@ -691,6 +769,10 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         if existing:
             existing["status"] = "failed"
+            if not connection_established:
+                existing["connection_status"] = "disconnected"
+                existing["connection_message"] = str(exc)
+                existing["connection_checked_at"] = time.time()
             existing["logs"] = logs + [f"采集失败：{exc}"]
             existing["updated_at"] = time.time()
             items = _load(_RECORDS_KEY)
@@ -699,6 +781,237 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
         raise
     finally:
         transport.close()
+
+
+def _ensure_gpu_host(record: dict[str, Any]) -> dict[str, Any]:
+    from . import stress_hosts
+
+    gpu_info = dict(record.get("gpu_info") or {})
+    host_id = str(gpu_info.get("stress_host_id") or "")
+    system = record.get("system") or {}
+    credential = get_record_credential(record["id"])
+    payload = {
+        "name": record.get("name") or record.get("host") or "GPU 主机",
+        "host": record.get("host") or "",
+        "port": int(record.get("port") or 22),
+        "username": record.get("username") or "",
+        "password": credential.get("password") or "",
+        "transport": "ssh",
+        "os": "linux",
+        "system_type": "linux",
+        "distro": str(system.get("distro") or system.get("id") or "generic").lower(),
+        "detected_distro": str(system.get("distro") or system.get("id") or ""),
+        "detected_system": str(system.get("pretty_name") or system.get("os_name") or ""),
+        "os_version": str(system.get("version_id") or system.get("version") or ""),
+        "arch": str(system.get("arch") or ""),
+        "kinds": ["gpu"],
+        "gpu_install_enabled": True,
+        "gpu_profile_id": str(gpu_info.get("profile_id") or ""),
+        "note": f"操作系统配置记录 {record['id']}",
+    }
+    saved = stress_hosts.save_host(payload, host_id, preserve_status=True)
+    host = stress_hosts.get_host(saved["id"]) or saved
+    gpu_info["stress_host_id"] = host["id"]
+    record["gpu_info"] = gpu_info
+    return host
+
+
+def _match_gpu_profile(models: list[str]) -> dict[str, Any] | None:
+    matches = _matching_gpu_profiles(models)
+    return matches[0] if matches else None
+
+
+def _matching_gpu_profiles(models: list[str]) -> list[dict[str, Any]]:
+    from . import gpu_profiles
+
+    normalized_models = [re.sub(r"\s+", " ", model).strip().upper() for model in models if model.strip()]
+    matches: list[tuple[int, dict[str, Any]]] = []
+    for profile in gpu_profiles.list_profiles():
+        score = 0
+        for configured in profile.get("gpu_models") or []:
+            candidate = re.sub(r"\s+", " ", str(configured)).strip().upper()
+            for model in normalized_models:
+                if candidate and (candidate in model or model in candidate):
+                    score = max(score, 3)
+                    continue
+                candidate_tokens = {token for token in re.findall(r"[A-Z]+\d+[A-Z]*", candidate) if len(token) >= 3}
+                model_tokens = {token for token in re.findall(r"[A-Z]+\d+[A-Z]*", model) if len(token) >= 3}
+                if candidate_tokens & model_tokens:
+                    score = max(score, 1)
+        if score:
+            matches.append((score, profile))
+    matches.sort(key=lambda item: item[0], reverse=True)
+    return [profile for _, profile in matches]
+
+
+def _host_system_id(record: dict[str, Any]) -> str:
+    system = record.get("system") or {}
+    distro = str(system.get("distro") or system.get("id") or "generic").lower()
+    version = str(system.get("version_id") or system.get("version") or "")
+    pretty_name = str(system.get("pretty_name") or "")
+    if distro == "ubuntu":
+        return "ubuntu2404" if version.startswith("24.") else "ubuntu2204"
+    if distro == "kylin":
+        return "kylin-v10"
+    if distro in {"rhel", "redhat", "centos", "rocky", "almalinux"}:
+        return "rhel9"
+    if distro == "openeuler":
+        if version.startswith("24.03"):
+            return "openeuler2403"
+        return "openeuler2203sp4" if "SP4" in pretty_name.upper() else "openeuler2203sp3"
+    return "generic"
+
+
+def compatible_gpu_profiles(record: dict[str, Any], models: list[str] | None = None) -> list[dict[str, Any]]:
+    from . import gpu_profiles
+
+    system_id = _host_system_id(record)
+    arch = str((record.get("system") or {}).get("arch") or "").lower()
+    candidates = _matching_gpu_profiles(models) if models else gpu_profiles.list_profiles()
+    return [
+        profile for profile in candidates
+        if system_id in (profile.get("systems") or [])
+        and (not arch or not profile.get("arch") or str(profile.get("arch")).lower() == arch)
+    ]
+
+
+def _save_gpu_info(record_id: str, gpu_info: dict[str, Any]) -> dict[str, Any]:
+    items = _load(_RECORDS_KEY)
+    record = next((item for item in items if item.get("id") == record_id), None)
+    if not record:
+        raise ValueError("系统配置记录不存在")
+    record["gpu_info"] = gpu_info
+    record["updated_at"] = time.time()
+    _save(_RECORDS_KEY, items)
+    return _public_record(record)
+
+
+def detect_gpu(record_id: str) -> dict[str, Any]:
+    from . import gpu_profiles
+    from .logpull.transports import SshTransport
+
+    record = _internal_record(record_id)
+    if not record:
+        raise ValueError("系统配置记录不存在")
+    host = _ensure_gpu_host(record)
+    transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=30)
+    models: list[str] = []
+    try:
+        for attempt in range(3):
+            try:
+                transport.connect()
+                break
+            except Exception:
+                if attempt == 2:
+                    raise
+                time.sleep(2)
+        result = transport.run("nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null", timeout=30)
+        if result.exit_code == 0 and result.stdout.strip():
+            models = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        if not models:
+            result = transport.run("lspci -nn 2>/dev/null | grep -i 'NVIDIA' || true", timeout=30)
+            for line in (result.stdout or "").splitlines():
+                description = line.split(":", 2)[-1].strip() if line.count(":") >= 2 else ""
+                description = re.sub(r"\s*\[[0-9a-fA-F]{4}(?::[0-9a-fA-F]{4})?\]", "", description).strip()
+                description = re.sub(r"^(?:VGA compatible controller|3D controller|Display controller|Processing accelerators)\s*:?\s*", "", description, flags=re.IGNORECASE).strip()
+                if description and re.search(r"[A-Za-z]", description):
+                    models.append(description)
+    finally:
+        transport.close()
+    models = list(dict.fromkeys(models))
+    profile = _match_gpu_profile(models)
+    try:
+        environment = gpu_profiles.detect_host_gpu(host["id"])
+        checks = {item["name"]: item for item in environment.get("checks") or []}
+        environment_error = ""
+    except Exception as exc:
+        checks = {}
+        environment_error = str(exc)
+    gpu_info = dict(record.get("gpu_info") or {})
+    matching_profiles = compatible_gpu_profiles(record, models)
+    selected_profile = next((item for item in matching_profiles if item.get("id") == gpu_info.get("profile_id")), None)
+    profile = selected_profile or (matching_profiles[0] if matching_profiles else None)
+    gpu_info.update({
+        "models": models,
+        "profile_id": (profile or {}).get("id") or "",
+        "profile_name": (profile or {}).get("name") or "",
+        "driver_version": (profile or {}).get("driver_version") or "",
+        "cuda_version": (profile or {}).get("cuda_version") or "",
+        "profiles": matching_profiles,
+        "profile_mismatch": bool(gpu_info.get("profile_id") and not any(item.get("id") == gpu_info.get("profile_id") for item in matching_profiles)),
+        "driver_installed": bool((checks.get("NVIDIA 驱动") or {}).get("ok")),
+        "cuda_installed": bool((checks.get("CUDA Toolkit") or {}).get("ok")),
+        "checked_at": time.time(),
+        "stress_host_id": host["id"],
+        "environment_error": environment_error,
+    })
+    updated = _save_gpu_info(record_id, gpu_info)
+    operation_logs.record("GPU_DETECT", f"os-config:{record_id}", 200, 0, f"检测到 GPU：{', '.join(models) or '无'}")
+    return {"ok": True, "record": updated, "gpu_info": gpu_info}
+
+
+def install_gpu(record_id: str, profile_id: str = "", components: list[str] | None = None) -> dict[str, Any]:
+    from . import gpu_profiles
+
+    record = _internal_record(record_id)
+    if not record:
+        raise ValueError("系统配置记录不存在")
+    gpu_info = dict(record.get("gpu_info") or {})
+    profile_id = str(profile_id or gpu_info.get("profile_id") or "")
+    if not profile_id:
+        raise ValueError("未匹配到 NVIDIA GPU 驱动与 CUDA 组合，请检查 GPU 型号")
+    profile = gpu_profiles.get_profile(profile_id)
+    if not any(item.get("id") == profile_id for item in compatible_gpu_profiles(record, gpu_info.get("models"))):
+        raise ValueError("压力测试参数不匹配：驱动 / CUDA 配置与主机系统类型或架构不兼容")
+    components = components or ["driver", "cuda"]
+    if any(component not in ("driver", "cuda") for component in components):
+        raise ValueError("GPU 安装组件不正确")
+    gpu_info.update({
+        "profile_id": profile["id"], "profile_name": profile["name"],
+        "driver_version": profile["driver_version"], "cuda_version": profile["cuda_version"],
+    })
+    record["gpu_info"] = gpu_info
+    host = _ensure_gpu_host(record)
+    job_id = gpu_profiles.manager.start_auto(host["id"], components, profile_id=profile_id)
+    gpu_info["last_job_id"] = job_id
+    _save_gpu_info(record_id, gpu_info)
+    operation_logs.record("GPU_INSTALL", f"os-config:{record_id}", 200, 0, f"开始安装 {gpu_info.get('profile_name') or profile_id}")
+    return {"ok": True, "job_id": job_id, "gpu_info": gpu_info}
+
+
+def select_gpu_profile(record_id: str, profile_id: str) -> dict[str, Any]:
+    from . import gpu_profiles
+
+    record = _internal_record(record_id)
+    if not record:
+        raise ValueError("系统配置记录不存在")
+    profile = gpu_profiles.get_profile(profile_id)
+    gpu_info = dict(record.get("gpu_info") or {})
+    if not any(item.get("id") == profile_id for item in compatible_gpu_profiles(record, gpu_info.get("models"))):
+        raise ValueError("压力测试参数不匹配：驱动 / CUDA 配置与主机系统类型或架构不兼容")
+    gpu_info.update({
+        "profile_id": profile["id"], "profile_name": profile["name"],
+        "driver_version": profile["driver_version"], "cuda_version": profile["cuda_version"],
+        "profile_mismatch": False,
+    })
+    updated = _save_gpu_info(record_id, gpu_info)
+    return {"ok": True, "record": updated, "gpu_info": gpu_info}
+
+
+def uninstall_gpu(record_id: str, components: list[str] | None = None) -> dict[str, Any]:
+    from . import gpu_profiles
+
+    record = _internal_record(record_id)
+    if not record:
+        raise ValueError("系统配置记录不存在")
+    host = _ensure_gpu_host(record)
+    components = components or ["driver", "cuda"]
+    job_id = gpu_profiles.manager.start_uninstall(host["id"], components)
+    gpu_info = dict(record.get("gpu_info") or {})
+    gpu_info["last_job_id"] = job_id
+    _save_gpu_info(record_id, gpu_info)
+    operation_logs.record("GPU_UNINSTALL", f"os-config:{record_id}", 200, 0, "开始卸载 NVIDIA 驱动与 CUDA")
+    return {"ok": True, "job_id": job_id, "gpu_info": gpu_info}
 
 
 def export_record(record_id: str, export_format: str = "json") -> tuple[str, str, str]:

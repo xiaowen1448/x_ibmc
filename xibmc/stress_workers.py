@@ -120,11 +120,11 @@ gpus = []
 nvidia = shutil.which('nvidia-smi')
 if nvidia:
     try:
-        out = subprocess.check_output([nvidia, '--query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu', '--format=csv,noheader,nounits'], timeout=3, text=True)
+        out = subprocess.check_output([nvidia, '--query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw', '--format=csv,noheader,nounits'], timeout=3, text=True)
         for line in out.splitlines():
             parts = [x.strip() for x in line.split(',')]
             if len(parts) >= 5:
-                gpus.append({'index': int(parts[0]), 'utilization': float(parts[1]), 'memory_used_mb': float(parts[2]), 'memory_total_mb': float(parts[3]), 'temperature_c': float(parts[4])})
+                gpus.append({'index': int(parts[0]), 'utilization': float(parts[1]), 'memory_used_mb': float(parts[2]), 'memory_total_mb': float(parts[3]), 'temperature_c': float(parts[4]), 'power_draw_w': float(parts[5]) if len(parts) > 5 and parts[5] else 0})
     except Exception:
         pass
 if not gpus and shutil.which('ixsmi'):

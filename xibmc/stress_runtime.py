@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import operation_logs, storage, storage_test, stress_hosts, stress_sources, stress_tasks, stress_tools
+from . import operation_logs, storage, storage_test, stress_hosts, stress_result_templates, stress_sources, stress_tasks, stress_tools
 from .stress import StressParams, _run_local_cpu, _run_local_gpu, _run_local_memory
 from .stress_workers import GPU_WORKER, METRICS_WORKER, STRESS_WORKER
 
@@ -42,6 +42,24 @@ def tool_binary_name(tool: dict[str, Any]) -> str:
 
 def tool_installed_path(tool: dict[str, Any]) -> str:
     return f"/usr/local/bin/{tool_binary_name(tool)}"
+
+
+def tool_deployment_paths(tool: dict[str, Any], installed_by_kind: dict[str, Any]) -> list[str]:
+    tool_id = tool["id"]
+    source_id = tool.get("source_id") or ""
+    legacy_path = f"/tmp/xibmc-stress-tools/custom_{tool_id}"
+    remote_path = f"{legacy_path}_{source_id}" if source_id else legacy_path
+    paths = {tool_installed_path(tool), remote_path}
+    for kind in tool.get("kinds") or []:
+        deployed = installed_by_kind.get(kind) or {}
+        deployed_tool = deployed.get("custom_tool") or {}
+        if deployed_tool.get("id") != tool_id or (source_id and deployed_tool.get("source_id") != source_id):
+            continue
+        for path in (deployed.get("custom_path"), deployed.get("installed_path")):
+            wrong_binary = path.startswith("/usr/local/bin/") and os.path.basename(path) != tool_binary_name(tool)
+            if path and not (source_id and path == legacy_path) and not wrong_binary:
+                paths.add(path)
+    return [tool_installed_path(tool), *sorted(paths - {tool_installed_path(tool)})]
 
 
 def execute_tool_script(
@@ -86,6 +104,13 @@ INSTALL_STEPS = (
 
 def normalize_request(payload: dict[str, Any]) -> StressParams:
     params = StressParams(**{key: value for key, value in payload.items() if key in StressParams.__dataclass_fields__})
+    try:
+        from . import stress_tools
+        parameter = stress_tools.get_tool(str(payload.get("tool") or "")) or {}
+    except Exception:
+        parameter = {}
+    params.cpu_duration_min = int(payload.get("cpu_duration_min") or parameter.get("cpu_duration_min") or params.cpu_duration_min)
+    params.memory_duration_min = int(payload.get("memory_duration_min") or parameter.get("memory_duration_min") or params.memory_duration_min)
     kinds = payload.get("kinds") or []
     if isinstance(kinds, str):
         kinds = [kinds]
@@ -98,6 +123,13 @@ def normalize_request(payload: dict[str, Any]) -> StressParams:
     params.duration_min = max(1, min(10080, int(payload.get("duration_min") or 10)))
     params = params.normalized()
     params.kind = kinds[0] if len(kinds) == 1 else "all"
+    if any(kind in CPU_KINDS for kind in kinds):
+        params.duration_min = max(params.duration_min, params.cpu_duration_min)
+    if "memory" in kinds:
+        params.duration_min = max(params.duration_min, params.memory_duration_min)
+    if "disk" in kinds and (params.disk_options or {}).get("benchmark_mode") == "as_ssd":
+        expected = storage_test.suite_duration_sec(params.duration_min * 60, params.disk_options)
+        params.duration_min = max(params.duration_min, (expected + 59) // 60)
     return params
 
 
@@ -112,8 +144,11 @@ def selected_kinds(params: StressParams, payload: dict[str, Any] | None = None) 
 def parameter_summary(params: StressParams, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     kinds = selected_kinds(params, payload)
     tool = (payload or {}).get("tool") or "auto"
+    duration_sec = params.duration_min * 60
+    if "disk" in kinds and (params.disk_options or {}).get("benchmark_mode") == "as_ssd":
+        duration_sec = storage_test.suite_duration_sec(duration_sec, params.disk_options)
     summary: dict[str, Any] = {
-        "duration_sec": params.duration_min * 60,
+        "duration_sec": duration_sec,
         "kinds": kinds,
         "cpu": {"percent": params.cpu_percent, "workers": params.workers or "auto", "method": params.cpu_method, "tool": "stress-ng"},
         "x86cpu": {"percent": params.cpu_percent, "workers": params.workers or "auto", "method": params.cpu_method, "tool": "stress-ng"},
@@ -123,6 +158,13 @@ def parameter_summary(params: StressParams, payload: dict[str, Any] | None = Non
         "gpu": {"memory_percent": params.mem_percent, "index": params.gpu_index or "all", "tool": tool, "exe_path": params.exe_path or "auto"},
     }
     return {key: value for key, value in summary.items() if key in kinds or key in ("duration_sec", "kinds")}
+
+
+def _disk_duration_sec(params: StressParams) -> int:
+    duration = params.duration_min * 60
+    if (params.disk_options or {}).get("benchmark_mode") == "as_ssd":
+        return storage_test.suite_duration_sec(duration, params.disk_options)
+    return duration
 
 
 def local_metrics() -> dict[str, Any]:
@@ -154,11 +196,11 @@ def local_metrics() -> dict[str, Any]:
         nvidia = shutil.which("nvidia-smi")
         if nvidia:
             try:
-                output = subprocess.check_output([nvidia, "--query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits"], timeout=3, text=True)
+                output = subprocess.check_output([nvidia, "--query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw", "--format=csv,noheader,nounits"], timeout=3, text=True)
                 for line in output.splitlines():
                     parts = [part.strip() for part in line.split(",")]
                     if len(parts) >= 5:
-                        gpus.append({"index": int(parts[0]), "utilization": float(parts[1]), "memory_used_mb": float(parts[2]), "memory_total_mb": float(parts[3]), "temperature_c": float(parts[4])})
+                        gpus.append({"index": int(parts[0]), "utilization": float(parts[1]), "memory_used_mb": float(parts[2]), "memory_total_mb": float(parts[3]), "temperature_c": float(parts[4]), "power_draw_w": float(parts[5]) if len(parts) > 5 and parts[5] else 0})
             except Exception:
                 pass
         if not gpus and shutil.which("ixsmi"):
@@ -322,8 +364,12 @@ def test_host_connection(host_id: str) -> dict[str, Any]:
             transport.close()
 
 
+def kind_duration_min(params: StressParams, kind: str) -> int:
+    return params.cpu_duration_min if kind in CPU_KINDS else params.memory_duration_min if kind == "memory" else params.duration_min
+
+
 def linux_command(params: StressParams, kind: str, tools: dict[str, Any], payload: dict[str, Any]) -> str:
-    duration = params.duration_min * 60
+    duration = kind_duration_min(params, kind) * 60
     workers = params.workers or "$(nproc)"
     tool = tools.get("effective_tool") or payload.get("tool") or "auto"
     custom_kind = (tools.get("custom_by_kind") or {}).get(kind)
@@ -537,6 +583,9 @@ class RuntimeRun:
     logs: list[str] = field(default_factory=list)
     metrics: list[dict[str, Any]] = field(default_factory=list)
     result: dict[str, Any] = field(default_factory=dict)
+    progress: int = 0
+    steps: list[dict[str, Any]] = field(default_factory=list)
+    current_step: str = ""
     started_at: float = 0.0
     finished_at: float = 0.0
     stop_event: threading.Event = field(default_factory=threading.Event)
@@ -546,15 +595,21 @@ class RuntimeRun:
     thread: threading.Thread | None = None
 
     def summary(self) -> dict[str, Any]:
+        templates = stress_result_templates.resolve_run_templates(self, selected_kinds(self.params, self.payload))
+        template = templates[0] if templates else None
         return {
             "id": self.id, "host_id": self.host_id, "hostname": self.hostname,
             "mode": self.params.mode, "os": self.params.os, "kind": self.params.kind,
             "kinds": selected_kinds(self.params, self.payload), "host": self.params.host,
             "duration_min": self.params.duration_min, "status": self.status,
+            "progress": self.progress, "steps": self.steps, "current_step": self.current_step,
             "command": self.command, "started_at": self.started_at,
             "finished_at": self.finished_at, "result": self.result,
             "metrics": self.metrics[-120:] if self.metrics else [], "log_count": len(self.logs),
             "tool": self.payload.get("tool") or "auto",
+            "result_template_id": (template or {}).get("id") or "",
+            "result_template_ids": [item.get("id") for item in templates],
+            "result_template_format": (template or {}).get("format") or "",
             "params": {**self.params.__dict__, "password": ""},
             "parameter_summary": parameter_summary(self.params, self.payload),
             "stop_requested_at": self.stop_requested_at,
@@ -592,6 +647,8 @@ class RuntimeManager:
                 status=status, logs=list(item.get("logs") or []),
                 metrics=list(item.get("metrics") or []), result=result,
                 started_at=float(item.get("started_at") or 0), finished_at=finished_at,
+                progress=int(item.get("progress") or (100 if status == "done" else 0)),
+                steps=list(item.get("steps") or []), current_step=item.get("current_step") or "",
             )
             with self._lock:
                 self._runs[run.id] = run
@@ -623,6 +680,7 @@ class RuntimeManager:
             "status": run.status, "params": params, "payload": payload,
             "logs": run.logs, "metrics": run.metrics, "result": run.result,
             "started_at": run.started_at, "finished_at": run.finished_at,
+            "progress": run.progress, "steps": run.steps, "current_step": run.current_step,
         })
         run.last_persist = time.time()
 
@@ -686,15 +744,99 @@ class RuntimeManager:
                 self._persist(run)
         return True
 
+    def _build_run_steps(self, run: RuntimeRun) -> list[dict[str, Any]]:
+        labels = {
+            "cpu": "CPU 测试", "x86cpu": "x86 CPU 测试", "armcpu": "ARM CPU 测试",
+            "memory": "内存测试", "gpu": "GPU 测试", "disk": "存储测试",
+        }
+        steps: list[dict[str, Any]] = []
+        for kind in selected_kinds(run.params, run.payload):
+            options = storage_test.normalize_options(run.params.disk_options)
+            if kind == "disk" and options.get("benchmark_mode") == "as_ssd" and options.get("as_ssd_tests"):
+                configs = options.get("as_ssd_test_configs") or {}
+                for name in options["as_ssd_tests"]:
+                    steps.append({
+                        "key": f"disk:{name}", "kind": kind,
+                        "label": (configs.get(name) or {}).get("label") or name,
+                        "status": "pending",
+                    })
+            else:
+                steps.append({"key": kind, "kind": kind, "label": labels.get(kind, kind), "status": "pending"})
+        return steps
+
+    def _update_run_progress(self, run: RuntimeRun, log_transitions: bool = False) -> None:
+        if not run.steps:
+            return
+        now = time.time()
+        if run.status == "done":
+            run.progress = 100
+            for step in run.steps:
+                step["status"] = "done"
+            run.current_step = ""
+            return
+        total = max(1, run.params.duration_min * 60)
+        kinds = selected_kinds(run.params, run.payload)
+        if kinds == ["disk"] and (run.params.disk_options or {}).get("benchmark_mode") == "as_ssd":
+            total = max(total, storage_test.suite_duration_sec(total, run.params.disk_options))
+        elapsed = max(0, now - run.started_at) if run.started_at else 0
+        ratio = min(1, elapsed / total)
+        run.progress = min(99, int(ratio * 100)) if run.status == "running" else run.progress
+        disk_steps = [step for step in run.steps if step.get("kind") == "disk"]
+        if len(disk_steps) > 1 and run.status == "running":
+            completed = min(len(disk_steps), int(ratio * len(disk_steps)))
+            for index, step in enumerate(disk_steps):
+                if index < completed:
+                    step["status"] = "done"
+                elif index == completed:
+                    step["status"] = "running"
+                else:
+                    step["status"] = "pending"
+        else:
+            current = next((step for step in run.steps if step.get("status") == "running"), None)
+            if current is None and run.status == "running":
+                current = next((step for step in run.steps if step.get("status") == "pending"), None)
+                if current:
+                    current["status"] = "running"
+        if run.status == "failed":
+            for step in run.steps:
+                if step.get("status") == "running":
+                    step["status"] = "failed"
+        elif run.status == "stopped":
+            for step in run.steps:
+                if step.get("status") in {"pending", "running"}:
+                    step["status"] = "stopped"
+        current = next((step for step in run.steps if step.get("status") == "running"), None)
+        run.current_step = (current or {}).get("label") or ""
+        if log_transitions:
+            status_labels = {"running": "进行中", "done": "已完成", "failed": "失败", "stopped": "已停止"}
+            for step in run.steps:
+                marker = status_labels.get(step.get("status") or "")
+                if marker and not step.get("_logged_status"):
+                    self._log(run, f"[{marker}] {step.get('label') or step.get('key')}")
+                    step["_logged_status"] = step.get("status")
+
+    def _complete_run_kind(self, run: RuntimeRun, kind: str) -> None:
+        for step in run.steps:
+            if step.get("kind") == kind:
+                step["status"] = "done"
+                self._log(run, f"[已完成] {step.get('label') or step.get('key')}")
+                step["_logged_status"] = "done"
+        self._update_run_progress(run)
+
     def _log(self, run: RuntimeRun, text: str) -> None:
         run.logs.append(f"[{time.strftime('%H:%M:%S')}] {text}")
         if len(run.logs) > 5000:
             del run.logs[:-4000]
+        self._update_run_progress(run)
         if time.time() - run.last_persist >= 5:
             self._persist(run)
 
     def _execute(self, run: RuntimeRun) -> None:
+        run.steps = self._build_run_steps(run)
         run.status, run.started_at = "running", time.time()
+        self._log(run, "===== 测试菜单 =====")
+        for step in run.steps:
+            self._log(run, f"[待执行] {step.get('label') or step.get('key')}")
         self._persist(run)
         try:
             if run.params.mode == "local":
@@ -704,6 +846,8 @@ class RuntimeManager:
             else:
                 self._run_remote_linux(run)
             run.status = "stopped" if run.stop_event.is_set() else "done"
+            if run.status == "done":
+                run.progress = 100
             if run.status == "stopped":
                 run.result.setdefault("stop", {
                     "requested_at": run.stop_requested_at,
@@ -712,6 +856,7 @@ class RuntimeManager:
                 })
         except Exception as exc:
             run.status = "failed"
+            self._update_run_progress(run, log_transitions=True)
             if run.result.get("storage_report"):
                 run.result["error"] = str(exc)
                 run.result.setdefault("kinds", {})
@@ -742,9 +887,11 @@ class RuntimeManager:
                 if custom:
                     results[kind] = self._run_local_custom(run, kind, custom)
                 elif kind in CPU_KINDS:
-                    results[kind] = _run_local_cpu(run.params, run)  # type: ignore[arg-type]
+                    from dataclasses import replace
+                    results[kind] = _run_local_cpu(replace(run.params, duration_min=kind_duration_min(run.params, kind)), run)  # type: ignore[arg-type]
                 elif kind == "memory":
-                    results[kind] = _run_local_memory(run.params, run)  # type: ignore[arg-type]
+                    from dataclasses import replace
+                    results[kind] = _run_local_memory(replace(run.params, duration_min=kind_duration_min(run.params, kind)), run)  # type: ignore[arg-type]
                 elif kind == "disk":
                     results[kind] = self._run_local_disk(run)
                 else:
@@ -755,6 +902,7 @@ class RuntimeManager:
                 item = results[kind]
                 if item.get("errors") or item.get("exit_code", 0) != 0:
                     raise RuntimeError(f"{kind.upper()} 压测返回错误：{item}")
+                self._complete_run_kind(run, kind)
             except Exception as exc:
                 errors.append(f"{kind}: {exc}")
                 self._log(run, f"{kind.upper()} 压测失败：{exc}")
@@ -764,6 +912,7 @@ class RuntimeManager:
         def sample() -> None:
             while not sampler_stop.wait(2):
                 run.metrics.append(local_metrics())
+                self._update_run_progress(run, log_transitions=True)
                 if time.time() - run.last_persist >= 5:
                     self._persist(run)
 
@@ -792,6 +941,8 @@ class RuntimeManager:
         if not binary:
             raise RuntimeError("本机未找到 fio 或 stress-ng，请先安装存储测试工具")
         if "fio" in os.path.basename(binary).lower():
+            if (options or {}).get("benchmark_mode") == "as_ssd":
+                storage_test.ensure_ioengine(None, binary, options, lambda text: self._log(run, text))
             command = stress_tools.command_for({"name": "fio"}, binary, run.params.duration_min * 60, "disk", run.params)
         else:
             command = f"{shlex.quote(binary)} --hdd 1 --hdd-bytes 1G --timeout {run.params.duration_min * 60}s --metrics-brief"
@@ -819,7 +970,9 @@ class RuntimeManager:
                 except Exception:
                     process.kill()
         result = {"exit_code": process.returncode, "output": "\n".join(output)[-8000:], "options": options}
-        result["storage_report"] = storage_test.parse_report(result["output"], options, storage_test.collect_metadata(None, binary), run.params.duration_min * 60)
+        report = storage_test.parse_report(result["output"], options, storage_test.collect_metadata(None, binary), _disk_duration_sec(run.params))
+        report.pop("raw_fio", None)
+        result["storage_report"] = report
         return result
 
     def _run_local_gpu_driver(self, run: RuntimeRun) -> dict[str, Any]:
@@ -868,7 +1021,10 @@ class RuntimeManager:
         binary = tool.get("binary_path") or ""
         if not binary or not os.path.isfile(binary):
             raise RuntimeError(f"工具 {tool['name']} 未上传编译好的二进制，无法在本机执行")
-        command = stress_tools.command_for(tool, binary, run.params.duration_min * 60, kind, run.params)
+        command = stress_tools.command_for(tool, binary, kind_duration_min(run.params, kind) * 60, kind, run.params)
+        if kind == "disk" and (run.params.disk_options or {}).get("benchmark_mode") == "as_ssd":
+            storage_test.ensure_ioengine(None, binary, run.params.disk_options, lambda text: self._log(run, text))
+            command = stress_tools.command_for(tool, binary, kind_duration_min(run.params, kind) * 60, kind, run.params)
         self._log(run, f"启动自定义 {kind.upper()} 工具：{command}")
         process = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         output: list[str] = []
@@ -895,7 +1051,9 @@ class RuntimeManager:
         result = {"exit_code": process.returncode, "output": "\n".join(output)[-8000:], "tool": tool["name"]}
         if kind == "disk":
             metadata = storage_test.collect_metadata(None, binary)
-            result["storage_report"] = storage_test.parse_report(result["output"], run.params.disk_options, metadata, run.params.duration_min * 60)
+            report = storage_test.parse_report(result["output"], run.params.disk_options, metadata, _disk_duration_sec(run.params))
+            report.pop("raw_fio", None)
+            result["storage_report"] = report
         return result
 
     def _deploy_custom_tool(self, transport: Any, tool: dict[str, Any], log: Any = None, on_step: Any = None) -> dict[str, Any]:
@@ -942,12 +1100,13 @@ class RuntimeManager:
                 raise RuntimeError(f"安装工具命令失败：{result.stderr or result.stdout}")
             return installed_path
 
-        remote_path = f"/tmp/xibmc-stress-tools/custom_{tool['id']}"
+        remote_path = f"/tmp/xibmc-stress-tools/custom_{tool['id']}_{tool['source_id']}" if tool.get("source_id") else f"/tmp/xibmc-stress-tools/custom_{tool['id']}"
         step("source_prepare", "running")
         binary = tool.get("binary_path") or ""
         source = tool.get("source_path") or ""
         source_id = tool.get("source_id") or ""
         remote_source = ""
+        cached_binary = ""
         if source_id:
             record = stress_sources.get_source(source_id)
             if not record or not record.get("path"):
@@ -955,6 +1114,11 @@ class RuntimeManager:
             if not os.path.isdir(record["path"]):
                 raise RuntimeError(f"工具关联的源代码目录不存在：{record['path']}")
             binary_name = tool_binary_name(tool)
+            platform = stress_sources.target_platform(transport)
+            cached = stress_sources.find_precompiled(source_id, platform, binary_name)
+            if cached:
+                cached_binary = cached["path"]
+                emit(f"使用预编译二进制：{platform['os_family']} {platform['os_version']} {platform['arch']}，跳过编译")
             required_commands = ["gcc", "make", "python3"]
             if binary_name == "gpu_burn":
                 required_commands.append("g++")
@@ -1010,6 +1174,12 @@ class RuntimeManager:
             command = build.format(source=remote_source, tool=remote_path)
             if "make -C" in command:
                 command = command.replace("make -C", "make -j$(nproc) -C", 1)
+            if binary_name == "gpu_burn":
+                command = (
+                    "export PATH=/usr/local/cuda/bin:$PATH; "
+                    "export LD_LIBRARY_PATH=/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}; "
+                    + command
+                )
             step("compile", "running")
             emit(f"执行编译命令：{command}")
             result, streamed = run_build(command, 1800)
@@ -1022,6 +1192,11 @@ class RuntimeManager:
                 detail = "\n".join(part for part in (result.stderr, result.stdout) if part)
                 raise RuntimeError(f"工具编译失败：{detail}")
             step("compile", "done")
+            try:
+                saved = stress_sources.save_precompiled(source_id, transport, remote_path, binary_name, platform)
+                emit(f"预编译二进制已保存到本地源码目录：{saved['path']}")
+            except Exception as exc:
+                emit(f"预编译二进制保存失败，不影响本次安装：{exc}")
             chmod = transport.run(f"chmod +x {shlex.quote(remote_path)}", timeout=30)
             if chmod.exit_code != 0:
                 raise RuntimeError(f"设置工具执行权限失败：{chmod.stderr or chmod.stdout}")
@@ -1030,11 +1205,11 @@ class RuntimeManager:
             installed_path = publish_binary()
             step("publish", "done")
             return {"custom_tool": tool, "custom_path": remote_path, "installed_path": installed_path, "custom_command": tool["command"]}
-        if binary:
+        if cached_binary or binary:
             for key in ("source_prepare", "source_upload", "compile"):
                 step(key, "skipped")
             emit(f"上传编译好的工具：{tool['name']}")
-            transport.put_file(remote_path, binary)
+            transport.put_file(remote_path, cached_binary or binary)
             chmod = transport.run(f"chmod +x {shlex.quote(remote_path)}", timeout=30)
             if chmod.exit_code != 0:
                 raise RuntimeError(f"设置工具执行权限失败：{chmod.stderr or chmod.stdout}")
@@ -1096,8 +1271,23 @@ class RuntimeManager:
     def _run_remote_linux(self, run: RuntimeRun) -> None:
         from .logpull.transports import SshTransport
 
-        transport = SshTransport(run.params.host, run.params.port or 22, run.params.username, run.params.password, timeout=30)
+        transport = SshTransport(run.params.host, run.params.port or 22, run.params.username, run.params.password, timeout=60)
         transport.connect()
+
+        def poll_remote(command: str, timeout: int = 30):
+            from .logpull.transports import TransportError
+            nonlocal transport
+            for attempt in range(3):
+                try:
+                    return transport.run(command, timeout=timeout)
+                except TransportError:
+                    if attempt == 2:
+                        raise
+                    transport.close()
+                    transport = SshTransport(run.params.host, run.params.port or 22, run.params.username, run.params.password, timeout=60)
+                    transport.connect()
+                    self._log(run, "SSH 连接超时，已自动重连并继续采集任务状态")
+
         base = f"/root/.xibmc-stress-{run.id}"
         processes: list[int] = []
         try:
@@ -1161,72 +1351,125 @@ class RuntimeManager:
                 stress_hosts.update_status(run.host_id, "connected", "压力测试运行中", tools)
             transport.run_privileged(f"mkdir -p {base}", timeout=30)
             kinds = selected_kinds(run.params, run.payload)
+            if "disk" in kinds and (run.params.disk_options or {}).get("benchmark_mode") == "as_ssd":
+                disk_tool = (tools.get("custom_by_kind") or {}).get("disk") or {}
+                binary = disk_tool.get("custom_path") or disk_tool.get("installed_path") or ""
+                if binary:
+                    storage_test.ensure_ioengine(transport, binary, run.params.disk_options, lambda text: self._log(run, text))
             commands = {kind: linux_command(run.params, kind, tools, run.payload) for kind in kinds}
             run.command = "\n".join(f"[{kind}] {command}" for kind, command in commands.items())
             for kind, command in commands.items():
-                script = f"{command} > {base}/{kind}.log 2>&1; echo $? > {base}/{kind}.rc"
+                log_path = shlex.quote(f"{base}/{kind}.log")
+                rc_path = shlex.quote(f"{base}/{kind}.rc")
+                script = f"{{ {command}; }} > {log_path} 2>&1; printf '%s\\n' $? > {rc_path}"
                 launch = transport.run_privileged(f"setsid sh -c {shlex.quote(script)} >/dev/null 2>&1 & echo $!", timeout=30)
                 processes.append(int(launch.stdout.strip().splitlines()[-1]))
                 self._log(run, f"已启动 {kind.upper()}：{command}")
             offsets = {kind: 0 for kind in kinds}
+            disk_only = kinds == ["disk"]
+            disk_deadline = time.monotonic() + _disk_duration_sec(run.params) + 60
+            next_metrics_at = 0.0
+            disk_timed_out = False
             while not run.stop_event.is_set():
-                if run.stop_event.is_set():
-                    break
-                done = transport.run(f"ls {base}/*.rc 2>/dev/null | wc -l", timeout=15).stdout.strip()
-                if done.isdigit() and int(done) >= len(kinds):
-                    break
-                if run.stop_event.is_set():
-                    break
-                try:
-                    run.metrics.append(_remote_metrics(transport))
-                    if time.time() - run.last_persist >= 5:
-                        self._persist(run)
-                except Exception as exc:
-                    self._log(run, f"资源采样失败：{exc}")
-                if run.stop_event.is_set():
-                    break
-                for kind in kinds:
-                    if run.stop_event.is_set():
+                if disk_only:
+                    rc_result = poll_remote(f"if [ -f {base}/disk.rc ]; then cat {base}/disk.rc; fi")
+                    if rc_result.stdout.strip().isdigit():
                         break
-                    result = transport.run(f"cat {base}/{kind}.log 2>/dev/null", timeout=15)
-                    text = result.stdout or ""
-                    previous = offsets[kind]
-                    if len(text) > previous:
-                        if kind == "disk" and text.lstrip().startswith("{"):
-                            self._log(run, "[disk] fio 测试完成，正在生成存储性能报告")
-                        else:
+                    if time.monotonic() >= disk_deadline:
+                        disk_timed_out = True
+                        self._log(run, "[disk] 存储测试进程等待超时，正在终止远端进程")
+                        break
+                else:
+                    done = poll_remote(f"ls {base}/*.rc 2>/dev/null | wc -l").stdout.strip()
+                    if done.isdigit() and int(done) >= len(kinds):
+                        break
+                if run.stop_event.is_set():
+                    break
+                if time.monotonic() >= next_metrics_at:
+                    try:
+                        run.metrics.append(_remote_metrics(transport))
+                        self._update_run_progress(run, log_transitions=True)
+                        if time.time() - run.last_persist >= 5:
+                            self._persist(run)
+                    except Exception as exc:
+                        self._log(run, f"资源采样失败：{exc}")
+                    finally:
+                        next_metrics_at = time.monotonic() + 2
+                if run.stop_event.is_set():
+                    break
+                if not disk_only:
+                    for kind in kinds:
+                        if kind == "disk":
+                            continue
+                        if run.stop_event.is_set():
+                            break
+                        result = poll_remote(f"cat {base}/{kind}.log 2>/dev/null")
+                        text = result.stdout or ""
+                        previous = offsets[kind]
+                        if len(text) > previous:
                             for line in text[previous:].splitlines():
                                 if line.strip(): self._log(run, f"[{kind}] {line}")
-                        offsets[kind] = len(text)
+                            offsets[kind] = len(text)
                 run.stop_event.wait(0.1)
-            if run.stop_event.is_set():
+            if run.stop_event.is_set() or disk_timed_out:
                 terminate = "; ".join(f"kill -TERM -- -{pid} 2>/dev/null || true" for pid in processes)
                 force = "; ".join(f"kill -KILL -- -{pid} 2>/dev/null || true" for pid in processes)
                 if terminate:
                     transport.run_privileged(f"{terminate}; sleep 1; {force}", timeout=20)
-                    self._log(run, "远程压力测试进程已终止")
+                    self._log(run, "远程压力测试进程已终止" if not disk_timed_out else "[disk] 存储测试进程已超时终止")
                     processes.clear()
+            if disk_only:
+                transport.close()
+                from .logpull.transports import SshTransport
+
+                transport = SshTransport(run.params.host, run.params.port, run.params.username, run.params.password, timeout=30)
+                transport.connect()
             results = {}
             storage_reports = {}
+            gpu_report = None
             for kind in kinds:
-                rc = transport.run(f"cat {base}/{kind}.rc 2>/dev/null", timeout=15).stdout.strip()
-                log = transport.run(f"cat {base}/{kind}.log 2>/dev/null", timeout=30).stdout if kind == "disk" else transport.run(f"tail -n 80 {base}/{kind}.log 2>/dev/null", timeout=15).stdout
+                rc = poll_remote(f"cat {base}/{kind}.rc 2>/dev/null").stdout.strip()
+                log_command = f"cat {base}/{kind}.log 2>/dev/null" if kind in {"disk", "gpu"} else f"tail -n 80 {base}/{kind}.log 2>/dev/null"
+                log = transport.read_text(f"{base}/{kind}.log") if kind == "disk" else poll_remote(log_command).stdout
                 if kind == "disk":
+                    if not rc:
+                        try:
+                            json.loads(log[log.find("{"):])
+                        except (ValueError, TypeError):
+                            pass
+                        else:
+                            rc = "0"
                     filename = str((run.params.disk_options or {}).get("filename") or "")
                     metadata = storage_test.collect_device_metadata(transport, filename or "/root/xibmc-fio-disk.dat")
-                    storage_reports[kind] = storage_test.parse_report(log, run.params.disk_options, metadata, run.params.duration_min * 60)
+                    report = storage_test.parse_report(log, run.params.disk_options, metadata, _disk_duration_sec(run.params))
+                    report.pop("raw_fio", None)
+                    storage_reports[kind] = report
                     if filename:
-                        transport.run(f"rm -f -- {shlex.quote(filename)}", timeout=30)
-                results[kind] = {"exit_code": int(rc) if rc.isdigit() else -1, "log_tail": log[-8000:]}
+                        transport.run(storage_test.cleanup_fio_files(filename), timeout=30)
+                results[kind] = {"exit_code": int(rc) if rc.isdigit() else -1, "log_tail": log[-1000:] if kind == "disk" else log[-8000:]}
                 if kind in storage_reports:
                     results[kind]["storage_report"] = storage_reports[kind]
+                gpu_deployed = (tools.get("custom_by_kind") or {}).get("gpu") or {}
+                gpu_burn_selected = tool_binary_name(gpu_deployed.get("custom_tool") or {}) == "gpu_burn"
+                if kind == "gpu" and (gpu_burn_selected or tools.get("effective_tool") == "gpu_burn" or run.payload.get("tool") == "gpu_burn" or "gpu_burn" in log):
+                    from .gpu_test import build_report
+
+                    gpu_report = build_report(log, run.metrics, kind_duration_min(run.params, kind) * 60, int(rc) if rc.isdigit() else -1)
+                    results[kind]["gpu_report"] = gpu_report
                 if not rc.isdigit():
                     detail = log[-1000:].strip() or "未获取到进程退出码，请检查运行目录空间和远端进程状态"
                     results[kind]["error"] = detail
                     self._log(run, f"[{kind}] {detail}")
+                elif kind == "disk" and int(rc) != 0:
+                    detail = log[-2000:].strip() or "fio 未返回错误详情"
+                    self._log(run, f"[disk] fio 退出码 {rc}：{detail}")
+                if rc.isdigit() and int(rc) == 0:
+                    self._complete_run_kind(run, kind)
             run.result = {"kinds": results, "tools": tools}
             if storage_reports:
                 run.result["storage_report"] = next(iter(storage_reports.values()))
+            if gpu_report:
+                run.result["gpu_report"] = gpu_report
             if any(item["exit_code"] != 0 for item in results.values()) and not run.stop_event.is_set():
                 raise RuntimeError("至少一个压力测试进程返回非零退出码")
         finally:
@@ -1252,6 +1495,8 @@ class RuntimeManager:
                 if result.exit_code != 0:
                     raise RuntimeError(f"Windows {kind.upper()} 压测失败：{result.stderr or result.stdout}")
                 results[kind] = {"exit_code": result.exit_code, "stdout": result.stdout[-8000:], "stderr": result.stderr[-4000:]}
+                if result.exit_code == 0:
+                    self._complete_run_kind(run, kind)
             run.result = {"kinds": results}
         finally:
             transport.close()
@@ -1264,13 +1509,13 @@ def resolve_host_tools(host: dict[str, Any]) -> list[dict[str, Any]]:
     candidates = stress_tools.list_tools()
     selected = stress_tools.get_tool(host.get("tool") or "")
     if selected and not selected.get("builtin_tool"):
-        return [selected]
+        return stress_tools.tool_source_variants(selected)
     resolved: list[dict[str, Any]] = []
     for kind in host.get("kinds") or []:
         keyword = "gpu-burn" if kind == "gpu" else "stress-ng"
-        match = next((item for item in candidates if item.get("source_id") and kind in item.get("kinds", []) and keyword in item.get("name", "").lower()), None)
+        match = next((item for item in candidates if (item.get("source_id") or item.get("source_ids")) and kind in item.get("kinds", []) and keyword in item.get("name", "").lower()), None)
         if match and all(item["id"] != match["id"] for item in resolved):
-            resolved.append(match)
+            resolved.extend(stress_tools.tool_source_variants(match))
     return resolved
 
 
@@ -1300,15 +1545,7 @@ def check_tool_availability(tool_id: str, host_id: str) -> dict[str, Any]:
                 for dependency in ("gcc", "make"):
                     result = transport.run(f"command -v {dependency}", timeout=15)
                     checks.append({"name": f"{dependency} 编译依赖", "ok": result.exit_code == 0, "required": False, "detail": result.stdout.strip() or f"未安装 {dependency}"})
-            expected = f"/tmp/xibmc-stress-tools/custom_{tool['id']}"
-            paths = {expected, tool_installed_path(tool)}
-            installed_by_kind = (host.get("tools") or {}).get("custom_by_kind") or {}
-            for kind in tool.get("kinds") or []:
-                deployed = installed_by_kind.get(kind) or {}
-                if deployed.get("custom_tool", {}).get("id") == tool["id"] and deployed.get("custom_path"):
-                    paths.add(deployed["custom_path"])
-                if deployed.get("custom_tool", {}).get("id") == tool["id"] and deployed.get("installed_path"):
-                    paths.add(deployed["installed_path"])
+            paths = tool_deployment_paths(tool, (host.get("tools") or {}).get("custom_by_kind") or {})
             available_path = ""
             preferred = tool_installed_path(tool)
             for path in [preferred, *sorted(paths - {preferred})]:
@@ -1393,22 +1630,8 @@ def _check_host_tools_detailed(host_id: str) -> dict[str, Any]:
             add("资源采样脚本", "test -f /tmp/xibmc-stress-tools/stress_metrics.py", "资源采样脚本已部署")
             candidates = resolve_host_tools(host)
             installed_by_kind = installed_tools.get("custom_by_kind") or {}
-            source_paths: dict[str, set[str]] = {}
-            for deployed in installed_by_kind.values():
-                source_id = (deployed.get("custom_tool") or {}).get("source_id") or ""
-                if source_id and deployed.get("custom_path"):
-                    source_paths.setdefault(source_id, set()).add(deployed["custom_path"])
-                if source_id and deployed.get("installed_path"):
-                    source_paths.setdefault(source_id, set()).add(deployed["installed_path"])
             for tool in candidates:
-                expected = f"/tmp/xibmc-stress-tools/custom_{tool['id']}"
-                paths = {expected, tool_installed_path(tool), *source_paths.get(tool.get("source_id") or "", set())}
-                for kind in tool.get("kinds") or []:
-                    deployed = installed_by_kind.get(kind) or {}
-                    if deployed.get("custom_tool", {}).get("id") == tool["id"] and deployed.get("custom_path"):
-                        paths.add(deployed["custom_path"])
-                    if deployed.get("custom_tool", {}).get("id") == tool["id"] and deployed.get("installed_path"):
-                        paths.add(deployed["installed_path"])
+                paths = tool_deployment_paths(tool, installed_by_kind)
                 available_path = ""
                 preferred = tool_installed_path(tool)
                 for path in [preferred, *sorted(paths - {preferred})]:
@@ -1438,7 +1661,7 @@ def _check_host_tools_detailed(host_id: str) -> dict[str, Any]:
         transport.close()
 
 
-def check_host_tools(host_id: str) -> dict[str, Any]:
+def check_host_tools(host_id: str, tool_id: str = "", source_id: str = "") -> dict[str, Any]:
     from .logpull.transports import SshTransport, WinrmTransport
 
     host = stress_hosts.get_host(host_id)
@@ -1469,19 +1692,20 @@ def check_host_tools(host_id: str) -> dict[str, Any]:
                         detail = "已安装（版本未知）"
                 checks.append({"name": name, "ok": ok, "required": required, "detail": detail})
 
-            candidates = resolve_host_tools(host)
+            if tool_id:
+                specific_tool = stress_tools.get_tool_internal(tool_id)
+                candidates = stress_tools.tool_source_variants(specific_tool) if specific_tool else []
+                if source_id:
+                    candidates = [candidate for candidate in candidates if candidate.get("source_id") == source_id]
+            else:
+                candidates = resolve_host_tools(host)
+            if tool_id:
+                candidates = [candidate for candidate in candidates if candidate.get("id") == tool_id and (not source_id or candidate.get("source_id") == source_id)]
             dependency_text = " ".join(str(tool.get("dependencies") or "") for tool in candidates).lower()
             if candidates:
                 detected_paths: dict[str, str] = {}
                 for tool in candidates:
-                    paths = [tool_installed_path(tool), f"/tmp/xibmc-stress-tools/custom_{tool['id']}"]
-                    installed_by_kind = (host.get("tools") or {}).get("custom_by_kind") or {}
-                    for deployed in installed_by_kind.values():
-                        deployed_tool = deployed.get("custom_tool") or {}
-                        if deployed_tool.get("id") == tool["id"] or (
-                            tool.get("source_id") and deployed_tool.get("source_id") == tool["source_id"]
-                        ):
-                            paths.extend(path for path in (deployed.get("installed_path"), deployed.get("custom_path")) if path)
+                    paths = tool_deployment_paths(tool, (host.get("tools") or {}).get("custom_by_kind") or {})
                     path = ""
                     for candidate_path in dict.fromkeys(paths):
                         if transport.run(f"test -x {shlex.quote(candidate_path)}", timeout=15).exit_code == 0:
@@ -1496,11 +1720,25 @@ def check_host_tools(host_id: str) -> dict[str, Any]:
                     detail = path or "未安装"
                     if version and version.exit_code == 0 and version.stdout.strip():
                         detail = version.stdout.strip().splitlines()[0]
-                    checks.append({"name": tool["name"], "ok": executable, "required": True, "detail": detail, "category": "parameter"})
+                    checks.append({
+                        "name": tool["name"], "display_name": tool_binary_name(tool),
+                        "tool_id": tool["id"], "source_id": tool.get("source_id") or "",
+                        "ok": executable, "required": True, "detail": detail, "category": "parameter",
+                    })
                     if path:
-                        detected_paths[tool["id"]] = path
+                        detected_paths[f"{tool.get('source_id') or ''}:{tool['id']}"] = path
                 for binary_name in dict.fromkeys(tool_binary_name(tool) for tool in candidates):
-                    if not any(item["name"] == binary_name for item in checks):
+                    parameter_check = next((
+                        item for item in checks
+                        if item.get("category") == "parameter"
+                        and item.get("display_name") == binary_name
+                    ), None)
+                    if parameter_check:
+                        checks.append({
+                            "name": binary_name, "ok": parameter_check["ok"],
+                            "required": True, "detail": parameter_check["detail"],
+                        })
+                    elif not any(item["name"] == binary_name for item in checks):
                         add(binary_name, f"command -v {shlex.quote(binary_name)}", True, f"{shlex.quote(binary_name)} --version")
             else:
                 engine = host.get("tool") or "auto"
@@ -1518,12 +1756,13 @@ def check_host_tools(host_id: str) -> dict[str, Any]:
                 else:
                     add("stress-ng", "command -v stress-ng", "disk" in (host.get("kinds") or []), "stress-ng --version")
 
-            add("Python 3", "command -v python3", True, "python3 --version")
-            if "gcc" in dependency_text:
+            if not tool_id:
+                add("Python 3", "command -v python3", True, "python3 --version")
+            if not tool_id and "gcc" in dependency_text:
                 add("gcc", "command -v gcc", False, "gcc --version")
-            if "make" in dependency_text:
+            if not tool_id and "make" in dependency_text:
                 add("make", "command -v make", False, "make --version")
-            if "cuda" in dependency_text:
+            if not tool_id and "cuda" in dependency_text:
                 add("GPU 设备", "lspci -nn 2>/dev/null | grep -iE 'vga|3d|display|nvidia'", True)
                 add("NVIDIA 驱动", "nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", True)
                 add("CUDA Toolkit", "command -v nvcc || test -x /usr/local/cuda/bin/nvcc", True, "nvcc --version 2>/dev/null || /usr/local/cuda/bin/nvcc --version")
@@ -1533,30 +1772,56 @@ def check_host_tools(host_id: str) -> dict[str, Any]:
             tools = dict(host.get("tools") or {})
             by_kind = dict(tools.get("custom_by_kind") or {})
             for tool in candidates:
-                check = next((item for item in checks if item["name"] == tool["name"]), None)
+                check = next((
+                    item for item in checks
+                    if item.get("tool_id") == tool["id"]
+                    and (not tool.get("source_id") or item.get("source_id") == tool["source_id"])
+                ), None)
                 if check and check["ok"]:
-                    path = detected_paths.get(tool["id"]) or tool_installed_path(tool)
+                    path = detected_paths.get(f"{tool.get('source_id') or ''}:{tool['id']}") or tool_installed_path(tool)
+                    deployed_tool = {
+                        "custom_tool": tool,
+                        "custom_path": path,
+                        "installed_path": path,
+                        "custom_command": (tool.get("kind_commands") or {}).get((tool.get("kinds") or [""])[0]) or tool.get("command", ""),
+                        "version": check.get("detail") if re.search(r"\d+\.\d+", str(check.get("detail") or "")) else "",
+                    }
+                    tools.update(deployed_tool)
                     for kind in tool.get("kinds") or []:
                         by_kind[kind] = {
-                            "custom_tool": tool,
-                            "custom_path": path,
-                            "installed_path": path,
+                            **deployed_tool,
                             "custom_command": (tool.get("kind_commands") or {}).get(kind) or tool.get("command", ""),
                         }
                 else:
                     for kind in tool.get("kinds") or []:
                         deployed = by_kind.get(kind) or {}
-                        if deployed.get("custom_tool", {}).get("id") == tool["id"]:
+                        deployed_tool = deployed.get("custom_tool") or {}
+                        if deployed_tool.get("id") == tool["id"] and (
+                            not tool.get("source_id") or deployed_tool.get("source_id") == tool["source_id"]
+                        ):
                             by_kind.pop(kind, None)
+                    top_tool = tools.get("custom_tool") or {}
+                    if top_tool.get("id") == tool["id"] and (
+                        not tool.get("source_id") or top_tool.get("source_id") == tool["source_id"]
+                    ):
+                        for key in ("custom_tool", "custom_path", "installed_path", "custom_command"):
+                            tools.pop(key, None)
             tools["custom_by_kind"] = by_kind
             stress_check = next((item for item in checks if item["name"] == "stress-ng"), None)
             if stress_check:
                 tools["stress_ng"] = bool(stress_check["ok"])
-            tools["available"] = available
+            for key, name in (("cuda_driver", "NVIDIA 驱动"), ("cuda_toolkit", "CUDA Toolkit")):
+                check = next((item for item in checks if item["name"] == name), None)
+                if check:
+                    tools[key] = bool(check["ok"])
+                    detail = str(check.get("detail") or "")
+                    tools[f"{key}_version"] = detail if check["ok"] and re.search(r"\d+\.\d+", detail) else ""
+            if not tool_id:
+                tools["available"] = available
             tools["checked_at"] = time.time()
-            if available:
+            if not tool_id and available:
                 tools["installed_at"] = tools.get("installed_at") or tools["checked_at"]
-            else:
+            elif not tool_id:
                 tools.pop("installed_at", None)
             stress_hosts.update_status(
                 host_id, "connected", "登录成功，压力测试工具已检测", tools,
@@ -1571,16 +1836,22 @@ def check_host_tools(host_id: str) -> dict[str, Any]:
             {"name": item["name"], "ok": item["ok"], "detail": item["detail"]}
             for item in checks if item["name"] not in dependency_names
         ]
+        tool_states = {
+            f"{item['source_id']}:{item['tool_id']}": {
+                "ok": item["ok"], "detail": item["detail"], "name": item["name"],
+            }
+            for item in checks if item.get("tool_id")
+        }
         display_checks = [
-            {"name": item["name"], "ok": item["ok"], "detail": item["detail"]}
-            for item in checks if item.get("category") != "parameter"
+            {"name": item.get("display_name") or item["name"], "ok": item["ok"], "detail": item["detail"]}
+            for item in checks if (tool_id and item.get("category") == "parameter") or (not tool_id and item.get("category") != "parameter")
         ]
-        return {"ok": True, "available": available, "checks": checks, "tools": tool_checks, "display_checks": display_checks}
+        return {"ok": True, "available": available, "checks": checks, "tools": tool_checks, "tool_states": tool_states, "display_checks": display_checks}
     finally:
         transport.close()
 
 
-def uninstall_host_tool(tool_id: str, host_id: str) -> dict[str, Any]:
+def uninstall_host_tool(tool_id: str, host_id: str, source_id: str = "") -> dict[str, Any]:
     from .logpull.transports import SshTransport
 
     host = stress_hosts.get_host(host_id)
@@ -1595,16 +1866,20 @@ def uninstall_host_tool(tool_id: str, host_id: str) -> dict[str, Any]:
     installed_by_kind = dict(tools.get("custom_by_kind") or {})
     current_entries = {
         kind: deployed for kind, deployed in installed_by_kind.items()
-        if (deployed.get("custom_tool") or {}).get("id") == tool_id
+        if (deployed.get("custom_tool") or {}).get("id") == tool_id and (not source_id or (deployed.get("custom_tool") or {}).get("source_id") == source_id)
     }
     other_entries = {
         kind: deployed for kind, deployed in installed_by_kind.items()
-        if (deployed.get("custom_tool") or {}).get("id") != tool_id
+        if (deployed.get("custom_tool") or {}).get("id") != tool_id or (source_id and (deployed.get("custom_tool") or {}).get("source_id") != source_id)
     }
-    current_paths = {f"/tmp/xibmc-stress-tools/custom_{tool_id}"}
+    current_paths: set[str] = set()
     current_paths.add(tool_installed_path(tool))
     current_paths.update(deployed.get("custom_path") for deployed in current_entries.values() if deployed.get("custom_path"))
     current_paths.update(deployed.get("installed_path") for deployed in current_entries.values() if deployed.get("installed_path"))
+    if tool.get("source_id"):
+        current_paths.add(f"/tmp/xibmc-stress-tools/custom_{tool_id}_{tool['source_id']}")
+    if not other_entries:
+        current_paths.add(f"/tmp/xibmc-stress-tools/custom_{tool_id}")
     other_paths = {deployed.get("custom_path") for deployed in other_entries.values() if deployed.get("custom_path")}
     other_paths.update(deployed.get("installed_path") for deployed in other_entries.values() if deployed.get("installed_path"))
     other_paths.update(
@@ -1613,7 +1888,7 @@ def uninstall_host_tool(tool_id: str, host_id: str) -> dict[str, Any]:
         if deployed.get("custom_tool", {}).get("id")
     )
     remove_paths = current_paths - other_paths
-    source_id = tool.get("source_id") or ""
+    source_id = source_id or tool.get("source_id") or ""
     same_source_remaining = any(
         (deployed.get("custom_tool") or {}).get("source_id") == source_id
         for deployed in other_entries.values()
@@ -1621,6 +1896,7 @@ def uninstall_host_tool(tool_id: str, host_id: str) -> dict[str, Any]:
     if source_id:
         remove_paths.add(f"/tmp/xibmc-stress-tools/source_{source_id}_{tool_id}")
         remove_paths.add(f"/tmp/xibmc-stress-tools/source_{source_id}_{tool_id}.upload")
+        remove_paths.add(f"/tmp/xibmc-stress-tools/custom_{tool_id}_{source_id}")
         if not same_source_remaining:
             remove_paths.add(f"/tmp/xibmc-stress-tools/source_{source_id}")
     transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=30)
@@ -1648,10 +1924,16 @@ def uninstall_host_tool(tool_id: str, host_id: str) -> dict[str, Any]:
             raise RuntimeError(result.stderr or result.stdout or "工具卸载失败")
         for kind in current_entries:
             installed_by_kind.pop(kind, None)
-        if (tools.get("custom_tool") or {}).get("id") == tool_id:
+        top_tool = tools.get("custom_tool") or {}
+        if top_tool.get("id") == tool_id and (not source_id or top_tool.get("source_id") == source_id):
             for key in ("custom_tool", "custom_path", "installed_path", "custom_command"):
                 tools.pop(key, None)
         tools["custom_by_kind"] = installed_by_kind
+        source_name = str((stress_sources.get_source(source_id) or {}).get("name") or "").lower()
+        if "stress-ng" in source_name:
+            tools["stress_ng"] = False
+        if "gpu-burn" in source_name or "gpu_burn" in source_name:
+            tools["gpu_burn"] = False
         stress_hosts.update_status(host_id, host.get("connection_status") or "connected", host.get("message") or "", tools)
         operation_logs.record("UNINSTALL", f"tool:{tool_id}", 200, 0, f"工具已卸载：{tool['name']}")
         return {"ok": True, "removed_paths": sorted(remove_paths)}
@@ -1664,6 +1946,10 @@ class InstallJob:
     id: str
     host_id: str
     tool_id: str = ""
+    source_id: str = ""
+    tool_name: str = ""
+    source_name: str = ""
+    failed_step: str = ""
     status: str = "running"
     progress: int = 0
     logs: list[str] = field(default_factory=list)
@@ -1676,8 +1962,13 @@ class InstallJob:
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def summary(self) -> dict[str, Any]:
+        selected = stress_tools.get_tool_internal(self.tool_id) or {}
+        source_id = self.source_id or selected.get("source_id") or ""
         return {
-            "id": self.id, "host_id": self.host_id, "tool_id": self.tool_id, "status": self.status,
+            "id": self.id, "host_id": self.host_id, "tool_id": self.tool_id, "source_id": self.source_id, "status": self.status,
+            "tool_name": self.tool_name or str(selected.get("name") or ""),
+            "source_name": self.source_name or str((stress_sources.get_source(source_id) or {}).get("name") or "") if source_id else self.source_name,
+            "failed_step": self.failed_step,
             "progress": self.progress, "logs": self.logs[-1000:], "steps": self.steps,
             "current_step": self.current_step,
             "tools": self.tools, "error": self.error,
@@ -1696,6 +1987,25 @@ class InstallManager:
     def _persist(self) -> None:
         items = [job.summary() for job in self._jobs.values()]
         storage.set_setting(self._KEY, json.dumps(items, ensure_ascii=False))
+
+    def _install_scope(self, host_id: str, tool_id: str = "", source_id: str = "") -> tuple[str, set[str]]:
+        host = stress_hosts.get_host(host_id) or {}
+        endpoint = f"{host.get('host') or ''}:{host.get('port') or 22}"
+        tool = stress_tools.get_tool_internal(tool_id) if tool_id else None
+        sources = {source_id} if source_id else set((tool or {}).get("source_ids") or [])
+        if not source_id and tool and not sources and tool.get("source_id"):
+            sources = {tool["source_id"]}
+        return endpoint, sources or {"*"}
+
+    def _has_install_conflict(self, host_id: str, tool_id: str = "", source_id: str = "") -> bool:
+        endpoint, sources = self._install_scope(host_id, tool_id, source_id)
+        for running in self._jobs.values():
+            if running.status != "running":
+                continue
+            running_endpoint, running_sources = self._install_scope(running.host_id, running.tool_id, running.source_id)
+            if endpoint == running_endpoint and ("*" in sources or "*" in running_sources or sources & running_sources):
+                return True
+        return False
 
     def restore(self) -> None:
         if self._restored:
@@ -1718,7 +2028,8 @@ class InstallManager:
                     for step in item.get("steps") or []
                 ]
             job = InstallJob(
-                id=item["id"], host_id=item.get("host_id", ""), tool_id=item.get("tool_id") or "", status=item.get("status", "failed"),
+                id=item["id"], host_id=item.get("host_id", ""), tool_id=item.get("tool_id") or "", source_id=item.get("source_id") or "", status=item.get("status", "failed"),
+                tool_name=item.get("tool_name") or "", source_name=item.get("source_name") or "", failed_step=item.get("failed_step") or "",
                 progress=int(item.get("progress") or 0), logs=list(item.get("logs") or []),
                 steps=list(item.get("steps") or []), current_step=item.get("current_step") or "",
                 tools=dict(item.get("tools") or {}), error=item.get("error") or "",
@@ -1733,15 +2044,20 @@ class InstallManager:
         with self._lock:
             self._persist()
 
-    def start(self, host_id: str, tool_id: str = "") -> str:
+    def start(self, host_id: str, tool_id: str = "", source_id: str = "") -> str:
         if not stress_hosts.get_host(host_id):
             raise KeyError("主机不存在")
         if tool_id and not stress_tools.get_tool_internal(tool_id):
             raise KeyError("工具不存在")
-        job = InstallJob(id=uuid.uuid4().hex[:12], host_id=host_id, tool_id=tool_id)
+        job = InstallJob(id=uuid.uuid4().hex[:12], host_id=host_id, tool_id=tool_id, source_id=source_id)
+        host = stress_hosts.get_host(host_id) or {}
+        selected = stress_tools.get_tool_internal(tool_id or host.get("tool") or "") or {}
+        job.tool_name = str(selected.get("name") or "压力测试工具")
+        selected_source = source_id or selected.get("source_id") or ""
+        job.source_name = str((stress_sources.get_source(selected_source) or {}).get("name") or "") if selected_source else ""
         with self._lock:
-            if any(job.host_id == host_id and job.status == "running" for job in self._jobs.values()):
-                raise ValueError("该主机已有安装任务正在运行，请等待完成")
+            if self._has_install_conflict(host_id, tool_id, source_id):
+                raise ValueError("该主机的同一源码工具已有安装进程，请等待完成")
             self._jobs[job.id] = job
             self._persist()
         stress_hosts.update_task_status(host_id, "安装工具中")
@@ -1757,7 +2073,7 @@ class InstallManager:
         host = stress_hosts.get_host(job.host_id)
         if host:
             tool = stress_tools.get_tool_internal(job.tool_id) if job.tool_id else None
-            source_id = (tool or {}).get("source_id") or ""
+            source_id = job.source_id or (tool or {}).get("source_id") or ""
             pattern = f"[x]ibmc-stress-tools/source_{source_id}" if source_id else "[x]ibmc-stress-tools/source_"
             try:
                 from .logpull.transports import SshTransport
@@ -1873,10 +2189,12 @@ class InstallManager:
                 deployed_sources: dict[str, dict[str, Any]] = {}
                 specific = stress_tools.get_tool_internal(job.tool_id) if job.tool_id else None
                 if specific:
-                    has_asset = any(specific.get(key) for key in ("source_id", "source_path", "source_text", "binary_path"))
-                    candidates = [specific] if has_asset else []
+                    has_asset = any(specific.get(key) for key in ("source_id", "source_ids", "source_path", "source_text", "binary_path"))
+                    candidates = stress_tools.tool_source_variants(specific) if has_asset else []
+                    if job.source_id:
+                        candidates = [candidate for candidate in candidates if candidate.get("source_id") == job.source_id]
                 else:
-                    candidates = [custom] if custom and not custom.get("builtin_tool") else resolve_host_tools(host)
+                    candidates = stress_tools.tool_source_variants(custom) if custom and not custom.get("builtin_tool") else resolve_host_tools(host)
                 if candidates:
                     self._set_step(job, "custom_tools", "running")
                 else:
@@ -1888,8 +2206,11 @@ class InstallManager:
                     if source_id and source_id in deployed_sources:
                         self._log(job, f"复用已编译源码：{candidate['name']}")
                         return {**deployed_sources[source_id], "custom_tool": candidate, "custom_command": candidate["command"]}
+                    internal = stress_tools.get_tool_internal(candidate["id"]) or candidate
+                    internal = {**internal, "source_id": source_id, "source_ids": candidate.get("source_ids") or []}
+                    internal = stress_tools._with_source_profile(internal)
                     deployed = manager._deploy_custom_tool(
-                        transport, stress_tools.get_tool_internal(candidate["id"]),
+                        transport, internal,
                         lambda text: self._log(job, text),
                         lambda key, status: self._on_step(job, key, status),
                     )
@@ -1901,14 +2222,20 @@ class InstallManager:
 
                 if job.tool_id and candidates:
                     self._log(job, f"安装指定工具：{specific['name']}", 75)
-                    deployed = deploy(specific)
-                    if job.stop_event.is_set():
-                        raise RuntimeError("用户取消安装")
-                    for kind in specific.get("kinds") or []:
-                        tools.setdefault("custom_by_kind", {})[kind] = deployed
+                    for candidate in candidates:
+                        deployed = deploy(candidate)
+                        if job.stop_event.is_set():
+                            raise RuntimeError("用户取消安装")
+                        for kind in candidate.get("kinds") or []:
+                            tools.setdefault("custom_by_kind", {})[kind] = deployed
                 elif custom and not custom.get("builtin_tool"):
                     self._log(job, f"安装关联工具：{custom['name']}", 75)
-                    tools.update(deploy(custom))
+                    for index, candidate in enumerate(candidates):
+                        deployed = deploy(candidate)
+                        if index == 0:
+                            tools.update(deployed)
+                        for kind in candidate.get("kinds") or []:
+                            tools.setdefault("custom_by_kind", {})[kind] = deployed
                 else:
                     for candidate in candidates:
                         self._log(job, f"按测试类型安装源码工具：{candidate['name']}", 75)
@@ -1941,10 +2268,14 @@ class InstallManager:
             job.status = "done"
         except Exception as exc:
             job.error = str(exc)
+            job.failed_step = job.current_step or next(
+                (step.get("key") for step in job.steps if step.get("status") == "running"), ""
+            )
             for step in job.steps:
                 if step.get("status") == "running":
                     step["status"] = "failed"
                     step["finished_at"] = time.time()
+                    step["error"] = str(exc)
             if job.current_step:
                 self._set_step(job, job.current_step, "failed")
             stress_hosts.update_task_status(job.host_id, "安装失败")

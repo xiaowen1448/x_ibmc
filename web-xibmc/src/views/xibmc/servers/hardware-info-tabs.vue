@@ -420,7 +420,7 @@ const diskDetailColumns = [
   <Tabs v-else :key="JSON.stringify(hardware)">
     <TabPane key="overview" tab="整机概览">
       <Descriptions bordered :column="3" size="small">
-        <DescriptionsItem label="型号">{{ hardware.model || '—' }}</DescriptionsItem>
+        <DescriptionsItem label="型号">{{ hardware.product_name || hardware.model || '—' }}</DescriptionsItem>
         <DescriptionsItem label="序列号">{{ hardware.serial || '—' }}</DescriptionsItem>
         <DescriptionsItem label="厂商">{{ hardware.manufacturer || '—' }}</DescriptionsItem>
         <DescriptionsItem label="主机名">{{ hardware.hostname || '—' }}</DescriptionsItem>

@@ -22,6 +22,25 @@ COLLECTION_FIELDS = [
     {"key": "gpu", "label": "GPU 信息", "description": "GPU 型号、数量、显存、驱动、CUDA、PCIe 与 NVLink", "default": True},
     {"key": "users", "label": "系统级用户密码", "description": "系统用户、登录凭据来源与密码是否已配置，不保存明文密码", "default": True},
     {"key": "ipmi_version", "label": "IPMI 版本", "description": "ipmitool 客户端版本与可执行文件路径", "default": True},
+    {"key": "ipmi_fru", "label": "IPMI 产品 / 主板信息", "description": "采集厂商、型号、序列号、部件号与主板信息", "default": True},
+    {"key": "ipmi_lan", "label": "IPMI BMC 网络信息", "description": "采集 BMC IP、MAC、子网掩码与网关", "default": True},
+    {"key": "ipmi_chassis", "label": "IPMI 电源 / 机箱信息", "description": "采集电源状态、风扇与机箱入侵状态", "default": True},
+    {"key": "ipmi_sensors", "label": "IPMI 传感器信息", "description": "采集温度、电压、风扇与电源传感器", "default": True},
+    {"key": "ipmi_sel", "label": "IPMI 系统事件日志", "description": "采集 SEL 硬件事件与故障记录", "default": True},
+    {"key": "ipmi_cpu", "label": "IPMI CPU 信息", "description": "独立采集 CPU 型号、架构、核心数与线程数", "default": True},
+    {"key": "ipmi_pci", "label": "IPMI PCI 设备", "description": "采集 PCI 设备型号、厂商、设备 ID 与驱动", "default": True},
+    {"key": "ipmi_mc", "label": "IPMI BMC 控制器信息", "description": "采集 BMC 控制器型号、固件、 GUID 与设备支持能力", "default": True},
+    {"key": "ipmi_sdr", "label": "IPMI 传感器原始记录", "description": "采集完整 SDR 传感器记录与读数", "default": True},
+    {"key": "ipmi_channels", "label": "IPMI 通道信息", "description": "采集 LAN、串口等 IPMI 通道配置", "default": True},
+    {"key": "ipmi_sessions", "label": "IPMI 会话信息", "description": "采集当前 IPMI 会话与活动连接", "default": False},
+    {"key": "ipmi_users", "label": "IPMI 用户信息", "description": "采集 IPMI 用户、权限与通道状态", "default": False},
+    {"key": "ipmi_power", "label": "IPMI 功耗信息", "description": "采集 DCMI 实时功耗、峰值与电源统计", "default": True},
+    {"key": "ipmi_firmware", "label": "IPMI 固件信息", "description": "采集 BMC 与可升级固件组件状态", "default": True},
+    {"key": "ipmi_memory", "label": "IPMI 内存信息", "description": "采集内存总量、DIMM 数量、型号与容量", "default": True},
+    {"key": "ipmi_disk", "label": "IPMI 硬盘信息", "description": "采集物理硬盘、NVMe、型号、序列号与容量", "default": True},
+    {"key": "ipmi_raid", "label": "IPMI RAID 信息", "description": "采集 RAID 控制器、虚拟盘与硬盘状态", "default": True},
+    {"key": "ipmi_network", "label": "IPMI 网卡信息", "description": "采集网卡型号、MAC、速率与驱动", "default": True},
+    {"key": "ipmi_gpu", "label": "IPMI GPU 信息", "description": "采集 GPU 型号、数量、显存、驱动与温度", "default": True},
     {"key": "ibmc", "label": "iBMC 信息", "description": "目标系统支持时采集 FRU、LAN、机箱、传感器与 SEL 信息", "default": False},
 ]
 
@@ -58,8 +77,15 @@ def save_config(payload: dict[str, Any]) -> dict[str, bool]:
     return config
 
 
-def build_preview(config: dict[str, bool] | None = None, name: str = "") -> dict[str, Any]:
+def build_preview(config: dict[str, bool] | None = None, name: str = "", include_disabled: bool = False) -> dict[str, Any]:
     config = normalize_config(config)
+    if include_disabled:
+        sample_config = {item["key"]: True for item in COLLECTION_FIELDS}
+        sample_config["ibmc_supported"] = True
+        available_sections = build_preview(sample_config, name)["sections"]
+        preview = build_preview(config, name)
+        preview["available_sections"] = available_sections
+        return preview
     preview: dict[str, Any] = {
         "template_name": name.strip() or "系统模板-GPU服务器示例",
         "generated_at": time.time(),
@@ -175,6 +201,31 @@ def build_preview(config: dict[str, bool] | None = None, name: str = "") -> dict
         ]
     if config["ipmi_version"]:
         sections["ipmi_version"] = {"tool": "ipmitool", "version": "ipmitool 1.8.19", "binary": "/usr/sbin/ipmitool"}
+        hardware_fields = {
+            "fru": ("ipmi_fru", "Board Manufacturer : Huawei\nBoard Product Name : 2288H V5\nBoard Serial Number : 210235A4XPH25B000043"),
+            "lan": ("ipmi_lan", "IP Address : 192.168.0.110\nMAC Address : 00:1a:2b:3c:4d:5e\nSubnet Mask : 255.255.255.255"),
+            "chassis": ("ipmi_chassis", "System Power State : On\nPower Overload : false\nChassis Intrusion : false"),
+            "sensors": ("ipmi_sensors", "CPU1 Temp : 45 deg C\nCPU2 Temp : 47 deg C\nInlet Temp : 24 deg C"),
+            "sel": ("ipmi_sel", "No SEL entries present"),
+            "cpu": ("ipmi_cpu", "Architecture: x86_64\nCPU(s): 128\nModel name: Intel Xeon Platinum 8462Y+"),
+            "pci": ("ipmi_pci", "0000:18:00.0 Processing accelerators [1200]: NVIDIA Corporation H20 [10de:2235]"),
+            "mc": ("ipmi_mc", "Device ID : 32\nFirmware Revision : 7.25.00.00\nManufacturer ID : Huawei"),
+            "sdr": ("ipmi_sdr", "CPU1 Temp | 45 degrees C | ok\nFAN1 | 5000 RPM | ok"),
+            "channels": ("ipmi_channels", "Channel Type : 802.3 LAN\nMedium Type : 10baseT"),
+            "sessions": ("ipmi_sessions", "ID 1 | active | 192.168.0.10"),
+            "users": ("ipmi_users", "User ID | User Name | Priv | Enable"),
+            "power": ("ipmi_power", "Instantaneous power reading : 320 Watts"),
+            "firmware": ("ipmi_firmware", "BMC Firmware : 7.25.00.00"),
+            "memory": ("ipmi_memory", "Memory Device : 64 GB DDR4\nManufacturer : Huawei"),
+            "disk": ("ipmi_disk", "NAME MODEL SERIAL SIZE\nnvme0n1 MU330 123456 3.8T"),
+            "raid": ("ipmi_raid", "RAID Controller : LSI MR9540-8i\nVirtual Drive : 0 Optimal"),
+            "network": ("ipmi_network", "eno1 Intel E810 3c:ec:8f:2a:11:01 25000Mb/s ice"),
+            "gpu": ("ipmi_gpu", "NVIDIA H20-3e : 143771 MiB : 580.167.08 : 45 C"),
+        }
+        sections["ipmi_hardware"] = {
+            key: {"ok": True, "output": output}
+            for key, (config_key, output) in hardware_fields.items() if config[config_key]
+        }
     if config["ibmc"] and config["ibmc_supported"]:
         sections["ibmc"] = {
             "supported": True,

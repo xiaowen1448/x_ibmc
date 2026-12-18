@@ -14,7 +14,6 @@ import {
   Progress,
   Radio,
   Select,
-  Switch,
   Table,
   Tag,
   Tooltip,
@@ -59,6 +58,8 @@ interface ToolRow {
   name: string;
   kinds: string[];
   duration_min: number;
+  cpu_duration_min?: number;
+  memory_duration_min?: number;
   percent: number;
   mem_mb: number;
   workers: number;
@@ -77,10 +78,12 @@ interface ToolRow {
   result_fields: string[];
   builtin_tool: string;
   source_id?: string;
+  source_ids?: string[];
   gpu_profile_id?: string;
   host_id?: string;
   disk_options?: StressDiskOptions;
   result_template_id?: string;
+  result_template_ids?: string[];
   sample_result?: Record<string, any>;
 }
 
@@ -98,30 +101,61 @@ const saving = ref(false);
 const editingId = ref('');
 const installLogPre = ref<HTMLElement | null>(null);
 const DEFAULT_DISK_OPTIONS: StressDiskOptions = {
-  filename: '/root/xibmc-fio-disk.dat', size: '1G', rw: 'write', rwmixread: 70, bs: '1M',
-  numjobs: 1, iodepth: 1, ioengine: 'sync', direct: true, warmup_sec: 0,
+  filename: '/root/xibmc-fio-disk.dat', size: '8G', rw: 'write', rwmixread: 70, bs: '1M',
+  numjobs: 1, iodepth: 1, ioengine: 'libaio', direct: true, warmup_sec: 30,
   verify: false, verify_fatal: true, continue_on_error: false, fsync: false, end_fsync: false,
   rate_iops: 0, rate_mib_s: 0, thinktime_us: 0, nice: 0, cpumask: '', numa_membind: '',
   clat_percentiles: false, repeat: 1, unlink: false, overwrite: false, sparse: false,
   fallocate: false, write_barrier: false, iodepth_batch: 0, iodepth_batch_complete: 0,
   randseed: 0, offset: '', area_unit: '', log_avg_msec: 1000, time_based: true, group_reporting: true,
-  benchmark_mode: 'as_ssd', as_ssd_duration_sec: 180, as_ssd_size: '64M',
-  as_ssd_tests: ['seq-read', 'seq-write', '4k-read', '4k-write', 'random-read', 'random-write'],
+  benchmark_mode: 'as_ssd', as_ssd_duration_sec: 600, as_ssd_size: '8G',
+  as_ssd_tests: ['seq-read', 'seq-write', 'random-read', 'random-write', 'mixed-70', 'combined', 'sustained-write'],
+  iodepth_scan_values: [1, 32, 128], numjobs_scan_values: [1, 4, 8],
   as_ssd_test_configs: {
-    'seq-read': { label: '顺序读取', bs: '1M', numjobs: 1, iodepth: 1, duration_sec: 30 },
-    'seq-write': { label: '顺序写入', bs: '1M', numjobs: 1, iodepth: 1, duration_sec: 30 },
-    '4k-read': { label: '4K 读取', bs: '4k', numjobs: 1, iodepth: 1, duration_sec: 30 },
-    '4k-write': { label: '4K 写入', bs: '4k', numjobs: 1, iodepth: 1, duration_sec: 30 },
-    'random-read': { label: '随机读取', bs: '4k', numjobs: 64, iodepth: 64, duration_sec: 30 },
-    'random-write': { label: '随机写入', bs: '4k', numjobs: 64, iodepth: 64, duration_sec: 30 },
+    'seq-read': { label: '顺序读取', bs: '1M', numjobs: 1, iodepth: 32, duration_sec: 600 },
+    'seq-write': { label: '顺序写入', bs: '1M', numjobs: 1, iodepth: 32, duration_sec: 600 },
+    '4k-read': { label: '4K 随机读取 QD1', bs: '4k', numjobs: 1, iodepth: 1, duration_sec: 300 },
+    '4k-write': { label: '4K 随机写入 QD1', bs: '4k', numjobs: 1, iodepth: 1, duration_sec: 300 },
+    'random-read': { label: '4K 随机读取', bs: '4k', numjobs: 4, iodepth: 32, duration_sec: 300 },
+    'random-write': { label: '4K 随机写入', bs: '4k', numjobs: 4, iodepth: 32, duration_sec: 300 },
+    'mixed-70': { label: '4K 混合随机读写 70/30', bs: '4k', numjobs: 4, iodepth: 32, rwmixread: 70, duration_sec: 300 },
+    'mixed-50': { label: '4K 混合随机读写 50/50', bs: '4k', numjobs: 4, iodepth: 32, rwmixread: 50, duration_sec: 300 },
+    'mixed-30': { label: '4K 混合随机读写 30/70', bs: '4k', numjobs: 4, iodepth: 32, rwmixread: 30, duration_sec: 300 },
+    combined: { label: '综合混合负载', bs: '4k', bssplit: '4k/70:1M/30', numjobs: 4, iodepth: 32, rwmixread: 70, duration_sec: 300 },
+    'qd-read': { label: '4K 随机读队列深度扫描', bs: '4k', numjobs: 1, iodepth: 32, duration_sec: 300 },
+    'qd-write': { label: '4K 随机写队列深度扫描', bs: '4k', numjobs: 1, iodepth: 32, duration_sec: 300 },
+    'jobs-read': { label: '4K 随机读并发数扫描', bs: '4k', numjobs: 4, iodepth: 32, duration_sec: 300 },
+    'jobs-write': { label: '4K 随机写并发数扫描', bs: '4k', numjobs: 4, iodepth: 32, duration_sec: 300 },
+    'sustained-write': { label: '持续写入（SLC Cache 耗尽后）', bs: '1M', numjobs: 1, iodepth: 32, duration_sec: 900 },
+    stability: { label: '长时间混合负载稳定性', bs: '4k', numjobs: 4, iodepth: 32, rwmixread: 70, duration_sec: 3600 },
   },
-  result_metrics: ['bandwidth', 'iops', 'access_time'],
+  result_metrics: ['bandwidth', 'iops', 'access_time', 'p99_latency', 'p999_latency', 'errors', 'cpu_utilization', 'device_utilization', 'stability'],
 };
+
+const STORAGE_MAIN_TEST_KEYS = ['seq-read', 'seq-write', 'random-read', 'random-write', 'mixed-70', 'combined', 'sustained-write', 'stability'];
+const STORAGE_VISIBLE_TEST_KEYS = [...STORAGE_MAIN_TEST_KEYS];
+
+function mergeDiskOptions(options?: StressDiskOptions): StressDiskOptions {
+  const aliases: Record<string, string> = { '4k-read': 'random-read', '4k-write': 'random-write' };
+  const selectedTests = options?.as_ssd_tests ?? DEFAULT_DISK_OPTIONS.as_ssd_tests ?? [];
+  const tests = [...new Set(selectedTests.map((key) => aliases[key] || key))].filter((key) => STORAGE_VISIBLE_TEST_KEYS.includes(key));
+  return {
+    ...DEFAULT_DISK_OPTIONS,
+    ...(options ?? {}),
+    as_ssd_tests: tests,
+    as_ssd_test_configs: {
+      ...DEFAULT_DISK_OPTIONS.as_ssd_test_configs,
+      ...(options?.as_ssd_test_configs ?? {}),
+    },
+  };
+}
 const form = ref({
   name: '',
   description: '',
   kinds: [] as string[],
   durationMin: 10,
+  cpuDurationMin: 10,
+  memoryDurationMin: 10,
   percent: 99,
   memMb: 0,
   workers: 0,
@@ -140,10 +174,51 @@ const form = ref({
   resultFields: '',
   builtinTool: '',
   sourceId: '',
+  sourceIds: [] as string[],
   gpuProfileId: '',
   hostId: '',
   resultTemplateId: '',
-  diskOptions: { ...DEFAULT_DISK_OPTIONS },
+  resultTemplateIds: [] as string[],
+  diskOptions: mergeDiskOptions(),
+});
+
+const storageSuiteJobCount = computed(() => {
+  const tests = form.value.diskOptions.as_ssd_tests ?? [];
+  return tests.length;
+});
+
+const storageSuiteDurationMin = computed(() => {
+  const tests = form.value.diskOptions.as_ssd_tests ?? [];
+  const seconds = tests.reduce((total, key) => {
+    const config = form.value.diskOptions.as_ssd_test_configs?.[key];
+    const duration = Math.max(300, config?.duration_sec ?? form.value.diskOptions.as_ssd_duration_sec ?? 600);
+    return total + duration;
+  }, 0);
+  return Math.max(5, Math.ceil(seconds / 60));
+});
+
+const storageTestColumns = [
+  { title: '测试项目', dataIndex: 'label', key: 'label', width: '30%' },
+  { title: '块大小', dataIndex: 'bs', key: 'bs', width: '12%' },
+  { title: '并发数', dataIndex: 'numjobs', key: 'numjobs', width: '20%' },
+  { title: 'IO 深度', dataIndex: 'iodepth', key: 'iodepth', width: '20%' },
+  { title: '时长（秒）', dataIndex: 'duration_sec', key: 'duration_sec', width: '18%' },
+];
+
+const storageTestRows = computed(() => {
+  return (form.value.diskOptions.as_ssd_tests ?? []).map((key) => {
+    const config = form.value.diskOptions.as_ssd_test_configs?.[key];
+    return {
+      key,
+      label: config?.label || key,
+      config,
+    };
+  });
+});
+
+const storageTestOptions = computed(() => {
+  const configs = form.value.diskOptions.as_ssd_test_configs ?? {};
+  return STORAGE_MAIN_TEST_KEYS.filter((key) => configs[key]).map((key) => ({ label: configs[key]?.label || key, value: key }));
 });
 
 const systemOptions = [
@@ -182,17 +257,21 @@ const columns = [
 ];
 const isBuiltinEdit = computed(() => editingId.value.startsWith('preset:'));
 const availableKinds = computed(() => {
-  const source = sources.value.find((item) => item.id === form.value.sourceId);
-  if (source?.kinds?.length) return source.kinds;
+  const kinds = selectedSources.value.flatMap((source) => source.kinds ?? []);
+  if (kinds.length) return [...new Set(kinds)];
   return isBuiltinEdit.value ? form.value.kinds : [];
 });
-const selectedSource = computed(() => sources.value.find((item) => item.id === form.value.sourceId));
-const isGpuBurnSource = computed(() => /gpu[-_]?burn/i.test(selectedSource.value?.name || ''));
-const activeKinds = computed(() => form.value.kinds.length ? form.value.kinds : selectedSource.value?.kinds ?? []);
-const showParameters = computed(() => Boolean(form.value.sourceId) || isBuiltinEdit.value);
+const selectedSources = computed(() => sources.value.filter((item) => form.value.sourceIds.includes(item.id)));
+const isGpuBurnSource = computed(() => selectedSources.value.some((source) => /gpu[-_]?burn/i.test(source.name)));
+const activeKinds = computed(() => [...new Set([
+  ...selectedSources.value.flatMap((source) => source.kinds ?? []),
+  ...form.value.kinds,
+  ...(isGpuBurnSource.value ? ['gpu'] : []),
+])]);
+const showParameters = computed(() => Boolean(form.value.sourceIds.length) || isBuiltinEdit.value);
 const isCpuParameter = computed(() => activeKinds.value.some((kind) => ['cpu', 'x86cpu', 'armcpu'].includes(kind)));
 const isMemoryParameter = computed(() => activeKinds.value.includes('memory'));
-const isGpuParameter = computed(() => activeKinds.value.includes('gpu'));
+const isGpuParameter = computed(() => activeKinds.value.includes('gpu') || isGpuBurnSource.value);
 const isStorageParameter = computed(() => activeKinds.value.includes('disk'));
 const selectedGpuProfile = computed(() => gpuProfiles.value.find((item) => item.id === form.value.gpuProfileId));
 const formSystemOptions = computed(() => {
@@ -222,6 +301,9 @@ function parameterSummary(row: ToolRow) {
   const parts = row.kinds.map((kind) => {
     if (kind === 'disk') {
       const options = row.disk_options ?? {};
+      if (options.benchmark_mode === 'as_ssd') {
+        return `${row.duration_min} 分钟 · ${options.as_ssd_tests?.length ?? 0} 项存储套件 · ${options.as_ssd_size || '8G'} · ${options.ioengine || 'libaio'} · ${options.direct === false ? '缓存' : '直写'}`;
+      }
       return `${row.duration_min} 分钟 · ${options.size || '1G'} · ${options.rw || 'write'} · bs ${options.bs || '1M'} · jobs ${options.numjobs || 1} · depth ${options.iodepth || 1} · ${options.ioengine || 'sync'} · ${options.direct === false ? '缓存' : '直写'}`;
     }
     if (kind === 'memory') return `${row.duration_min} 分钟 · 占用 ${row.percent}%`;
@@ -235,6 +317,9 @@ function displayCommand(row: ToolRow) {
   return row.kinds.map((kind) => {
     if (kind === 'disk') {
       const options = row.disk_options ?? {};
+      if (options.benchmark_mode === 'as_ssd') {
+        return `[disk] fio 企业级存储套件（${(options.as_ssd_tests ?? []).join(', ')}；file=${options.as_ssd_size || '8G'}；warmup=${options.warmup_sec ?? 30}s）`;
+      }
       return `[disk] fio --name=stress --filename=${options.filename || '/root/xibmc-fio-disk.dat'} --size=${options.size || '1G'} --rw=${options.rw || 'write'} --bs=${options.bs || '1M'} --numjobs=${options.numjobs || 1} --iodepth=${options.iodepth || 1} --ioengine=${options.ioengine || 'sync'} --time_based --runtime=${row.duration_min * 60} --direct=${options.direct === false ? 0 : 1} --group_reporting`;
     }
     const template = row.kind_commands?.[kind] || row.command;
@@ -300,6 +385,7 @@ async function load() {
       install_timeout: item.install_timeout, uninstall_timeout: item.uninstall_timeout,
       builtin_tool: item.builtin_tool,
       source_id: item.source_id,
+      source_ids: item.source_ids,
       gpu_profile_id: item.gpu_profile_id,
       host_id: item.host_id,
       disk_options: item.disk_options ?? {},
@@ -321,13 +407,13 @@ async function load() {
 function resetForm() {
   form.value = {
     name: '', description: '', kinds: [], durationMin: 10,
+    cpuDurationMin: 10, memoryDurationMin: 10,
     percent: 99, memMb: 0, workers: 0, cpuMethod: 'all', gpuIndex: 0, systemTypes: [],
     dependencies: '', hardwareTypes: [], command: '{tool} -d {duration}',
     buildCommand: '', installScript: '', uninstallScript: '', installTimeout: 1800,
-    uninstallTimeout: 300, resultFields: '', builtinTool: '', sourceId: '', gpuProfileId: '', kindCommands: {},
+    uninstallTimeout: 300, resultFields: '', builtinTool: '', sourceId: '', sourceIds: [], gpuProfileId: '', resultTemplateId: '', resultTemplateIds: [], kindCommands: {},
     hostId: '',
-    resultTemplateId: '',
-    diskOptions: { ...DEFAULT_DISK_OPTIONS },
+    diskOptions: mergeDiskOptions(),
   };
 }
 
@@ -344,6 +430,8 @@ function edit(row: ToolRow) {
     description: '',
     kinds: [...row.kinds],
     durationMin: row.duration_min,
+    cpuDurationMin: row.cpu_duration_min ?? row.duration_min,
+    memoryDurationMin: row.memory_duration_min ?? row.duration_min,
     percent: row.percent,
     memMb: row.mem_mb ?? 0,
     workers: row.workers,
@@ -362,10 +450,12 @@ function edit(row: ToolRow) {
     resultFields: Array.isArray(row.result_fields) ? row.result_fields.join(',') : String(row.result_fields ?? ''),
     builtinTool: row.builtin_tool,
     sourceId: row.source_id ?? '',
+    sourceIds: [...(row.source_ids ?? (row.source_id ? [row.source_id] : []))],
     gpuProfileId: row.gpu_profile_id ?? '',
     hostId: row.host_id ?? '',
     resultTemplateId: row.result_template_id ?? '',
-    diskOptions: { ...DEFAULT_DISK_OPTIONS, ...(row.disk_options ?? {}) },
+    resultTemplateIds: [...(row.result_template_ids ?? (row.result_template_id ? [row.result_template_id] : []))],
+    diskOptions: mergeDiskOptions(row.disk_options),
   };
   if (form.value.hostId) selectHost(form.value.hostId);
   modalOpen.value = true;
@@ -379,40 +469,39 @@ function templateKind(kind: string) {
   return ['cpu', 'x86cpu', 'armcpu'].includes(kind) ? 'cpu' : kind;
 }
 
-function asSsdPerTestDuration() {
-  const count = Math.max(1, form.value.diskOptions.as_ssd_tests?.length ?? 0);
-  return Math.max(5, Math.floor((form.value.durationMin * 60) / count));
+function sourceNamesForKinds(kinds: string[]) {
+  return selectedSources.value
+    .filter((source) => (source.kinds ?? []).some((kind) => kinds.includes(kind)))
+    .map((source) => source.name)
+    .join('、') || '未关联';
 }
 
-function asSsdCommand(key: string) {
-  const config = form.value.diskOptions.as_ssd_test_configs?.[key];
-  if (!config) return '';
-  const rw = key.endsWith('write') ? (key.startsWith('random') ? 'randwrite' : 'write') : (key.startsWith('random') ? 'randread' : 'read');
-  return `fio --name=${key} --rw=${rw} --bs=${config.bs} --numjobs=${config.numjobs} --iodepth=${config.iodepth} --runtime=${asSsdPerTestDuration()} --direct=${form.value.diskOptions.direct ? 1 : 0} --filename=${form.value.diskOptions.filename} --size=${form.value.diskOptions.as_ssd_size}`;
-}
-
-function selectSource(sourceId: string) {
-  form.value.sourceId = sourceId;
-  const source = sources.value.find((item) => item.id === sourceId);
-  const allowed = source?.kinds ?? [];
+function selectSources(sourceIds: string[]) {
+  form.value.sourceIds = sourceIds;
+  form.value.sourceId = sourceIds[0] ?? '';
+  const selected = sources.value.filter((item) => sourceIds.includes(item.id));
+  const allowed = [...new Set(selected.flatMap((source) => source.kinds ?? []))];
   form.value.kinds = [...allowed];
   form.value.builtinTool = '';
-  form.value.systemTypes = [...(source?.system_types ?? [])];
-  form.value.dependencies = source?.dependencies ?? '';
-  form.value.buildCommand = source?.build_command ?? '';
-  form.value.resultFields = (source?.result_fields ?? []).join(',');
-  form.value.kindCommands = { ...(source?.kind_commands ?? {}) };
+  form.value.systemTypes = [...new Set(selected.flatMap((source) => source.system_types ?? []))];
+  form.value.dependencies = [...new Set(selected.flatMap((source) => (source.dependencies || '').split(',')).map((item) => item.trim()).filter(Boolean))].join(', ');
+  form.value.buildCommand = selected.map((source) => source.build_command).filter(Boolean).join(' && ');
+  form.value.resultFields = [...new Set(selected.flatMap((source) => source.result_fields ?? []))].join(',');
+  form.value.kindCommands = Object.assign({}, ...selected.map((source) => source.kind_commands ?? {}));
   form.value.command = Object.values(form.value.kindCommands)[0] ?? '';
   form.value.gpuProfileId = '';
   form.value.hardwareTypes = [];
-  form.value.resultTemplateId = resultTemplates.value.find((template) => template.kind === templateKind(allowed[0] || ''))?.id ?? '';
+  form.value.resultTemplateIds = [...new Set(allowed.flatMap((kind) => resultTemplates.value
+    .filter((template) => template.enabled && template.kind === templateKind(kind))
+    .map((template) => template.id)))];
+  form.value.resultTemplateId = form.value.resultTemplateIds[0] ?? '';
 }
 
 function selectGpuProfile(profileId: string) {
   form.value.gpuProfileId = profileId;
   const profile = selectedGpuProfile.value;
   if (!profile) return;
-  form.value.kinds = [...(selectedSource.value?.kinds?.length ? selectedSource.value.kinds : ['gpu'])];
+  form.value.kinds = [...(availableKinds.value.length ? availableKinds.value : ['gpu'])];
   form.value.systemTypes = [...profile.systems];
   form.value.hardwareTypes = [...profile.gpu_models];
 }
@@ -422,7 +511,7 @@ async function save() {
     message.warning('请填写参数名称');
     return;
   }
-  if (!form.value.builtinTool && !form.value.sourceId && !isBuiltinEdit.value) {
+  if (!form.value.builtinTool && !form.value.sourceIds.length && !isBuiltinEdit.value) {
     message.warning('请选择关联源代码');
     return;
   }
@@ -432,8 +521,9 @@ async function save() {
   }
   if (form.value.kinds.includes('disk') && form.value.diskOptions.benchmark_mode === 'as_ssd') {
     if (!form.value.diskOptions.as_ssd_tests?.length) return message.warning('请至少选择一个存储测试项目');
-    if (!form.value.diskOptions.result_metrics?.length) return message.warning('请至少选择一个结果指标');
-    if (form.value.durationMin * 60 < form.value.diskOptions.as_ssd_tests.length * 5) return message.warning('测试时长至少为勾选任务数 × 5 秒');
+    if (form.value.diskOptions.as_ssd_tests.some((key) => (form.value.diskOptions.as_ssd_test_configs?.[key]?.duration_sec ?? 0) < 300)) {
+      return message.warning('每个存储测试项目时长不得少于 5 分钟');
+    }
   }
   saving.value = true;
   try {
@@ -441,7 +531,11 @@ async function save() {
       name: form.value.name,
       description: form.value.description,
       kinds: form.value.kinds,
-      duration_min: form.value.durationMin,
+      duration_min: isStorageParameter && form.value.diskOptions.benchmark_mode === 'as_ssd'
+        ? storageSuiteDurationMin.value
+        : form.value.durationMin,
+      cpu_duration_min: form.value.cpuDurationMin,
+      memory_duration_min: form.value.memoryDurationMin,
       percent: form.value.percent,
       mem_mb: form.value.memMb,
       workers: form.value.workers,
@@ -460,10 +554,12 @@ async function save() {
       result_fields: form.value.resultFields,
       builtin_tool: form.value.builtinTool,
       source_id: form.value.sourceId,
+      source_ids: form.value.sourceIds,
       gpu_profile_id: isGpuBurnSource.value ? form.value.gpuProfileId : '',
       host_id: form.value.hostId,
       disk_options: form.value.diskOptions,
-      result_template_id: form.value.resultTemplateId,
+      result_template_id: form.value.resultTemplateIds[0] || form.value.resultTemplateId,
+      result_template_ids: form.value.resultTemplateIds,
     };
     const result = editingId.value && !isBuiltinEdit.value
       ? await updateStressToolApi(editingId.value, payload)
@@ -531,8 +627,10 @@ function apply(row: ToolRow) {
     result_fields: row.result_fields,
     sample_result: row.sample_result ?? {},
     source_log: '',
+    source_ids: row.source_ids,
     disk_options: row.disk_options,
     result_template_id: row.result_template_id,
+    result_template_ids: row.result_template_ids,
     gpu_profile_id: row.gpu_profile_id,
   });
 }
@@ -581,12 +679,13 @@ onMounted(load);
           <div class="whitespace-normal break-words text-xs">硬件：{{ record.hardware_types.join('、') || '-' }}</div>
         </template>
         <template v-else-if="column.dataIndex === 'association'">
-          <div class="text-xs">源码：{{ sources.find((item) => item.id === record.source_id)?.name || '未关联' }}</div>
+          <div class="text-xs">源码：{{ (record.source_ids?.length ? record.source_ids : record.source_id ? [record.source_id] : []).map((id: string) => sources.find((item) => item.id === id)?.name).filter(Boolean).join('、') || '未关联' }}</div>
           <div v-if="record.gpu_profile_id" class="text-xs">GPU：{{ gpuProfiles.find((item) => item.id === record.gpu_profile_id)?.name || record.gpu_profile_id }}</div>
           <div class="text-xs">主机：{{ hosts.find((item) => item.id === record.host_id)?.name || '未关联' }}</div>
         </template>
         <template v-else-if="column.dataIndex === 'result_template'">
-          <Tag :color="record.result_template_id ? 'green' : 'default'">{{ resultTemplates.find((template) => template.id === record.result_template_id)?.name || '未关联' }}</Tag>
+          <Tag v-for="templateId in (record.result_template_ids?.length ? record.result_template_ids : record.result_template_id ? [record.result_template_id] : [])" :key="templateId" color="green">{{ resultTemplates.find((template) => template.id === templateId)?.name || templateId }}</Tag>
+          <span v-if="!record.result_template_ids?.length && !record.result_template_id">未关联</span>
         </template>
         <template v-else-if="column.dataIndex === 'action'">
           <Button size="small" type="link" @click="edit(record as ToolRow)">编辑</Button>
@@ -599,121 +698,84 @@ onMounted(load);
       <Form layout="vertical">
         <div class="grid grid-cols-2 gap-3">
           <Form.Item label="参数名称"><Input v-model:value="form.name" /></Form.Item>
-          <Form.Item label="关联源代码"><Select v-model:value="form.sourceId" :options="[{ label: '不关联源代码', value: '' }, ...sources.map((item) => ({ label: `${item.name}（${item.kinds.map((kind) => kind.toUpperCase()).join('/')}）`, value: item.id }))]" @change="(value: any) => selectSource(String(value || ''))" /></Form.Item>
-          <Form.Item v-if="isGpuBurnSource" label="NVIDIA 驱动 / CUDA 组合" class="col-span-2">
-            <Select
-              v-model:value="form.gpuProfileId"
-              :options="gpuProfiles.map((profile) => ({ label: profile.name, value: profile.id }))"
-              placeholder="请选择 NVIDIA 驱动 / CUDA 组合"
-              @change="(value: any) => selectGpuProfile(String(value || ''))"
-            />
-          </Form.Item>
-          <Form.Item label="测试类型"><Select v-model:value="form.kinds" mode="multiple" :disabled="!availableKinds.length || Boolean(form.sourceId)" :options="availableKinds.map((value) => ({ label: value.toUpperCase(), value }))" placeholder="请先选择源代码" /></Form.Item>
+          <Form.Item label="关联源代码"><Select v-model:value="form.sourceIds" mode="multiple" :options="sources.map((item) => ({ label: `${item.name}（${item.kinds.map((kind) => kind.toUpperCase()).join('/')}）`, value: item.id }))" @change="(value: any) => selectSources(Array.isArray(value) ? value.map(String) : [])" /></Form.Item>
+          <Form.Item label="测试类型"><Select v-model:value="form.kinds" mode="multiple" :disabled="!availableKinds.length || Boolean(form.sourceIds.length)" :options="availableKinds.map((value) => ({ label: value.toUpperCase(), value }))" placeholder="请先选择源代码" /></Form.Item>
           <Form.Item label="关联结果模板">
-            <Select v-model:value="form.resultTemplateId" :options="resultTemplates.filter((template) => activeKinds.some((kind) => template.kind === templateKind(kind))).map((template) => ({ label: `${template.name}（${template.format.toUpperCase()}）`, value: template.id }))" placeholder="选择导出结果模板" />
+            <Select v-model:value="form.resultTemplateIds" mode="multiple" :options="resultTemplates.filter((template) => activeKinds.some((kind) => template.kind === templateKind(kind))).map((template) => ({ label: `${template.name}（${template.format.toUpperCase()}）`, value: template.id }))" placeholder="自动匹配全部结果模板" />
           </Form.Item>
-          <Form.Item label="适配系统"><Select v-model:value="form.systemTypes" mode="multiple" :disabled="Boolean(form.sourceId)" :options="formSystemOptions" /></Form.Item>
-          <Form.Item v-if="showParameters" label="测试时长（分钟）"><InputNumber v-model:value="form.durationMin" :min="1" :max="10080" class="!w-full" /></Form.Item>
-          <Form.Item v-if="showParameters && (isCpuParameter || isMemoryParameter || isGpuParameter)" label="目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
-          <Form.Item v-if="showParameters && isCpuParameter" label="CPU worker（0=自动）"><InputNumber v-model:value="form.workers" :min="0" :max="1024" class="!w-full" /></Form.Item>
-          <Form.Item v-if="showParameters && isCpuParameter" label="CPU 负载方式"><Select v-model:value="form.cpuMethod" :options="['all', 'int32', 'int64', 'float', 'matrix'].map((value) => ({ label: value, value }))" /></Form.Item>
-          <Form.Item v-if="showParameters && isGpuParameter" label="GPU 序号（0=全部）"><InputNumber v-model:value="form.gpuIndex" :min="0" :max="64" class="!w-full" /></Form.Item>
-          <Form.Item v-if="showParameters && isMemoryParameter" label="内存大小（MB，0=按比例）"><InputNumber v-model:value="form.memMb" :min="0" :max="1048576" class="!w-full" /></Form.Item>
+          <Form.Item label="适配系统"><Select v-model:value="form.systemTypes" mode="multiple" :disabled="Boolean(form.sourceIds.length)" :options="formSystemOptions" /></Form.Item>
           <Form.Item v-if="showParameters && (isCpuParameter || isMemoryParameter || isGpuParameter)" label="硬件种类"><Select v-model:value="form.hardwareTypes" mode="multiple" :disabled="isGpuBurnSource && Boolean(form.gpuProfileId)" :options="formHardwareOptions" /></Form.Item>
         </div>
+        <Card v-if="showParameters && isCpuParameter" class="mb-3" size="small" title="CPU 测试参数">
+          <div class="mb-3 text-xs text-gray-500">关联源码：{{ sourceNamesForKinds(['cpu', 'x86cpu', 'armcpu']) }}</div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <Form.Item label="目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
+            <Form.Item label="CPU worker（0=自动）"><InputNumber v-model:value="form.workers" :min="0" :max="1024" class="!w-full" /></Form.Item>
+            <Form.Item label="CPU 负载方式"><Select v-model:value="form.cpuMethod" :options="['all', 'int32', 'int64', 'float', 'matrix'].map((value) => ({ label: value, value }))" /></Form.Item>
+            <Form.Item label="CPU 测试时长（分钟）"><InputNumber v-model:value="form.cpuDurationMin" :min="1" :max="10080" class="!w-full" /></Form.Item>
+          </div>
+        </Card>
+        <Card v-if="showParameters && isMemoryParameter" class="mb-3" size="small" title="内存测试参数">
+          <div class="mb-3 text-xs text-gray-500">关联源码：{{ sourceNamesForKinds(['memory']) }}</div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Form.Item label="目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
+            <Form.Item label="内存大小（MB，0=按比例）"><InputNumber v-model:value="form.memMb" :min="0" :max="1048576" class="!w-full" /></Form.Item>
+            <Form.Item label="内存测试时长（分钟）"><InputNumber v-model:value="form.memoryDurationMin" :min="1" :max="10080" class="!w-full" /></Form.Item>
+          </div>
+        </Card>
+        <Card v-if="showParameters && (isGpuParameter || isGpuBurnSource)" class="mb-3" size="small" title="GPU 测试参数">
+          <div class="mb-3 text-xs text-gray-500">关联源码：{{ sourceNamesForKinds(['gpu']) }}</div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Form.Item label="GPU 目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
+            <Form.Item label="测试时长（分钟）"><InputNumber v-model:value="form.durationMin" :min="1" :max="10080" class="!w-full" /></Form.Item>
+            <Form.Item label="GPU 序号（0=全部）"><InputNumber v-model:value="form.gpuIndex" :min="0" :max="64" class="!w-full" /></Form.Item>
+            <Form.Item v-if="isGpuBurnSource" label="NVIDIA 驱动 / CUDA 组合">
+              <Select v-model:value="form.gpuProfileId" :options="gpuProfiles.map((profile) => ({ label: profile.name, value: profile.id }))" placeholder="请选择 NVIDIA 驱动 / CUDA 组合" @change="(value: any) => selectGpuProfile(String(value || ''))" />
+            </Form.Item>
+          </div>
+        </Card>
         <Card v-if="showParameters && isStorageParameter" class="mb-3" size="small" title="存储测试套件">
+          <div class="mb-3 text-xs text-gray-500">关联源码：{{ sourceNamesForKinds(['disk']) }}</div>
           <Form.Item label="测试项目">
-            <Checkbox.Group v-model:value="form.diskOptions.as_ssd_tests" class="block w-full max-w-full space-y-2">
-              <div v-for="(config, key) in form.diskOptions.as_ssd_test_configs" :key="key" class="w-full min-w-0 max-w-full">
-                <Checkbox :value="key">{{ config.label }}</Checkbox>
-                <div class="mt-1 block max-h-24 w-full max-w-full overflow-auto whitespace-pre-wrap break-all rounded bg-gray-50 p-2 font-mono text-xs dark:bg-gray-900" :title="asSsdCommand(key)">{{ asSsdCommand(key) }}</div>
-              </div>
+            <Checkbox.Group v-model:value="form.diskOptions.as_ssd_tests" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Checkbox v-for="item in storageTestOptions" :key="item.value" :value="item.value">{{ item.label }}</Checkbox>
             </Checkbox.Group>
           </Form.Item>
-          <Form.Item label="结果指标（点击按钮勾选）">
-            <Checkbox.Group v-model:value="form.diskOptions.result_metrics" :options="[
-              { label: 'MB/s 读写速度', value: 'bandwidth' },
-              { label: 'IOPS', value: 'iops' },
-              { label: '访问时间 / 延迟', value: 'access_time' },
-            ]" />
-          </Form.Item>
+          <Table v-if="storageTestRows.length" :data-source="storageTestRows" :columns="storageTestColumns" row-key="key" size="small" :pagination="false" class="mb-3">
+            <template #bodyCell="{ column, record }">
+              <Input v-if="column.key === 'bs'" v-model:value="record.config.bs" size="small" />
+              <InputNumber v-else-if="column.key === 'numjobs'" v-model:value="record.config.numjobs" :min="1" :max="256" size="small" class="!w-full" />
+              <InputNumber v-else-if="column.key === 'iodepth'" v-model:value="record.config.iodepth" :min="1" :max="1024" size="small" class="!w-full" />
+              <InputNumber v-else-if="column.key === 'duration_sec'" v-model:value="record.config.duration_sec" :min="300" :max="86400" size="small" class="!w-full" />
+              <span v-else>{{ record.label }}</span>
+            </template>
+          </Table>
+          <Alert class="mb-3" type="info" show-icon :message="`当前套件共 ${storageSuiteJobCount} 个实际测试任务，预计运行 ${storageSuiteDurationMin} 分钟；每个项目最少 5 分钟，保存时自动调整任务总时长。`" />
           <Collapse ghost>
-            <Collapse.Panel key="defaults" header="默认参数（通常无需修改）">
+            <Collapse.Panel key="defaults" header="高级参数：预热与固定测试条件">
               <div class="grid grid-cols-2 gap-3">
                 <Form.Item label="测试文件路径"><Input v-model:value="form.diskOptions.filename" placeholder="/root/xibmc-fio-disk.dat" /></Form.Item>
-                <Form.Item label="测试文件大小"><Input v-model:value="form.diskOptions.as_ssd_size" placeholder="64M" /></Form.Item>
+                <Form.Item label="测试文件大小"><Input v-model:value="form.diskOptions.as_ssd_size" placeholder="8G" /></Form.Item>
                 <Form.Item label="直写磁盘"><Radio.Group v-model:value="form.diskOptions.direct"><Radio :value="true">是</Radio><Radio :value="false">否</Radio></Radio.Group></Form.Item>
+                <Form.Item label="IO 引擎"><Select v-model:value="form.diskOptions.ioengine" :options="['libaio', 'io_uring', 'sync', 'psync'].map((value) => ({ label: value, value }))" /></Form.Item>
+                <Form.Item label="预热时间（秒）"><InputNumber v-model:value="form.diskOptions.warmup_sec" :min="0" :max="3600" class="!w-full" /></Form.Item>
               </div>
+              <Alert type="warning" show-icon message="顺序读写建议 10 分钟，随机读写建议 5 分钟以上；持续写建议 15 分钟，稳定性测试建议 1 小时以上。测试文件建议 4G～20G。" />
             </Collapse.Panel>
           </Collapse>
-        </Card>
-        <Card v-if="false" class="mb-3" size="small" title="存储测试参数">
-          <Form.Item label="测试套件">
-            <Select v-model:value="form.diskOptions.benchmark_mode" :options="[{ label: '自定义 fio 参数', value: 'custom' }, { label: 'AS SSD Benchmark 全功能套件', value: 'as_ssd' }]" />
-          </Form.Item>
-          <Card v-if="form.diskOptions.benchmark_mode === 'as_ssd'" size="small" class="mb-3" title="AS SSD Benchmark 参数">
-            <div class="grid grid-cols-2 gap-3">
-              <Form.Item label="每项测试时长（秒）"><InputNumber v-model:value="form.diskOptions.as_ssd_duration_sec" :min="5" :max="3600" class="!w-full" /></Form.Item>
-              <Form.Item label="测试文件大小"><Input v-model:value="form.diskOptions.as_ssd_size" placeholder="64M" /></Form.Item>
-            </div>
-            <Alert type="info" show-icon message="自动执行顺序读写、4K-64 随机读写、4K QD1 随机读写，并计算访问时间、IOPS 与 MB/s。" />
-          </Card>
-          <div v-if="form.diskOptions.benchmark_mode !== 'as_ssd'" class="grid grid-cols-2 gap-3">
-            <Form.Item label="测试文件路径"><Input v-model:value="form.diskOptions.filename" placeholder="/root/xibmc-fio-disk.dat" /></Form.Item>
-            <Form.Item label="测试文件大小"><Input v-model:value="form.diskOptions.size" placeholder="1G" /></Form.Item>
-            <Form.Item label="读写模式"><Select v-model:value="form.diskOptions.rw" :options="['write', 'read', 'randwrite', 'randread', 'readwrite', 'randrw'].map((value) => ({ label: value, value }))" /></Form.Item>
-            <Form.Item label="块大小"><Input v-model:value="form.diskOptions.bs" placeholder="1M" /></Form.Item>
-            <Form.Item label="并发任务数"><InputNumber v-model:value="form.diskOptions.numjobs" :min="1" :max="256" class="!w-full" /></Form.Item>
-            <Form.Item label="IO 深度"><InputNumber v-model:value="form.diskOptions.iodepth" :min="1" :max="1024" class="!w-full" /></Form.Item>
-            <Form.Item label="IO 引擎"><Select v-model:value="form.diskOptions.ioengine" :options="['sync', 'libaio', 'io_uring', 'psync'].map((value) => ({ label: value, value }))" /></Form.Item>
-            <Form.Item label="直写磁盘（绕过缓存）"><Radio.Group v-model:value="form.diskOptions.direct"><Radio :value="true">是</Radio><Radio :value="false">否</Radio></Radio.Group></Form.Item>
-          </div>
-          <div v-if="form.diskOptions.benchmark_mode !== 'as_ssd'" class="mt-3 grid grid-cols-2 gap-3 border-t pt-3">
-            <Form.Item label="预热时间（秒）"><InputNumber v-model:value="form.diskOptions.warmup_sec" :min="0" :max="3600" class="!w-full" /></Form.Item>
-            <Form.Item v-if="['readwrite', 'randrw', 'trimwrite'].includes(form.diskOptions.rw || '')" label="读混合比例（%）"><InputNumber v-model:value="form.diskOptions.rwmixread" :min="0" :max="100" class="!w-full" /></Form.Item>
-            <Form.Item label="IOPS 限速（0=不限）"><InputNumber v-model:value="form.diskOptions.rate_iops" :min="0" :max="10000000" class="!w-full" /></Form.Item>
-            <Form.Item label="日志采样间隔（毫秒）"><InputNumber v-model:value="form.diskOptions.log_avg_msec" :min="0" :max="60000" class="!w-full" /></Form.Item>
-            <Form.Item label="数据校验"><Switch v-model:checked="form.diskOptions.verify" /></Form.Item>
-            <Form.Item label="校验失败立即停止"><Switch v-model:checked="form.diskOptions.verify_fatal" /></Form.Item>
-            <Form.Item label="出错后继续测试"><Switch v-model:checked="form.diskOptions.continue_on_error" /></Form.Item>
-            <Form.Item label="每次写入 fsync"><Switch v-model:checked="form.diskOptions.fsync" /></Form.Item>
-            <Form.Item label="结束前 fsync"><Switch v-model:checked="form.diskOptions.end_fsync" /></Form.Item>
-            <Form.Item label="按时间运行"><Switch v-model:checked="form.diskOptions.time_based" /></Form.Item>
-            <Form.Item label="汇总多个任务"><Switch v-model:checked="form.diskOptions.group_reporting" /></Form.Item>
-          </div>
-          <div v-if="form.diskOptions.benchmark_mode !== 'as_ssd'" class="mt-3 grid grid-cols-2 gap-3 border-t pt-3">
-            <div class="col-span-2 text-sm font-medium">企业级高级参数</div>
-            <Form.Item label="带宽限速（MiB/s，0=不限）"><InputNumber v-model:value="form.diskOptions.rate_mib_s" :min="0" :max="1000000" class="!w-full" /></Form.Item>
-            <Form.Item label="请求间隔（微秒）"><InputNumber v-model:value="form.diskOptions.thinktime_us" :min="0" :max="10000000" class="!w-full" /></Form.Item>
-            <Form.Item label="进程优先级（nice）"><InputNumber v-model:value="form.diskOptions.nice" :min="-20" :max="19" class="!w-full" /></Form.Item>
-            <Form.Item label="CPU 绑定掩码"><Input v-model:value="form.diskOptions.cpumask" placeholder="例如 0-3 或 2,4" /></Form.Item>
-            <Form.Item label="NUMA 节点绑定"><Input v-model:value="form.diskOptions.numa_membind" placeholder="例如 0 或 0,1" /></Form.Item>
-            <Form.Item label="重复执行次数"><InputNumber v-model:value="form.diskOptions.repeat" :min="1" :max="100" class="!w-full" /></Form.Item>
-            <Form.Item label="iodepth batch"><InputNumber v-model:value="form.diskOptions.iodepth_batch" :min="0" :max="1024" class="!w-full" /></Form.Item>
-            <Form.Item label="iodepth batch complete"><InputNumber v-model:value="form.diskOptions.iodepth_batch_complete" :min="0" :max="1024" class="!w-full" /></Form.Item>
-            <Form.Item label="随机种子"><InputNumber v-model:value="form.diskOptions.randseed" :min="0" :max="2147483647" class="!w-full" /></Form.Item>
-            <Form.Item label="起始偏移"><Input v-model:value="form.diskOptions.offset" placeholder="例如 1G" /></Form.Item>
-            <Form.Item label="区域单位"><Input v-model:value="form.diskOptions.area_unit" placeholder="例如 4k" /></Form.Item>
-            <Form.Item label="延迟百分位输出"><Switch v-model:checked="form.diskOptions.clat_percentiles" /></Form.Item>
-            <Form.Item label="完成后删除测试文件"><Switch v-model:checked="form.diskOptions.unlink" /></Form.Item>
-            <Form.Item label="覆盖已有文件"><Switch v-model:checked="form.diskOptions.overwrite" /></Form.Item>
-            <Form.Item label="稀疏文件"><Switch v-model:checked="form.diskOptions.sparse" /></Form.Item>
-            <Form.Item label="预分配空间"><Switch v-model:checked="form.diskOptions.fallocate" /></Form.Item>
-            <Form.Item label="写屏障"><Switch v-model:checked="form.diskOptions.write_barrier" /></Form.Item>
-          </div>
         </Card>
         <Card class="mb-3" size="small" title="关联测试主机">
           <Form.Item label="选择测试主机">
             <Select v-model:value="form.hostId" :options="[{ label: '不关联测试主机', value: '' }, ...hosts.filter((item) => item.id !== 'local').map((item) => ({ label: item.name, value: item.id }))]" @change="(value: any) => selectHost(String(value || ''))" />
           </Form.Item>
         </Card>
-        <Form.Item label="依赖环境"><Input v-model:value="form.dependencies" :disabled="Boolean(form.sourceId)" placeholder="根据源代码自动计算" /></Form.Item>
-        <Form.Item label="执行命令"><Input v-model:value="form.command" :disabled="Boolean(form.sourceId)" placeholder="根据源代码自动计算" /></Form.Item>
-        <Form.Item v-if="form.sourceId" label="分类型执行命令">
+        <Form.Item label="依赖环境"><Input v-model:value="form.dependencies" :disabled="Boolean(form.sourceIds.length)" placeholder="根据源代码自动计算" /></Form.Item>
+        <Form.Item label="执行命令"><Input v-model:value="form.command" :disabled="Boolean(form.sourceIds.length)" placeholder="根据源代码自动计算" /></Form.Item>
+        <Form.Item v-if="form.sourceIds.length" label="分类型执行命令">
           <pre class="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-50 p-2 text-xs dark:bg-gray-900"><span v-for="(command, kind) in form.kindCommands" :key="kind" class="block">[{{ kind }}] {{ command }}</span></pre>
         </Form.Item>
-        <Form.Item label="编译命令"><Input v-model:value="form.buildCommand" :disabled="Boolean(form.sourceId)" placeholder="根据源代码自动计算" /></Form.Item>
-        <Form.Item label="结果字段"><Input v-model:value="form.resultFields" :disabled="Boolean(form.sourceId)" placeholder="根据源代码自动计算" /></Form.Item>
+        <Form.Item label="编译命令"><Input v-model:value="form.buildCommand" :disabled="Boolean(form.sourceIds.length)" placeholder="根据源代码自动计算" /></Form.Item>
+        <Form.Item label="结果字段"><Input v-model:value="form.resultFields" :disabled="Boolean(form.sourceIds.length)" placeholder="根据源代码自动计算" /></Form.Item>
       </Form>
     </Modal>
 

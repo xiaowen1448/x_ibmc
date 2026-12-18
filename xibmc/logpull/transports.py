@@ -336,6 +336,12 @@ class SshTransport(Transport):
         with self._sftp.open(remote_path, "w") as handle:
             handle.write(content)
 
+    def read_text(self, remote_path: str) -> str:
+        if self._sftp is None:
+            raise TransportError("SSH 尚未连接")
+        with self._sftp.open(remote_path, "r") as handle:
+            return decode_text(handle.read())
+
     def put_file(self, remote_path: str, local_path: str) -> None:
         if self._sftp is None:
             raise TransportError("SSH 尚未连接")

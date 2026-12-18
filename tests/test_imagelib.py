@@ -81,6 +81,26 @@ def test_manual_image_entry_crud(client, image_dir):
     assert all(entry["id"] != item["id"] for entry in client.get("/api/image-lib/entries").json()["items"])
 
 
+def test_import_folder_recognizes_iso_and_supports_rename_note(client, image_dir, tmp_path):
+    source = tmp_path / "incoming"
+    source.mkdir()
+    iso = source / "openEuler-24.03-LTS-x86_64-dvd.iso"
+    iso.write_bytes(b"x" * 4096)
+    result = client.post("/api/image-lib/isos/import-folder", json={"directory": str(source)})
+    assert result.status_code == 200, result.text
+    item = result.json()["imported"][0]
+    assert item["os_family"] == "openeuler"
+    assert item["version"] == "24.03"
+    updated = client.put(f"/api/image-lib/isos/{item['id']}", json={
+        "filename": "openEuler-24.03-LTS-x86_64-dvd-imported.iso", "note": "验收镜像",
+    })
+    assert updated.status_code == 200, updated.text
+    assert (image_dir / "openEuler-24.03-LTS-x86_64-dvd-imported.iso").is_file()
+    assert not (image_dir / iso.name).exists()
+    listed = client.get("/api/image-lib/entries").json()["items"]
+    assert any(entry["iso_id"] == item["id"] and entry["note"] == "验收镜像" for entry in listed)
+
+
 # ---------------------------------------------------------- 目录配置
 
 def test_image_dir_setting_roundtrip(temp_db, tmp_path, monkeypatch):

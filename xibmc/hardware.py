@@ -81,7 +81,7 @@ def normalize_hardware(state: dict[str, Any], inventory: dict[str, Any]) -> dict
         memory = {**memory, "total_gb": sum(float(d.get("capacity_gb") or 0) for d in dimms)}
 
     return {
-        "model": state.get("model") or "",
+        "model": state.get("product_name") or state.get("model") or "",
         "manufacturer": state.get("manufacturer") or "",
         "serial": state.get("serial") or "",
         "hostname": state.get("hostname") or "",

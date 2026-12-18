@@ -27,6 +27,8 @@ class StressParams:
     mode: str = "local"
     kind: str = "cpu"
     duration_min: int = 10
+    cpu_duration_min: int = 10
+    memory_duration_min: int = 10
     host: str = ""
     port: int = 0
     username: str = ""
@@ -48,6 +50,8 @@ class StressParams:
         params.mode = params.mode if params.mode in STRESS_MODES else "local"
         params.kind = params.kind if params.kind in STRESS_KINDS else "cpu"
         params.duration_min = max(1, min(7 * 24 * 60, int(params.duration_min or 10)))
+        params.cpu_duration_min = max(1, min(10080, int(params.cpu_duration_min or params.duration_min)))
+        params.memory_duration_min = max(1, min(10080, int(params.memory_duration_min or params.duration_min)))
         params.cpu_percent = max(1, min(100, int(params.cpu_percent or 100)))
         params.cpu_method = params.cpu_method if params.cpu_method in CPU_METHODS else "all"
         params.vm_method = params.vm_method if params.vm_method in VM_METHODS else "all"

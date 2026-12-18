@@ -7,6 +7,7 @@ import shlex
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from . import operation_logs, storage, stress_hosts
@@ -137,6 +138,143 @@ else
 fi
 """
 
+INSTALL_GPU_BURN_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-gpu-burn] %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+
+install_packages() {
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y "$@"
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y "$@"
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y "$@"
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive install -y "$@"
+  else
+    log "no supported package manager"
+    exit 2
+  fi
+}
+
+export PATH=/usr/local/cuda/bin${PATH:+:$PATH}
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+command -v nvcc >/dev/null 2>&1 || { log "CUDA Toolkit is required before installing gpu_burn"; exit 3; }
+install_packages git gcc g++ make
+GPU_BURN_URL={gpu_burn_url}
+GPU_BURN_DIR=/tmp/xibmc-gpu-burn
+rm -rf "$GPU_BURN_DIR"
+git clone --depth 1 "$GPU_BURN_URL" "$GPU_BURN_DIR"
+make -j"$(nproc)" -C "$GPU_BURN_DIR"
+install -m 0755 "$GPU_BURN_DIR/gpu_burn" /usr/local/bin/gpu_burn
+ln -sf /usr/local/bin/gpu_burn /usr/bin/gpu_burn
+/usr/local/bin/gpu_burn --help >/dev/null 2>&1 || true
+log "installed: $(command -v gpu_burn)"
+"""
+
+UNINSTALL_GPU_BURN_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-gpu-burn] %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+rm -f /usr/local/bin/gpu_burn /usr/bin/gpu_burn
+rm -rf /tmp/xibmc-gpu-burn
+log "gpu_burn removed"
+"""
+
+INSTALL_NVIDIA_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-nvidia] %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+
+DRIVER_URL={driver_url}
+CUDA_URL={cuda_url}
+DRIVER_LOCAL={driver_local_path}
+CUDA_LOCAL={cuda_local_path}
+DRIVER_VERSION={driver_version}
+CUDA_VERSION={cuda_version}
+[ -n "$DRIVER_URL" ] || { log "driver_url is empty"; exit 2; }
+[ -n "$CUDA_URL" ] || { log "cuda_url is empty"; exit 3; }
+
+install_packages() {
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y "$@"
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y "$@"
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y "$@"
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive install -y "$@"
+  else
+    log "no supported package manager"
+    exit 4
+  fi
+}
+
+if command -v apt-get >/dev/null 2>&1; then
+  install_packages build-essential dkms libglvnd-dev curl wget ca-certificates
+else
+  install_packages gcc gcc-c++ make kernel-devel kernel-headers dkms curl wget ca-certificates
+fi
+
+DRIVER_RUN=/tmp/NVIDIA-DRIVER-${DRIVER_VERSION}.run
+CUDA_RUN=/tmp/NVIDIA-CUDA-${CUDA_VERSION}.run
+if [ -n "$DRIVER_LOCAL" ]; then
+  cp "$DRIVER_LOCAL" "$DRIVER_RUN"
+else
+  curl -fL --retry 3 "$DRIVER_URL" -o "$DRIVER_RUN"
+fi
+if [ -n "$CUDA_LOCAL" ]; then
+  cp "$CUDA_LOCAL" "$CUDA_RUN"
+else
+  curl -fL --retry 3 "$CUDA_URL" -o "$CUDA_RUN"
+fi
+chmod +x "$DRIVER_RUN" "$CUDA_RUN"
+
+log "installing NVIDIA driver ${DRIVER_VERSION}"
+"$DRIVER_RUN" --silent --dkms --no-cc-version-check
+log "installing CUDA Toolkit ${CUDA_VERSION}"
+"$CUDA_RUN" --silent --toolkit --override
+
+cat >/etc/profile.d/xibmc-cuda.sh <<'EOF'
+export PATH=/usr/local/cuda/bin${PATH:+:$PATH}
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+EOF
+chmod 0644 /etc/profile.d/xibmc-cuda.sh
+ldconfig
+rm -f "$DRIVER_RUN" "$CUDA_RUN"
+touch /tmp/xibmc-gpu-reboot-required
+
+command -v nvidia-smi >/dev/null 2>&1 || { log "nvidia-smi is missing after installation"; exit 5; }
+[ -x /usr/local/cuda/bin/nvcc ] || { log "nvcc is missing after installation"; exit 6; }
+log "NVIDIA driver and CUDA installed; reboot may be required"
+"""
+
+UNINSTALL_NVIDIA_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-nvidia] %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+
+if [ -x /usr/local/cuda/bin/cuda-uninstaller ]; then
+  /usr/local/cuda/bin/cuda-uninstaller --silent || true
+fi
+if [ -x /usr/bin/nvidia-uninstall ]; then
+  /usr/bin/nvidia-uninstall --silent || true
+fi
+if command -v apt-get >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get remove -y 'nvidia*' 'cuda*' || true
+elif command -v dnf >/dev/null 2>&1; then
+  dnf remove -y 'nvidia*' 'cuda*' || true
+elif command -v yum >/dev/null 2>&1; then
+  yum remove -y 'nvidia*' 'cuda*' || true
+fi
+rm -rf /usr/local/cuda*
+rm -f /etc/profile.d/xibmc-cuda.sh /tmp/xibmc-gpu-reboot-required
+ldconfig || true
+log "NVIDIA driver and CUDA removed; reboot may be required"
+"""
+
 LEGACY_SCRIPTS = {
     "install": "set -euo pipefail\n# 示例：验证工具已由自定义脚本安装\ncommand -v {tool}\n",
     "uninstall": "set -euo pipefail\n# 示例：删除已安装路径\nrm -f {paths}\n",
@@ -185,7 +323,37 @@ ACTIONS = {
         "placeholders": "{host} {port} {username} {tool} {tool_id} {run_id}",
         "default_script": "set -euo pipefail\n# 示例：清理脚本关联的临时进程\npkill -f '[x]ibmc-stress-helper' || true\n",
     },
+    "install_gpu_burn": {
+        "label": "安装 gpu-burn", "target": "远端 Linux GPU 测试主机",
+        "mode": "自动安装 gpu-burn 源码工具",
+        "description": "安装编译依赖、克隆 gpu-burn、编译并安装到 /usr/local/bin。",
+        "placeholders": "{host} {port} {username} {gpu_burn_url}",
+        "default_script": INSTALL_GPU_BURN_SCRIPT,
+    },
+    "uninstall_gpu_burn": {
+        "label": "卸载 gpu-burn", "target": "远端 Linux GPU 测试主机",
+        "mode": "卸载 gpu-burn 工具与源码目录",
+        "description": "删除 gpu_burn 可执行文件和临时源码目录。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": UNINSTALL_GPU_BURN_SCRIPT,
+    },
+    "install_nvidia": {
+        "label": "安装 NVIDIA 驱动 / CUDA", "target": "远端 Linux GPU 测试主机",
+        "mode": "自动安装 NVIDIA 驱动与 CUDA Toolkit",
+        "description": "根据主机关联的 GPU 版本配置下载并静默安装驱动和 CUDA。",
+        "placeholders": "{host} {port} {username} {gpu_profile_id} {driver_version} {cuda_version} {driver_url} {cuda_url} {driver_local_path} {cuda_local_path}",
+        "default_script": INSTALL_NVIDIA_SCRIPT,
+    },
+    "uninstall_nvidia": {
+        "label": "卸载 NVIDIA 驱动 / CUDA", "target": "远端 Linux GPU 测试主机",
+        "mode": "卸载 NVIDIA 驱动与 CUDA Toolkit",
+        "description": "调用 NVIDIA/CUDA 官方卸载器并清理包管理器和 profile 配置。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": UNINSTALL_NVIDIA_SCRIPT,
+    },
 }
+
+_DEFAULT_ENABLED_ACTIONS = {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia"}
 
 
 def _load() -> dict[str, Any]:
@@ -207,7 +375,7 @@ def list_configs() -> list[dict[str, Any]]:
             script = definition["default_script"]
         configs.append({
             "action": action, **definition,
-            "enabled": bool(saved.get("enabled")),
+            "enabled": bool(saved.get("enabled", action in _DEFAULT_ENABLED_ACTIONS)),
             "script": script,
             "timeout": int(saved.get("timeout") or definition_timeout(action)),
             "customized": action in items and script != definition["default_script"],
@@ -216,7 +384,11 @@ def list_configs() -> list[dict[str, Any]]:
 
 
 def definition_timeout(action: str) -> int:
-    return {"install": 3600, "uninstall": 600, "check": 120, "stop_install": 120, "start": 120, "stop": 120}[action]
+    return {
+        "install": 3600, "uninstall": 600, "check": 120, "stop_install": 120, "start": 120, "stop": 120,
+        "install_gpu_burn": 1800, "uninstall_gpu_burn": 300,
+        "install_nvidia": 7200, "uninstall_nvidia": 1800,
+    }[action]
 
 
 def get_config(action: str) -> dict[str, Any]:
@@ -252,7 +424,7 @@ def reset_config(action: str) -> dict[str, Any]:
 
 
 def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> dict[str, str]:
-    from . import stress_sources
+    from . import gpu_profiles, stress_sources, stress_tools
 
     tools = host.get("tools") or {}
     tool = str(host.get("tool") or "")
@@ -271,8 +443,30 @@ def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> di
         "tool_id": host.get("tool") or "", "source_id": source_id,
         "source_dir": "/tmp/xibmc-stress-tools", "paths": " ".join(filter(None, installed)),
         "source_url": "",
-        **(extra or {}),
+        "gpu_burn_url": "https://github.com/gpu-burn/gpu_burn.git",
+        "gpu_profile_id": host.get("gpu_profile_id") or "",
+        "driver_version": "",
+        "cuda_version": "",
+        "driver_url": "",
+        "cuda_url": "",
+        "driver_local_path": "",
+        "cuda_local_path": "",
     }
+    if not values["gpu_profile_id"] and host.get("tool"):
+        tool = stress_tools.get_tool(host.get("tool") or "") or {}
+        values["gpu_profile_id"] = tool.get("gpu_profile_id") or ""
+    if values["gpu_profile_id"]:
+        try:
+            profile = gpu_profiles.get_profile(values["gpu_profile_id"])
+        except ValueError:
+            profile = {}
+        values.update({
+            "driver_version": profile.get("driver_version") or "",
+            "cuda_version": profile.get("cuda_version") or "",
+            "driver_url": profile.get("driver_url") or "",
+            "cuda_url": profile.get("cuda_url") or "",
+        })
+    values.update(extra or {})
     if source_id:
         source = stress_sources.get_source(source_id) or {}
         location = str(source.get("location") or "")
@@ -289,6 +483,25 @@ def render_script(action: str, host: dict[str, Any], extra: dict[str, Any] | Non
     return script, config["timeout"]
 
 
+def _upload_local_gpu_packages(transport: Any, host: dict[str, Any], extra: dict[str, Any]) -> dict[str, str]:
+    from . import gpu_profiles
+
+    values = context_for(host, extra)
+    packages = gpu_profiles.list_packages()
+    remote_root = f"/tmp/xibmc-gpu-button-{uuid.uuid4().hex[:8]}"
+    transport.run(f"mkdir -p {shlex.quote(remote_root)}", timeout=30)
+    uploaded: dict[str, str] = {}
+    for component in ("driver", "cuda"):
+        expected = values.get(f"{component}_version") or ""
+        package = next((item for item in packages if item.get("kind") == component and item.get("version") == expected and item.get("valid")), None)
+        if not package:
+            continue
+        remote = f"{remote_root}/{Path(package['path']).name}"
+        transport.put_file(remote, package["path"])
+        uploaded[f"{component}_local_path"] = remote
+    return uploaded
+
+
 def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = None) -> dict[str, Any]:
     from .logpull.transports import SshTransport
 
@@ -297,12 +510,15 @@ def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = No
         raise ValueError(f"按钮功能“{config['label']}”的自定义脚本未启用")
     if host.get("transport") != "ssh" or host.get("system_type") == "windows":
         raise ValueError("按钮功能脚本仅支持 Linux SSH 测试主机")
-    script, timeout = render_script(action, host, extra)
     transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=60)
     transport.connect()
     try:
         if transport.os_family == "windows":
             raise ValueError("按钮功能脚本仅支持 Linux")
+        script_extra = dict(extra or {})
+        if action == "install_nvidia":
+            script_extra.update(_upload_local_gpu_packages(transport, host, script_extra))
+        script, timeout = render_script(action, host, script_extra)
         remote = f"/tmp/xibmc-button-{action}-{uuid.uuid4().hex[:8]}.sh"
         transport.put_text(remote, script)
         result = transport.run_privileged(f"bash {shlex.quote(remote)}", timeout=timeout)
@@ -327,16 +543,19 @@ class ButtonInstallManager:
             items = []
         return sorted([item for item in items if not host_id or item.get("host_id") == host_id], key=lambda item: item.get("created_at", 0), reverse=True)
 
-    def start(self, host_id: str) -> str:
+    def start(self, host_id: str, action: str = "install") -> str:
         host = stress_hosts.get_host(host_id)
         if not host:
             raise ValueError("测试主机不存在")
+        config = get_config(action)
+        if not config["enabled"]:
+            raise ValueError(f"按钮功能“{config['label']}”的自定义脚本未启用")
         if any(item.get("host_id") == host_id and item.get("status") == "running" for item in self.list()):
-            raise ValueError("该主机已有按钮功能安装任务")
+            raise ValueError("该主机已有按钮功能任务")
         job = {
-            "id": uuid.uuid4().hex[:12], "host_id": host_id, "tool_id": "", "kind": "button_install",
-            "status": "running", "progress": 10, "current_step": "script", "logs": [], "error": "",
-            "steps": [{"key": "script", "title": "执行按钮功能安装脚本", "status": "running", "started_at": time.time(), "finished_at": 0}],
+            "id": uuid.uuid4().hex[:12], "host_id": host_id, "tool_id": "", "kind": "button_install", "action": action,
+            "status": "running", "progress": 10, "current_step": config["label"], "logs": [], "error": "",
+            "steps": [{"key": "script", "title": f"执行{config['label']}脚本", "status": "running", "started_at": time.time(), "finished_at": 0}],
             "tools": {}, "created_at": time.time(), "updated_at": time.time(),
         }
         self._jobs[job["id"]] = job
@@ -385,7 +604,8 @@ class ButtonInstallManager:
     def _execute(self, job: dict[str, Any]) -> None:
         host = stress_hosts.get_host(job["host_id"])
         try:
-            result = execute("install", host)
+            action = job.get("action") or "install"
+            result = execute(action, host)
             job["logs"].append(result["output"] or "按钮功能安装脚本执行完成")
             if job.get("status") != "running":
                 self._persist(job)
@@ -399,6 +619,16 @@ class ButtonInstallManager:
             tools = dict(host.get("tools") or {})
             tools["button_script_installed_at"] = time.time()
             tools["installed_at"] = time.time()
+            if action == "install_gpu_burn":
+                tools["gpu_burn"] = True
+            elif action == "uninstall_gpu_burn":
+                tools["gpu_burn"] = False
+            elif action == "install_nvidia":
+                tools["cuda_driver"] = True
+                tools["cuda_toolkit"] = True
+            elif action == "uninstall_nvidia":
+                tools["cuda_driver"] = False
+                tools["cuda_toolkit"] = False
             stress_hosts.update_status(job["host_id"], "connected", "按钮功能安装脚本执行完成", tools)
             stress_hosts.update_task_status(job["host_id"], "已就绪")
         except Exception as exc:

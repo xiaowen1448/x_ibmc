@@ -116,6 +116,7 @@ class HostStartIn(BaseModel):
 class ResultTemplateIn(BaseModel):
     name: str
     kind: str
+    kinds: list[str] = []
     format: str = "json"
     title: str = ""
     include_metadata: bool = True
@@ -139,6 +140,7 @@ class SourceKindsIn(BaseModel):
 
 class ToolHostIn(BaseModel):
     host_id: str
+    source_id: str = ""
 
 
 class ToolScriptsIn(BaseModel):
@@ -225,10 +227,14 @@ def update_host(host_id: str, body: StressHostIn) -> dict[str, Any]:
     )}
     payload.update(body.model_dump(exclude_unset=True))
     try:
+        connection_changed = any(
+            payload.get(key) != previous.get(key)
+            for key in ("host", "port", "username", "transport")
+        ) or bool(body.password)
         stress_hosts.save_host(payload, host_id)
         stress_hosts.update_status(
-            host_id, previous.get("connection_status") or "not_logged_in",
-            previous.get("message") or "", previous.get("tools") or {},
+            host_id, "not_logged_in", "主机参数已更新，请重新连接",
+            {} if connection_changed else previous.get("tools") or {},
         )
         updated = next(item for item in stress_hosts.list_hosts() if item.get("id") == host_id)
         return {"ok": True, "host": updated}
@@ -254,8 +260,10 @@ def login(host_id: str) -> dict[str, Any]:
 
 
 @router.post("/hosts/{host_id}/install-tools")
-def install_tools(host_id: str) -> dict[str, Any]:
+def install_tools(host_id: str, tool_id: str = "", source_id: str = "") -> dict[str, Any]:
     try:
+        if tool_id:
+            return {"ok": True, "job_id": install_manager.start(host_id, tool_id, source_id)}
         if stress_button_scripts.get_config("install")["enabled"]:
             return {"ok": True, "job_id": stress_button_scripts.manager.start(host_id)}
         return {"ok": True, "job_id": install_manager.start(host_id)}
@@ -268,9 +276,9 @@ def install_tools(host_id: str) -> dict[str, Any]:
 
 
 @router.post("/hosts/{host_id}/check-tools")
-def check_host_installed_tools(host_id: str) -> dict[str, Any]:
+def check_host_installed_tools(host_id: str, tool_id: str = "", source_id: str = "") -> dict[str, Any]:
     try:
-        if stress_button_scripts.get_config("check")["enabled"]:
+        if not tool_id and stress_button_scripts.get_config("check")["enabled"]:
             host = stress_hosts.get_host(host_id)
             result = stress_button_scripts.execute("check", host)
             return {
@@ -278,7 +286,7 @@ def check_host_installed_tools(host_id: str) -> dict[str, Any]:
                 "checks": [{"name": "按钮功能检测脚本", "ok": result["ok"], "required": True, "detail": result["output"] or ("检测通过" if result["ok"] else "检测失败")}],
                 "display_checks": [{"name": "按钮功能检测脚本", "ok": result["ok"], "detail": result["output"]}],
             }
-        result = check_host_tools(host_id)
+        result = check_host_tools(host_id, tool_id, source_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -287,6 +295,7 @@ def check_host_installed_tools(host_id: str) -> dict[str, Any]:
         "CHECK", f"host:{host_id}", 200 if result["available"] else 409, 0,
         f"主机安装工具检查：{'可用' if result['available'] else '不可用'}",
     )
+    result["host"] = next((item for item in stress_hosts.list_hosts() if item.get("id") == host_id), None)
     return result
 
 
@@ -349,6 +358,16 @@ def save_button_script(action: str, body: ButtonScriptIn) -> dict[str, Any]:
 def reset_button_script(action: str) -> dict[str, Any]:
     try:
         return {"ok": True, "config": stress_button_scripts.reset_config(action)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hosts/{host_id}/button-scripts/{action}")
+def run_host_button_script(host_id: str, action: str) -> dict[str, Any]:
+    if action not in {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia"}:
+        raise HTTPException(status_code=400, detail="不支持该按钮功能动作")
+    try:
+        return {"ok": True, "job_id": stress_button_scripts.manager.start(host_id, action)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -498,9 +517,10 @@ def install_host_gpu(host_id: str, body: GpuInstallIn) -> dict[str, Any]:
 
 
 @router.post("/hosts/{host_id}/gpu-auto-install")
-def auto_install_host_gpu(host_id: str) -> dict[str, Any]:
+def auto_install_host_gpu(host_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
-        return {"ok": True, "job_id": gpu_profiles.manager.start_auto(host_id)}
+        components = (body or {}).get("components") or ["driver", "cuda"]
+        return {"ok": True, "job_id": gpu_profiles.manager.start_auto(host_id, components)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -709,13 +729,11 @@ def export_host_result(host_id: str, format: str = "") -> Response:
     detail["logs"] = run.logs
     detail["metrics"] = run.metrics
     detail["params"] = {**run.params.__dict__, "password": ""}
-    template = stress_result_templates.get_template(str(run.payload.get("result_template_id") or "")) or stress_result_templates.default_for_kinds(detail.get("kinds") or [])
-    if format:
-        if format not in {"json", "markdown", "html", "text", "xlsx"}:
-            raise HTTPException(status_code=400, detail="不支持的导出格式")
-        template = {**template, "format": format}
-    if template:
-        media_type, extension, content = stress_result_templates.render_report(run, host, template)
+    if format and format not in {"json", "markdown", "html", "text", "xlsx"}:
+        raise HTTPException(status_code=400, detail="不支持的导出格式")
+    templates = stress_result_templates.resolve_run_templates(run, detail.get("kinds") or [])
+    if templates:
+        media_type, extension, content = stress_result_templates.render_run_report(run, host, detail.get("kinds") or [], format)
         safe_name = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", host.get("name") or host_id)
         filename = f"stress-report-{safe_name}-{run.id}.{extension}"
         export_dir = config.DATA_DIR / "stress_results"
@@ -757,13 +775,11 @@ def export_runtime_result(run_id: str, format: str = "") -> Response:
     detail["logs"] = run.logs
     host = stress_hosts.get_host(run.host_id) if run.host_id else None
     detail["params"] = {**run.params.__dict__, "password": ""}
-    template = stress_result_templates.get_template(str(run.payload.get("result_template_id") or "")) or stress_result_templates.default_for_kinds(detail.get("kinds") or [])
-    if format:
-        if format not in {"json", "markdown", "html", "text", "xlsx"}:
-            raise HTTPException(status_code=400, detail="不支持的导出格式")
-        template = {**template, "format": format}
-    if template:
-        media_type, extension, content = stress_result_templates.render_report(run, host, template)
+    if format and format not in {"json", "markdown", "html", "text", "xlsx"}:
+        raise HTTPException(status_code=400, detail="不支持的导出格式")
+    templates = stress_result_templates.resolve_run_templates(run, detail.get("kinds") or [])
+    if templates:
+        media_type, extension, content = stress_result_templates.render_run_report(run, host, detail.get("kinds") or [], format)
         filename = f"stress-report-{run_id}.{extension}"
         export_dir = config.DATA_DIR / "stress_results"
         export_dir.mkdir(parents=True, exist_ok=True)
@@ -854,12 +870,12 @@ async def _tool_request(request: Request) -> tuple[dict[str, Any], Any, Any]:
         "command", "build_command", "source_text", "kinds", "duration_min",
         "install_script", "uninstall_script", "install_timeout", "uninstall_timeout",
         "percent", "workers", "cpu_method", "gpu_index", "result_fields",
-        "builtin_tool", "source_id", "gpu_profile_id", "kind_commands",
+        "builtin_tool", "source_id", "source_ids", "gpu_profile_id", "kind_commands",
         "host_id", "disk_options", "result_template_id",
     ):
         if key in form:
             payload[key] = form[key]
-    for key in ("system_types", "hardware_types", "kinds", "result_fields"):
+    for key in ("system_types", "hardware_types", "kinds", "result_fields", "source_ids"):
         value = payload.get(key, "")
         if isinstance(value, str):
             payload[key] = [item.strip() for item in value.split(",") if item.strip()]
@@ -941,7 +957,7 @@ def check_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
 @router.post("/tools/{tool_id}/uninstall")
 def uninstall_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
     try:
-        if stress_button_scripts.get_config("uninstall")["enabled"]:
+        if not body.source_id and stress_button_scripts.get_config("uninstall")["enabled"]:
             host = stress_hosts.get_host(body.host_id)
             tool = stress_tools.get_tool(tool_id)
             result = stress_button_scripts.execute("uninstall", host, {
@@ -956,11 +972,11 @@ def uninstall_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
                 tools.pop(key, None)
             tools["custom_by_kind"] = {
                 kind: deployed for kind, deployed in (tools.get("custom_by_kind") or {}).items()
-                if (deployed.get("custom_tool") or {}).get("id") != tool_id
+                if (deployed.get("custom_tool") or {}).get("id") != tool_id or (body.source_id and (deployed.get("custom_tool") or {}).get("source_id") != body.source_id)
             }
             stress_hosts.update_status(body.host_id, "connected", "按钮功能卸载脚本执行完成", tools)
             return {"ok": True, "removed_paths": [tool_installed_path(tool)] if tool else [], "output": result["output"]}
-        return uninstall_host_tool(tool_id, body.host_id)
+        return uninstall_host_tool(tool_id, body.host_id, body.source_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:

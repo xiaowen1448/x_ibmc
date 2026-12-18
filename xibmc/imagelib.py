@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import json
+import shutil
 import os
 import re
 import threading
@@ -179,6 +180,7 @@ def list_dir_files() -> list[dict[str, Any]]:
             "version": rec.version if rec else "",
             "arch": rec.arch if rec else "",
             "boot_strategy": rec.boot_strategy if rec else "",
+            "note": image_note(rec.id) if rec else "",
         })
     return out
 
@@ -206,6 +208,7 @@ def list_entries() -> list[dict[str, Any]]:
             "source": "manual",
             "iso_id": None,
             "created_at": item.get("created_at") or 0,
+            "note": item.get("note") or "",
         }
         for item in _manual_entries()
     ]
@@ -220,6 +223,7 @@ def list_entries() -> list[dict[str, Any]]:
         "source": "file",
         "iso_id": item.get("iso_id"),
         "created_at": item.get("modified") or 0,
+        "note": item.get("note") or "",
     } for item in list_dir_files())
     return sorted(entries, key=lambda item: item.get("created_at") or 0, reverse=True)
 
@@ -243,10 +247,11 @@ def add_image_entry(payload: dict[str, Any]) -> dict[str, Any]:
     }
     item = {
         "id": f"manual-{uuid.uuid4().hex[:12]}",
-        "name": f"{labels.get(os_family, os_family)} {version} {arch}".strip(),
+        "name": str((payload or {}).get("name") or f"{labels.get(os_family, os_family)} {version} {arch}").strip(),
         "os_family": os_family,
         "version": version,
         "arch": arch,
+        "note": str((payload or {}).get("note") or "").strip(),
         "created_at": time.time(),
     }
     items = _manual_entries()
@@ -255,6 +260,64 @@ def add_image_entry(payload: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+_NOTE_KEY = "imagelib.iso_notes"
+
+
+def image_note(iso_id: int | None) -> str:
+    if not iso_id:
+        return ""
+    from . import storage
+    try:
+        notes = json.loads(storage.get_setting(_NOTE_KEY, "{}"))
+    except (TypeError, ValueError):
+        return ""
+    return str(notes.get(str(iso_id)) or "") if isinstance(notes, dict) else ""
+
+
+def set_image_note(iso_id: int, note: str) -> None:
+    from . import storage
+    try:
+        notes = json.loads(storage.get_setting(_NOTE_KEY, "{}"))
+    except (TypeError, ValueError):
+        notes = {}
+    if not isinstance(notes, dict):
+        notes = {}
+    text = str(note or "").strip()
+    if text:
+        notes[str(iso_id)] = text
+    else:
+        notes.pop(str(iso_id), None)
+    storage.set_setting(_NOTE_KEY, json.dumps(notes, ensure_ascii=False))
+
+
+def import_local_directory(directory: str) -> dict[str, Any]:
+    source = Path(directory).expanduser().resolve()
+    if not source.is_dir():
+        raise ValueError(f"目录不存在：{source}")
+    target = image_dir().resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    from .imaging.iso_catalog import ISOCatalog
+    catalog = ISOCatalog()
+    imported, skipped, errors = [], [], []
+    for path in sorted(source.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in (".iso", ".img") or path.name.endswith(_PART_SUFFIX):
+            continue
+        destination = target / path.name
+        try:
+            if destination.exists():
+                if destination.stat().st_size == path.stat().st_size:
+                    skipped.append(path.name)
+                    continue
+                stem, suffix = destination.stem, destination.suffix
+                counter = 1
+                while destination.exists():
+                    destination = target / f"{stem}_{counter}{suffix}"
+                    counter += 1
+            shutil.copy2(path, destination)
+            imported.append(catalog.register_iso(destination, source="local-import").to_dict())
+        except (OSError, ValueError) as exc:
+            errors.append(f"{path.name}: {exc}")
+    return {"imported": imported, "skipped": skipped, "errors": errors}
 def delete_image_entry(entry_id: str) -> bool:
     from . import storage
 

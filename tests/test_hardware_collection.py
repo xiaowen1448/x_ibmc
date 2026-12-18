@@ -1029,6 +1029,19 @@ def test_product_info_collects_mainboard_and_uboot():
     assert info["ibmc_backup_uboot"] == "19.5.20.0"
 
 
+def test_huawei_oem_product_name_overrides_board_model():
+    from xibmc.adapters.redfish import _system_product_name
+
+    doc = {
+        "Model": "Kunpeng Server Board S920S00",
+        "Oem": {"Huawei": {
+            "ProductName": "TaiShan 200 (Model 2280)",
+            "ProductAlias": "VE",
+        }},
+    }
+    assert _system_product_name(doc) == "TaiShan 200 (Model 2280)(VE)"
+
+
 # --------------------------- mock 适配器（无真机自测） ---------------------------
 
 async def test_mock_adapter_reports_full_hardware_profile():

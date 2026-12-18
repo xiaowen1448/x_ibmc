@@ -62,6 +62,7 @@ interface VendorInfo {
 
 interface Row extends BmcItem {
   model?: string;
+  product_name?: string;
   power_state?: string;
   login_status?: 'connected' | 'failed';
   install_state?: string;
@@ -89,6 +90,7 @@ const hardwareExporting = ref(false);
 const hardwareTarget = ref('');
 const hardwareTargetId = ref('');
 const hardwareVendor = ref('');
+const hardwareRecord = ref<Row | null>(null);
 const logOpen = ref(false);
 const logLoading = ref(false);
 const logTarget = ref('');
@@ -181,11 +183,11 @@ async function refreshStates(list: Row[]) {
     if (controller.signal.aborted) return;
     try {
       const state = await getBmcStateApi(bmc.id, controller.signal);
-      bmc.model = state.model || '';
+      bmc.model = state.product_name || state.model || '';
       bmc.power_state = state.power_state || '';
       bmc.login_status = 'connected';
     } catch {
-      bmc.model = '';
+      bmc.model = bmc.product_name || '';
       bmc.power_state = '';
       bmc.login_status = 'failed';
     }
@@ -266,6 +268,7 @@ async function doIdentifyRow(row: Row) {
 }
 
 async function openHardware(row: Row) {
+  hardwareRecord.value = row;
   hardwareTargetId.value = row.id;
   hardwareVendor.value = row.vendor;
   hardwareTarget.value = row.name;
@@ -278,6 +281,11 @@ async function openHardware(row: Row) {
   } finally {
     hardwareLoading.value = false;
   }
+}
+
+async function refreshHardware() {
+  if (!hardwareRecord.value) return;
+  await openHardware(hardwareRecord.value);
 }
 
 async function openBmcLogs(row: Row) {
@@ -619,7 +627,7 @@ loadRecentInstalls();
       </div>
       <div v-else class="flex flex-col gap-3">
         <Descriptions bordered :column="2" size="small">
-          <DescriptionsItem label="机型">{{ identify.state?.model || '—' }}</DescriptionsItem>
+          <DescriptionsItem label="机型">{{ identify.state?.product_name || identify.state?.model || '—' }}</DescriptionsItem>
           <DescriptionsItem label="厂商">{{ identify.state?.manufacturer || '—' }}</DescriptionsItem>
           <DescriptionsItem label="序列号">{{ identify.state?.serial || '—' }}</DescriptionsItem>
           <DescriptionsItem label="电源">
@@ -751,20 +759,17 @@ loadRecentInstalls();
 
     <Modal
       v-model:open="hardwareOpen"
-      :title="`硬件详情 · ${hardwareTarget}`"
+      :title="`硬件详情采集信息 · ${hardwareTarget}`"
       width="1080px"
       :footer="null"
     >
-      <template #extra>
-        <Button
-          size="small"
-          :loading="hardwareExporting"
-          :disabled="hardwareLoading || !hardwareTargetId"
-          @click="exportHardwareDetail"
-        >
-          导出详细配置
-        </Button>
-      </template>
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded bg-gray-50 p-2 dark:bg-gray-900">
+        <div class="text-xs text-gray-500">采集并展示 CPU、内存、硬盘、GPU、RAID、网卡、电源与固件详细信息。</div>
+        <Space wrap :size="4">
+          <Button size="small" :loading="hardwareLoading" :disabled="!hardwareRecord" @click="refreshHardware">重新采集</Button>
+          <Button type="primary" size="small" :loading="hardwareExporting" :disabled="hardwareLoading || !hardwareTargetId" @click="exportHardwareDetail">导出详细信息（Excel 表格）</Button>
+        </Space>
+      </div>
       <InspurHardwareInfo
         v-if="hardwareVendor === 'inspur'"
         :hardware="hardware"

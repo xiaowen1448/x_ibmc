@@ -43,6 +43,7 @@ export interface ImageListEntry {
   source: 'manual' | 'file';
   iso_id: number | null;
   created_at: number;
+  note?: string;
 }
 
 export async function listImageEntriesApi(): Promise<{ items: ImageListEntry[] }> {
@@ -59,6 +60,18 @@ export async function createImageEntryApi(data: {
 
 export async function deleteImageEntryApi(entryId: string): Promise<any> {
   return requestClient.delete(`/image-lib/entries/${encodeURIComponent(entryId)}`);
+}
+
+export async function updateImageEntryApi(entryId: string, data: { name: string; note: string }): Promise<any> {
+  return requestClient.put(`/image-lib/entries/${encodeURIComponent(entryId)}`, data);
+}
+
+export async function importIsoFolderApi(directory: string): Promise<any> {
+  return requestClient.post('/image-lib/isos/import-folder', { directory });
+}
+
+export async function updateIsoApi(isoId: string, data: { filename?: string; note?: string }): Promise<any> {
+  return requestClient.put(`/image-lib/isos/${isoId}`, data);
 }
 
 export interface ImageDownloadState {

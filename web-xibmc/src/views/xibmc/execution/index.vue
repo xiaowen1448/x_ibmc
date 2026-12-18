@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Alert, Button, Card, Modal, Popconfirm, Select, Space, Spin, Table, Tabs, Tag, message } from 'ant-design-vue';
+import { Alert, Button, Card, Dropdown, Menu, Modal, Popconfirm, Progress, Space, Spin, Table, Tabs, Tag, message } from 'ant-design-vue';
 
 import { usePolling } from '#/composables/usePolling';
 
@@ -40,13 +40,27 @@ interface ExecutionRow {
   startedAt: number;
   finishedAt: number;
   logs: string[];
-  steps?: StressInstallJob['steps'];
+  steps?: any[];
   tools?: Record<string, any>;
   error?: string;
+  progress?: number;
+  current_step?: string;
+  tool_name?: string;
+  source_name?: string;
+  failed_step?: string;
 }
 
+type ExportFormat = 'json' | 'markdown' | 'html' | 'text' | 'xlsx';
+
+const exportFormats: { label: string; value: ExportFormat }[] = [
+  { label: 'JSON', value: 'json' },
+  { label: 'Markdown', value: 'markdown' },
+  { label: 'HTML 网页', value: 'html' },
+  { label: 'TXT 文本', value: 'text' },
+  { label: 'Excel 报表', value: 'xlsx' },
+];
+
 const activeTab = ref('stress');
-const exportFormat = ref<'html' | 'xlsx'>('xlsx');
 const loading = ref(false);
 const hosts = ref<StressHost[]>([]);
 const runs = ref<StressRuntimeRun[]>([]);
@@ -91,11 +105,14 @@ const executionRows = computed<ExecutionRow[]>(() => {
     finishedAt: run.finished_at,
     logs: [],
     error: run.result?.error,
+    progress: run.progress,
+    current_step: run.current_step,
+    steps: run.steps,
   }));
   const installRows: ExecutionRow[] = installJobs.value.map((job) => ({
     id: job.id,
     kind: 'install',
-    name: `${hostName(job.host_id)} · 工具安装`,
+    name: `${hostName(job.host_id)} · 安装工具：${job.tool_name || job.tools?.custom_tool?.name || '压力测试工具'}${job.source_name ? `（${job.source_name}）` : ''}`,
     target: hostName(job.host_id),
     status: job.status,
     startedAt: job.created_at,
@@ -104,6 +121,11 @@ const executionRows = computed<ExecutionRow[]>(() => {
     steps: job.steps,
     tools: job.tools,
     error: job.error,
+    progress: job.progress,
+    current_step: job.current_step,
+    tool_name: job.tool_name,
+    source_name: job.source_name,
+    failed_step: job.failed_step,
   }));
   const gpuRows: ExecutionRow[] = gpuJobs.value.map((job) => ({
     id: job.id,
@@ -117,6 +139,7 @@ const executionRows = computed<ExecutionRow[]>(() => {
     steps: job.steps,
     tools: job.tools,
     error: job.error,
+    progress: job.progress,
   }));
   return [...runRows, ...installRows, ...gpuRows].sort((left, right) => right.startedAt - left.startedAt);
 });
@@ -124,7 +147,7 @@ const executionRows = computed<ExecutionRow[]>(() => {
 const executionColumns = [
   { title: '任务名称', dataIndex: 'name', key: 'name' },
   { title: '主机 / 目标', dataIndex: 'target', key: 'target', width: 220 },
-  { title: '状态', dataIndex: 'status', key: 'status', width: 100 },
+  { title: '状态', dataIndex: 'status', key: 'status', width: 160 },
   { title: '开始时间', dataIndex: 'startedAt', key: 'startedAt', width: 170 },
   { title: '操作', key: 'action', width: 180 },
 ];
@@ -153,6 +176,38 @@ function formatTime(value?: number | string) {
   return date.toLocaleString('zh-CN', { hour12: false });
 }
 
+function installStepTitle(step: any) {
+  if (step?.key === 'connect') return '连接服务器';
+  return step?.title || step?.key || '安装步骤';
+}
+
+function installStepStatus(step: any) {
+  if (step?.status === 'done') return '已完成';
+  if (step?.status === 'failed') return '失败';
+  if (step?.status === 'running') {
+    if (step.key === 'connect') return '连接服务器';
+    if (step.key === 'source_upload') return '上传中';
+    if (step.key === 'compile') return '正在编译';
+    return '执行中';
+  }
+  if (step?.status === 'skipped') return '已跳过';
+  return '等待中';
+}
+
+const detailModalTitle = computed(() => {
+  if (detailKind.value !== 'install' || !detailData.value) return detailTitle.value;
+  const current = (detailData.value.steps ?? []).find((step: any) => step.key === detailData.value.current_step);
+  const failed = (detailData.value.steps ?? []).find((step: any) => step.key === detailData.value.failed_step);
+  const step = current || failed;
+  const phase = step ? ` · ${installStepStatus(step)}` : detailData.value.status === 'done' ? ' · 已完成' : '';
+  return `${detailTitle.value}${phase}`;
+});
+
+const failedStepMessage = computed(() => {
+  const step = (detailData.value?.steps ?? []).find((item: any) => item.key === detailData.value?.failed_step);
+  return step ? `安装失败：${installStepTitle(step)}` : '任务执行失败';
+});
+
 async function load() {
   loading.value = true;
   try {
@@ -173,6 +228,28 @@ async function load() {
   } finally {
     loading.value = false;
   }
+}
+
+async function refreshActiveTab() {
+  if (activeTab.value === 'platform') {
+    platformTasks.value = (await listTasksApi({ limit: 100 })) ?? [];
+    return;
+  }
+  if (activeTab.value === 'operations') {
+    const result = await listOperationLogsApi(500);
+    operationLogs.value = result.logs ?? [];
+    return;
+  }
+  const [hostResult, runResult, installResult, gpuResult] = await Promise.all([
+    listStressHostsApi(),
+    listStressRuntimeRunsApi(100),
+    listStressInstallJobsApi(),
+    listGpuJobsApi(),
+  ]);
+  hosts.value = hostResult.hosts ?? [];
+  runs.value = runResult.runs ?? [];
+  installJobs.value = installResult.jobs ?? [];
+  gpuJobs.value = gpuResult.jobs ?? [];
 }
 
 async function showExecution(row: ExecutionRow) {
@@ -243,8 +320,11 @@ async function removeGpuJob(row: ExecutionRow) {
   await load();
 }
 
-usePolling(load, { interval: 3000 });
-usePolling(refreshDetail, { interval: 1000, enabled: detailOpen });
+watch(activeTab, () => {
+  void refreshActiveTab().catch(() => undefined);
+});
+usePolling(refreshActiveTab, { interval: 3000, immediate: false });
+usePolling(refreshDetail, { interval: 1000, enabled: detailOpen, immediate: false });
 load();
 </script>
 
@@ -257,20 +337,25 @@ load();
     <Tabs v-model:active-key="activeTab">
       <Tabs.TabPane key="stress" tab="压力测试任务">
         <Card size="small" :title="`执行任务（${executionRows.length}）`">
-          <template #extra>
-            <Select v-model:value="exportFormat" :options="[{ label: 'Excel 报表', value: 'xlsx' }, { label: 'HTML 网页', value: 'html' }]" class="!w-36" size="small" />
-          </template>
           <Table :columns="executionColumns" :data-source="executionRows" :loading="loading" row-key="id" size="small" :pagination="{ pageSize: 20 }">
             <template #bodyCell="{ column, record }">
               <template v-if="column.dataIndex === 'status'">
                 <Tag :color="statusMeta[record.status]?.color || 'default'">{{ statusMeta[record.status]?.label || record.status }}</Tag>
+                <Progress v-if="['pending', 'running'].includes(record.status)" :percent="record.progress || 0" size="small" class="mt-1 w-24" />
               </template>
               <template v-else-if="column.dataIndex === 'startedAt'">{{ formatTime(record.startedAt) }}</template>
               <template v-else-if="column.key === 'action'">
                 <Space :size="4">
                   <Button size="small" type="link" @click="showExecution(record as ExecutionRow)">查看</Button>
                   <Button v-if="record.kind === 'run' && ['pending', 'running'].includes(record.status)" size="small" type="link" @click="stopRun(record as ExecutionRow)">停止</Button>
-                  <Button v-if="record.kind === 'run' && ['done', 'stopped'].includes(record.status)" size="small" type="link" @click="exportStressRuntimeResultApi(record.id, exportFormat)">导出结果</Button>
+                  <Dropdown.Button v-if="record.kind === 'run' && ['done', 'stopped'].includes(record.status)" size="small" type="link" trigger="click" @click="exportStressRuntimeResultApi(record.id)">
+                    导出结果
+                    <template #overlay>
+                      <Menu @click="({ key }) => exportStressRuntimeResultApi(record.id, key as ExportFormat)">
+                        <Menu.Item v-for="item in exportFormats" :key="item.value">{{ item.label }}</Menu.Item>
+                      </Menu>
+                    </template>
+                  </Dropdown.Button>
                   <Popconfirm v-if="record.kind === 'gpu'" title="确认删除该任务？" @confirm="removeGpuJob(record as ExecutionRow)"><Button danger size="small" type="link">删除</Button></Popconfirm>
                 </Space>
               </template>
@@ -305,9 +390,9 @@ load();
       </Tabs.TabPane>
     </Tabs>
 
-    <Modal v-model:open="detailOpen" :title="detailTitle" width="960px" :footer="null">
+    <Modal v-model:open="detailOpen" :title="detailModalTitle" width="960px" :footer="null">
       <Spin :spinning="detailLoading">
-        <Alert v-if="detailData?.error" class="mb-3" type="error" show-icon :message="detailData.error" />
+        <Alert v-if="detailData?.error" class="mb-3" type="error" show-icon :message="failedStepMessage" :description="detailData.error" />
         <template v-if="Array.isArray(detailData?.logs)">
           <Card v-if="detailData.storage_report" size="small" class="mb-3" title="存储性能测试报告">
             <div class="grid grid-cols-2 gap-2 text-xs md:grid-cols-4">
@@ -317,9 +402,9 @@ load();
               <div>内核版本：{{ detailData.storage_report.device.kernel_version }}</div>
               <div>fio 版本：{{ detailData.storage_report.device.fio_version }}</div>
               <div>读写模式：{{ detailData.storage_report.parameters.rw }}</div>
-              <div>块大小：{{ detailData.storage_report.parameters.bs }}</div>
-              <div>iodepth：{{ detailData.storage_report.parameters.iodepth }}</div>
-              <div>numjobs：{{ detailData.storage_report.parameters.numjobs }}</div>
+              <div v-if="detailData.storage_report.parameters.bs">块大小：{{ detailData.storage_report.parameters.bs }}</div>
+              <div v-if="detailData.storage_report.parameters.iodepth">iodepth：{{ detailData.storage_report.parameters.iodepth }}</div>
+              <div v-if="detailData.storage_report.parameters.numjobs">numjobs：{{ detailData.storage_report.parameters.numjobs }}</div>
               <div>模式：{{ detailData.storage_report.parameters.direct_mode }}</div>
               <div>测试时长：{{ detailData.storage_report.parameters.duration_sec }} 秒</div>
               <div>预热时间：{{ detailData.storage_report.parameters.warmup_sec }} 秒</div>
@@ -343,15 +428,34 @@ load();
               <div>设备利用率：{{ detailData.storage_report.results.device_utilization_percent == null ? '未获取' : `${detailData.storage_report.results.device_utilization_percent}%` }}</div>
             </div>
             <div v-if="detailData.storage_report.as_ssd?.enabled" class="mt-3 border-t pt-3">
-              <div class="mb-2 font-medium">AS SSD Benchmark 测试</div>
-              <Table :data-source="detailData.storage_report.as_ssd.tests" row-key="name" size="small" :pagination="false" :columns="[{ title: '测试项目', dataIndex: 'label' }, { title: 'MB/s', dataIndex: 'bandwidth_mib_s' }, { title: 'IOPS', dataIndex: 'iops' }, { title: '访问时间 (ms)', dataIndex: 'avg_latency_ms' }]" />
+              <div class="mb-2 font-medium">测试项目汇总</div>
+              <Table :data-source="detailData.storage_report.as_ssd.tests" row-key="name" size="small" :pagination="false" :scroll="{ x: 1800 }" :columns="[{ title: '测试项目', dataIndex: 'label' }, { title: '块大小', dataIndex: 'block_size' }, { title: 'BW/IOPS 配比', dataIndex: 'bssplit' }, { title: 'MB/s', dataIndex: 'bandwidth_mib_s' }, { title: 'IOPS', dataIndex: 'iops' }, { title: '平均延迟 (ms)', dataIndex: 'avg_latency_ms' }, { title: 'P99 (ms)', dataIndex: 'p99_latency_ms' }, { title: 'P99.9 (ms)', dataIndex: 'p999_latency_ms' }, { title: '错误数', dataIndex: 'errors' }, { title: 'CPU (%)', dataIndex: 'cpu_percent' }, { title: 'util (%)', dataIndex: 'device_utilization_percent' }, { title: 'BW 波动 (%)', dataIndex: 'bw_stability_percent' }, { title: 'IOPS 波动 (%)', dataIndex: 'iops_stability_percent' }, { title: '持续写 MB/s', dataIndex: 'sustained_bw_mib_s' }, { title: '说明', dataIndex: 'metrics_note' }]" />
+              <div class="mt-2 text-xs text-gray-500">说明：顺序测试使用 1M 块大小时，IOPS 与 MiB/s 数值相同属于正常结果。</div>
             </div>
           </Card>
           <div class="mb-3 grid grid-cols-2 gap-2 rounded bg-gray-50 p-3 text-xs dark:bg-gray-900">
             <div>状态：<strong>{{ statusMeta[detailData.status]?.label || detailData.status || '-' }}</strong></div>
             <div>开始时间：{{ formatTime(detailData.startedAt || detailData.started_at) }}</div>
-            <div class="col-span-2 break-all">执行命令：{{ detailData.command || '安装 / 管理任务' }}</div>
           </div>
+          <Table v-if="detailKind === 'run' && detailData.steps?.length" class="mb-3" row-key="key" size="small" :pagination="false" :data-source="detailData.steps" :columns="[{ title: '测试菜单', dataIndex: 'label' }, { title: '状态', dataIndex: 'status' }, { title: '当前执行', dataIndex: 'current' }]">
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.dataIndex === 'status'">
+                <Tag :color="record.status === 'done' ? 'success' : record.status === 'failed' ? 'error' : record.status === 'running' ? 'processing' : 'default'">{{ record.status === 'done' ? '已完成' : record.status === 'failed' ? '失败' : record.status === 'running' ? '执行中' : record.status === 'stopped' ? '已停止' : record.status === 'pending' ? '排队中' : '未完成' }}</Tag>
+              </template>
+              <span v-else-if="column.dataIndex === 'current'">{{ detailData.current_step === record.label ? '当前执行' : '' }}</span>
+            </template>
+          </Table>
+          <Table v-if="detailKind === 'install' && detailData.steps?.length" class="mb-3" row-key="key" size="small" :pagination="false" :data-source="detailData.steps" :row-class-name="(record: any) => record.status === 'done' ? 'bg-green-50 dark:bg-green-950/30' : record.status === 'failed' ? 'bg-red-50 dark:bg-red-950/30' : ''" :columns="[{ title: '安装步骤', dataIndex: 'title' }, { title: '状态', dataIndex: 'status' }, { title: '错误详情', dataIndex: 'error' }]">
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.dataIndex === 'title'">
+                <span :class="record.status === 'done' ? 'font-medium text-green-700 dark:text-green-400' : record.status === 'failed' ? 'font-medium text-red-700 dark:text-red-400' : ''">{{ installStepTitle(record) }}</span>
+              </template>
+              <template v-else-if="column.dataIndex === 'status'">
+                <Tag :color="record.status === 'done' ? 'success' : record.status === 'failed' ? 'error' : record.status === 'running' ? 'processing' : 'default'">{{ installStepStatus(record) }}</Tag>
+              </template>
+              <span v-else-if="column.dataIndex === 'error'" class="whitespace-pre-wrap break-words text-xs text-red-600">{{ record.error || '-' }}</span>
+            </template>
+          </Table>
           <div class="mb-2 font-medium">执行过程日志</div>
           <pre class="max-h-[65vh] min-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]"><span v-for="(line, index) in detailData.logs" :key="index" class="block whitespace-pre-wrap">{{ line }}</span><span v-if="!detailData.logs.length" class="text-gray-500">暂无执行日志</span></pre>
         </template>

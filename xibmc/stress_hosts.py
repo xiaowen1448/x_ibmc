@@ -66,7 +66,7 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "last_login_at": status.get("last_login_at") or item.get("last_login_at") or 0,
         "connection_status": status.get("connection_status", item.get("connection_status", "not_logged_in")),
         "message": status.get("message", item.get("message", "")),
-        "tools": status.get("tools", item.get("tools", {})),
+        "tools": item.get("tools", {}),
         "task_status": status.get("task_status", item.get("task_status", "已就绪")),
         "active_run_id": status.get("active_run_id", item.get("active_run_id", "")),
         "last_run_id": status.get("last_run_id", item.get("last_run_id", "")),

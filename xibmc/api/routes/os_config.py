@@ -79,6 +79,16 @@ def install_ipmi(payload: InstallIpmiIn) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/records/{record_id}/ssh/{action}")
+def set_ssh_connection(record_id: str, action: str) -> dict[str, Any]:
+    try:
+        return os_config.set_record_connection(record_id, action)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/ipmi/{action}")
 def manage_ipmi(action: str, payload: InstallIpmiIn) -> dict[str, Any]:
     if action not in ("check", "install", "uninstall"):
@@ -101,6 +111,47 @@ def get_record(record_id: str) -> dict[str, Any]:
     if not record:
         raise HTTPException(status_code=404, detail="系统配置记录不存在")
     return {"record": record}
+
+
+@router.post("/records/{record_id}/gpu/detect")
+def detect_gpu(record_id: str) -> dict[str, Any]:
+    try:
+        return os_config.detect_gpu(record_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/records/{record_id}/gpu/install")
+def install_gpu(record_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        body = body or {}
+        return os_config.install_gpu(record_id, str(body.get("profile_id") or ""), body.get("components"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/records/{record_id}/gpu/profile")
+def select_gpu_profile(record_id: str, body: dict[str, str]) -> dict[str, Any]:
+    try:
+        return os_config.select_gpu_profile(record_id, str(body.get("profile_id") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/records/{record_id}/gpu/uninstall")
+def uninstall_gpu(record_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        return os_config.uninstall_gpu(record_id, (body or {}).get("components"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/records/{record_id}/credential")
@@ -146,7 +197,7 @@ def save_template_config(payload: dict[str, Any]) -> dict[str, Any]:
 @router.post("/template-preview")
 def preview_template(payload: dict[str, Any]) -> dict[str, Any]:
     config = os_template.normalize_config(payload.get("config"))
-    return {"ok": True, "preview": os_template.build_preview(config, str(payload.get("name") or ""))}
+    return {"ok": True, "preview": os_template.build_preview(config, str(payload.get("name") or ""), include_disabled=True)}
 
 
 @router.post("/records/{record_id}/template")

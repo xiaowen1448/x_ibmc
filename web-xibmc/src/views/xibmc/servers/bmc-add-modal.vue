@@ -80,9 +80,26 @@ async function scan() {
   scanning.value = true;
   try {
     const result = await scanDiscoveryBatchApi({ targets: payload, timeout: 1, deep: true, collect_inventory: false } as any);
-    const existing = new Set(rows.value.map((row) => row.host));
-    const added = (result.hosts ?? []).filter((item) => !existing.has(item.host));
+    const existingBmcs = await listBmcsApi();
+    const savedHosts = new Set(existingBmcs.map((item) => item.host));
+    const existing = new Set(rows.value.filter((row) => row.host.trim()).map((row) => row.host.trim()));
+    const blankRows = rows.value.filter((row) => !row.host.trim());
+    const added = (result.hosts ?? []).filter((item) => {
+      if (existing.has(item.host) || savedHosts.has(item.host)) return false;
+      existing.add(item.host);
+      return true;
+    });
     for (const item of added) {
+      const blankRow = blankRows.shift();
+      if (blankRow) {
+        blankRow.name ||= item.host;
+        blankRow.host = item.host;
+        blankRow.vendor = item.vendor || 'generic';
+        blankRow.port = item.port || 443;
+        blankRow.username ||= item.suggested?.username || item.login?.username || '';
+        if (!selectedRowKeys.value.includes(blankRow.key)) selectedRowKeys.value.push(blankRow.key);
+        continue;
+      }
       const key = `bmc-${item.host}`;
       rows.value.push({
         key, name: item.host, host: item.host,
@@ -92,8 +109,6 @@ async function scan() {
       });
       selectedRowKeys.value.push(key);
     }
-    const existingBmcs = await listBmcsApi();
-    const savedHosts = new Set(existingBmcs.map((item) => item.host));
     let persisted = 0;
     for (const row of rows.value.filter((item) => added.some((host) => host.host === item.host))) {
       if (savedHosts.has(row.host)) continue;
@@ -189,7 +204,7 @@ watch(open, async (value) => {
   <Modal v-model:open="open" title="新增 iBMC" width="1240px" :footer="null" destroy-on-close>
     <div class="mb-4 flex items-center gap-3"><strong>批量扫描主机</strong><Switch v-model:checked="batchScan" /></div>
     <Card v-if="batchScan" class="mb-4" size="small" title="扫描 iBMC">
-      <Alert class="mb-3" type="info" show-icon message="扫描结果会追加到下方列表，不覆盖已有主机。" />
+      <Alert class="mb-3" type="info" show-icon message="扫描结果优先填充列表中的空白行，空白行不足时追加新行，不覆盖已有主机。" />
       <div class="mb-3">
         <div v-for="target in targets" :key="target.key" class="mb-2">
           <Space wrap align="start">

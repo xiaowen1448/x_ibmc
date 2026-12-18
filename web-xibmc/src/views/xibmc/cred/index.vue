@@ -53,12 +53,14 @@ const modalOpen = ref(false);
 const saving = ref(false);
 const editingId = ref('');
 const editingVendor = ref('');
+const editingScope = ref<'os' | 'ibmc'>('os');
 const form = ref({
   username: '',
   password: '',
   note: '',
   systemType: 'linux' as 'linux' | 'windows',
   distro: 'generic',
+  vendor: '',
 });
 
 const systemOptions = [
@@ -86,20 +88,22 @@ const columns = [
   { dataIndex: 'username', title: '用户名', width: 180 },
   { dataIndex: 'system_type', title: '系统类别', width: 130 },
   { dataIndex: 'distro', title: '系统版本', width: 150 },
+  { dataIndex: 'note', title: '备注', width: 220, ellipsis: true },
   { dataIndex: 'password', title: '密码', width: 220 },
   { dataIndex: 'action', title: '操作', width: 160 },
 ];
 
 const currentRows = computed(() => activeTab.value === 'system' ? systemRows.value : vendorRows.value);
 const editingVendorLabel = computed(() => vendorRows.value.find((item) => item.vendor === editingVendor.value)?.vendorLabel ?? editingVendor.value);
-const modalTitle = computed(() => `${editingId.value ? '编辑' : '新增'}${editingVendor.value ? '带外用户密码' : '系统用户密码'}`);
+const modalTitle = computed(() => `${editingId.value ? '编辑' : '新增'}${editingVendor.value || editingScope.value === 'ibmc' ? '带外用户密码' : '系统用户密码'}`);
 
 async function load() {
   loading.value = true;
   try {
     const [accounts, vendors] = await Promise.all([listAccountsApi(), resolveVendorCredentialsApi()]);
     const systemAccounts = accounts.filter((item) => item.scope === 'os');
-    const resolved = await Promise.all(systemAccounts.map(async (item) => {
+    const ibmcAccounts = accounts.filter((item) => item.scope === 'ibmc');
+    const resolved = await Promise.all(accounts.map(async (item) => {
       try {
         return [item.id, (await resolveAccountApi(item.id)).password] as const;
       } catch {
@@ -114,16 +118,28 @@ async function load() {
       note: item.note,
       source: 'system',
     }));
-    vendorRows.value = vendors.map((item) => ({
+    vendorRows.value = [
+      ...ibmcAccounts.map((item) => ({
+        id: item.id,
+        username: item.username,
+        system_type: 'bmc' as const,
+        distro: item.vendor || 'generic',
+        note: item.note,
+        source: 'vendor' as const,
+        vendor: item.vendor,
+        vendorLabel: vendors.find((vendor) => vendor.vendor === item.vendor)?.label || item.vendor || '通用带外',
+      })),
+      ...vendors.map((item) => ({
       id: `vendor:${item.vendor}`,
       username: item.username,
-      system_type: 'bmc',
+        system_type: 'bmc' as const,
       distro: item.vendor,
       note: '厂商默认带外凭据',
-      source: 'vendor',
+        source: 'vendor' as const,
       vendor: item.vendor,
       vendorLabel: item.label,
-    }));
+      })),
+    ];
     passwords.value = {
       ...Object.fromEntries(resolved),
       ...Object.fromEntries(vendors.map((item) => [`vendor:${item.vendor}`, item.password])),
@@ -138,19 +154,22 @@ async function load() {
 function openNew() {
   editingId.value = '';
   editingVendor.value = '';
-  form.value = { username: '', password: '', note: '', systemType: 'linux', distro: 'generic' };
+  editingScope.value = activeTab.value === 'vendor' ? 'ibmc' : 'os';
+  form.value = { username: '', password: '', note: '', systemType: 'linux', distro: 'generic', vendor: '' };
   modalOpen.value = true;
 }
 
 function edit(row: PasswordRow) {
   editingId.value = row.id;
-  editingVendor.value = row.vendor ?? '';
+  editingVendor.value = row.source === 'vendor' && row.id.startsWith('vendor:') ? row.vendor ?? '' : '';
+  editingScope.value = row.system_type === 'bmc' ? 'ibmc' : 'os';
   form.value = {
     username: row.username,
     password: '',
     note: row.note,
     systemType: row.system_type === 'windows' ? 'windows' : 'linux',
     distro: row.distro || 'generic',
+    vendor: row.vendor || '',
   };
   modalOpen.value = true;
 }
@@ -173,12 +192,17 @@ async function save() {
         bios_passwords: {},
       });
     } else {
+      if (editingScope.value === 'ibmc' && !form.value.vendor) {
+        message.warning('请选择带外厂商');
+        return;
+      }
       const payload = {
         username: form.value.username,
         password: form.value.password || null,
-        scope: 'os' as const,
-        system_type: form.value.systemType,
-        distro: form.value.distro,
+        scope: editingScope.value,
+        vendor: editingScope.value === 'ibmc' ? form.value.vendor : undefined,
+        system_type: editingScope.value === 'os' ? form.value.systemType : undefined,
+        distro: editingScope.value === 'os' ? form.value.distro : undefined,
         note: form.value.note,
       };
       if (editingId.value) await updateAccountApi(editingId.value, payload);
@@ -222,11 +246,12 @@ onMounted(load);
     <template v-if="!props.embedded" #extra>
       <Space>
         <Button :loading="loading" @click="load">刷新</Button>
-        <Button v-if="activeTab === 'system'" type="primary" @click="openNew">新增系统账户</Button>
+        <Button type="primary" @click="openNew">{{ activeTab === 'system' ? '新增系统账户' : '新增带外账户' }}</Button>
       </Space>
     </template>
 
     <Card size="small">
+      <template #extra><Button type="primary" @click="openNew">{{ activeTab === 'system' ? '新增系统账户' : '新增带外账户' }}</Button></template>
       <Tabs v-model:active-key="activeTab" class="mb-3">
         <Tabs.TabPane key="system" tab="系统用户密码" />
         <Tabs.TabPane key="vendor" tab="带外用户密码" />
@@ -264,12 +289,17 @@ onMounted(load);
 
     <Modal v-model:open="modalOpen" :title="modalTitle" :confirm-loading="saving" @ok="save">
       <Form layout="vertical">
+        <template v-if="!editingVendor">
+          <Form.Item label="类别">
+            <Select v-model:value="editingScope" :options="[{ label: '系统', value: 'os' }, { label: '带外', value: 'ibmc' }]" @change="form.vendor = ''" />
+          </Form.Item>
+        </template>
         <template v-if="editingVendor">
           <Form.Item label="厂商 / 带外管理点">
             <Input :value="editingVendorLabel" disabled />
           </Form.Item>
         </template>
-        <template v-else>
+        <template v-else-if="editingScope === 'os'">
           <div class="grid grid-cols-2 gap-3">
             <Form.Item label="系统类别">
               <Select v-model:value="form.systemType" :options="systemOptions" />
@@ -284,13 +314,18 @@ onMounted(load);
             </Form.Item>
           </div>
         </template>
+        <template v-else>
+          <Form.Item label="带外厂商">
+            <Select v-model:value="form.vendor" :options="vendorRows.map((item) => ({ label: item.vendorLabel, value: item.vendor })).filter((item, index, items) => item.value && items.findIndex((other) => other.value === item.value) === index)" placeholder="选择带外管理点厂商" />
+          </Form.Item>
+        </template>
         <Form.Item label="用户名">
           <Input v-model:value="form.username" :placeholder="editingVendor ? '带外管理账户' : 'root 或管理员账户'" />
         </Form.Item>
         <Form.Item label="密码">
           <Input.Password v-model:value="form.password" :placeholder="editingId ? '留空表示不修改密码' : ''" />
         </Form.Item>
-        <Form.Item v-if="!editingVendor" label="备注">
+        <Form.Item label="备注">
           <Input v-model:value="form.note" placeholder="例如：GPU 测试机 root" />
         </Form.Item>
       </Form>

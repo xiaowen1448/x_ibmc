@@ -36,6 +36,16 @@ def test_default_profiles_cover_reference_driver_and_cuda():
     assert "NVIDIA L20" in combo["gpu_models"]
 
 
+def test_common_profiles_cover_architectures_and_multiple_gpu_models():
+    profiles = gpu_profiles.list_profiles()
+    assert {item["arch"] for item in profiles} == {"x86_64", "aarch64"}
+    assert any(item["cuda_version"] == "11.8" for item in profiles)
+    assert any(item["cuda_version"] == "13.0" and item["arch"] == "aarch64" for item in profiles)
+    assert any(item["driver_version"] == "580.178.04" and item["cuda_version"] == "13.0" and "NVIDIA L40" in item["gpu_models"] for item in profiles)
+    assert all(len(item["gpu_models"]) >= 2 for item in profiles)
+    assert all(item["driver_url"].startswith("https://") and item["cuda_url"].startswith("https://") for item in profiles)
+
+
 def test_driver_cuda_compatibility_rules():
     assert gpu_profiles.check_compatibility("550.54.15", "12.8")["compatible"] is True
     mismatch = gpu_profiles.check_compatibility("520.61.05", "12.8")

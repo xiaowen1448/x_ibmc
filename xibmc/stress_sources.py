@@ -65,7 +65,7 @@ def infer_source_profile(name: str) -> dict[str, Any]:
             "kinds": ["disk"],
             "system_types": ["linux", "openeuler", "kylin", "ubuntu", "centos", "redhat"],
             "dependencies": "gcc, make, python3",
-            "build_command": "sed -i 's/\\r$//' {source}/configure {source}/FIO-VERSION-GEN && cd {source} && bash ./configure && make -j$(nproc) && cp {source}/fio {tool}",
+            "build_command": "sed -i 's/\\r$//' {source}/configure {source}/FIO-VERSION-GEN && chmod +x {source}/configure {source}/FIO-VERSION-GEN && cd {source} && bash ./configure && make -j$(nproc) && cp {source}/fio {tool}",
             "kind_commands": {
                 "disk": "{tool} --name=stress --filename=/root/xibmc-fio-{kind}.dat --size=1G --rw=write --bs=1M --ioengine=sync --time_based --runtime={duration} --group_reporting",
             },
@@ -115,6 +115,7 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
         "kind_commands": item.get("kind_commands") or profile["kind_commands"],
         "result_fields": item.get("result_fields") or profile["result_fields"],
         "created_at": item.get("created_at") or 0,
+        "precompiled": precompiled_files(item.get("id") or ""),
     }
 
 
@@ -147,6 +148,59 @@ def _internal(item: dict[str, Any]) -> dict[str, Any]:
     result = dict(item)
     result["path"] = str(item.get("path") or "")
     return result
+
+
+def target_platform(transport: Any) -> dict[str, str]:
+    result = transport.run("(. /etc/os-release; printf '%s\\n' \"${ID:-unknown}\" \"${VERSION_ID:-unknown}\"); uname -m", timeout=20)
+    values = [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+    family = values[0] if values else "unknown"
+    version = values[1] if len(values) > 1 else "unknown"
+    arch = values[-1] if values else "unknown"
+    return {"os_family": family, "os_version": version, "arch": arch}
+
+
+def _platform_dir(source_id: str, platform: dict[str, str]) -> Path:
+    parts = [str(platform.get(key) or "unknown") for key in ("os_family", "os_version", "arch")]
+    return _ROOT / "precompiled" / source_id / Path(*parts)
+
+
+def precompiled_files(source_id: str) -> list[dict[str, Any]]:
+    root = _ROOT / "precompiled" / source_id
+    if not root.is_dir():
+        return []
+    files = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.name.endswith(".meta.json"):
+            continue
+        metadata_path = path.with_name(f"{path.name}.meta.json")
+        if not metadata_path.is_file():
+            continue
+        try:
+            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        binary = Path(meta.get("path") or "")
+        if binary.is_file():
+            files.append({**meta, "path": str(binary), "size_bytes": binary.stat().st_size})
+    return files
+
+
+def find_precompiled(source_id: str, platform: dict[str, str], binary_name: str) -> dict[str, Any] | None:
+    for item in precompiled_files(source_id):
+        if item.get("binary_name") == binary_name and all(item.get(key) == platform.get(key) for key in ("os_family", "os_version", "arch")):
+            return item
+    return None
+
+
+def save_precompiled(source_id: str, transport: Any, remote_path: str, binary_name: str, platform: dict[str, str]) -> dict[str, Any]:
+    from .logpull.transports import RemoteFile
+    directory = _platform_dir(source_id, platform)
+    directory.mkdir(parents=True, exist_ok=True)
+    local = directory / binary_name
+    transport.fetch(RemoteFile(remote_path, local.stat().st_size if local.exists() else 0, time.time()), str(local))
+    meta = {**platform, "source_id": source_id, "binary_name": binary_name, "path": str(local), "size_bytes": local.stat().st_size, "created_at": time.time()}
+    (directory / f"{binary_name}.meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return meta
 
 
 def _stats(path: Path) -> tuple[int, int]:
@@ -242,6 +296,7 @@ def delete_source(source_id: str) -> bool:
             return False
         _save(remaining)
         shutil.rmtree(_ROOT / source_id, ignore_errors=True)
+        shutil.rmtree(_ROOT / "precompiled" / source_id, ignore_errors=True)
         return True
 
 
