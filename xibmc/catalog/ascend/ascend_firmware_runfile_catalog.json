@@ -1,0 +1,2339 @@
+{
+  "schema_version": 1,
+  "source_url": "https://www.hiascend.com/hardware/firmware-drivers",
+  "generated_at": "2026-12-18T07:34:07.309880+00:00",
+  "install_method": {
+    "id": "offline_run_file",
+    "name": "离线安装 (Runfile)"
+  },
+  "product_series": [
+    {
+      "id": "d806",
+      "name": "950PR/DT 系列产品",
+      "cann_versions": [
+        {
+          "id": "d5209cde186c4639a1d8cb897c31c4e4",
+          "name": "9.2.3",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2Cd5209cde186c4639a1d8cb897c31c4e4%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "c0f22d3e03b04f0e946d91a657073805",
+          "name": "9.2.2",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2Cc0f22d3e03b04f0e946d91a657073805%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "29dc36143a4646c88d98aefaf7b56845",
+          "name": "9.2.1",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2C29dc36143a4646c88d98aefaf7b56845%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "bcc87fc38cd74df28cf5c415cf2aea75",
+          "name": "9.2.0",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2Cbcc87fc38cd74df28cf5c415cf2aea75%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "827aa1c7b5d64b8396ac42a6e266a0a2",
+          "name": "9.1.1",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2C827aa1c7b5d64b8396ac42a6e266a0a2%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "89dda9ba9de741349efa03687a487678",
+          "name": "9.1.0",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2C89dda9ba9de741349efa03687a487678%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "4c5e5df86ec14d40a0176f862029f7ac",
+          "name": "9.0.1",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2C4c5e5df86ec14d40a0176f862029f7ac%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "26958bcc909e4cd48fa56d4c4a43ebec",
+          "name": "9.0.0",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2C26958bcc909e4cd48fa56d4c4a43ebec%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "fab0050c03394f93a633b1c75c01f424",
+          "name": "8.5.1",
+          "drivers": [
+            {
+              "id": "36",
+              "name": "Ascend HDK 25.6.RC5",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d806%2Cfab0050c03394f93a633b1c75c01f424%2C36%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-firmware_9.2.0.111.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2025.6.RC5/Ascend-hdk-950-npu-driver_25.6.rc5_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d803",
+      "name": "A3 系列产品",
+      "cann_versions": [
+        {
+          "id": "29dc36143a4646c88d98aefaf7b56845",
+          "name": "9.2.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C29dc36143a4646c88d98aefaf7b56845%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C29dc36143a4646c88d98aefaf7b56845%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "bcc87fc38cd74df28cf5c415cf2aea75",
+          "name": "9.2.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2Cbcc87fc38cd74df28cf5c415cf2aea75%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2Cbcc87fc38cd74df28cf5c415cf2aea75%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "827aa1c7b5d64b8396ac42a6e266a0a2",
+          "name": "9.1.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C827aa1c7b5d64b8396ac42a6e266a0a2%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C827aa1c7b5d64b8396ac42a6e266a0a2%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "89dda9ba9de741349efa03687a487678",
+          "name": "9.1.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C89dda9ba9de741349efa03687a487678%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C89dda9ba9de741349efa03687a487678%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C89dda9ba9de741349efa03687a487678%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C89dda9ba9de741349efa03687a487678%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C89dda9ba9de741349efa03687a487678%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C89dda9ba9de741349efa03687a487678%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "4c5e5df86ec14d40a0176f862029f7ac",
+          "name": "9.0.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C4c5e5df86ec14d40a0176f862029f7ac%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C4c5e5df86ec14d40a0176f862029f7ac%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "26958bcc909e4cd48fa56d4c4a43ebec",
+          "name": "9.0.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C26958bcc909e4cd48fa56d4c4a43ebec%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C26958bcc909e4cd48fa56d4c4a43ebec%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "fab0050c03394f93a633b1c75c01f424",
+          "name": "8.5.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2Cfab0050c03394f93a633b1c75c01f424%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2Cfab0050c03394f93a633b1c75c01f424%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Atlas-A3-hdk-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Atlas-A3-hdk-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d803%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Atlas-A3-hdk-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d802",
+      "name": "A2 系列产品",
+      "cann_versions": [
+        {
+          "id": "29dc36143a4646c88d98aefaf7b56845",
+          "name": "9.2.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C29dc36143a4646c88d98aefaf7b56845%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C29dc36143a4646c88d98aefaf7b56845%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "bcc87fc38cd74df28cf5c415cf2aea75",
+          "name": "9.2.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2Cbcc87fc38cd74df28cf5c415cf2aea75%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2Cbcc87fc38cd74df28cf5c415cf2aea75%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "827aa1c7b5d64b8396ac42a6e266a0a2",
+          "name": "9.1.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C827aa1c7b5d64b8396ac42a6e266a0a2%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C827aa1c7b5d64b8396ac42a6e266a0a2%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "89dda9ba9de741349efa03687a487678",
+          "name": "9.1.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C89dda9ba9de741349efa03687a487678%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C89dda9ba9de741349efa03687a487678%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C89dda9ba9de741349efa03687a487678%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C89dda9ba9de741349efa03687a487678%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-x86-64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C89dda9ba9de741349efa03687a487678%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C89dda9ba9de741349efa03687a487678%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "4c5e5df86ec14d40a0176f862029f7ac",
+          "name": "9.0.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C4c5e5df86ec14d40a0176f862029f7ac%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C4c5e5df86ec14d40a0176f862029f7ac%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "26958bcc909e4cd48fa56d4c4a43ebec",
+          "name": "9.0.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C26958bcc909e4cd48fa56d4c4a43ebec%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C26958bcc909e4cd48fa56d4c4a43ebec%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-x86-64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "fab0050c03394f93a633b1c75c01f424",
+          "name": "8.5.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2Cfab0050c03394f93a633b1c75c01f424%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2Cfab0050c03394f93a633b1c75c01f424%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-910b-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910b-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d802%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910b-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d801",
+      "name": "910 系列产品",
+      "cann_versions": [
+        {
+          "id": "89dda9ba9de741349efa03687a487678",
+          "name": "9.1.0",
+          "drivers": [
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C89dda9ba9de741349efa03687a487678%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C89dda9ba9de741349efa03687a487678%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-x86-64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C89dda9ba9de741349efa03687a487678%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C89dda9ba9de741349efa03687a487678%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "4c5e5df86ec14d40a0176f862029f7ac",
+          "name": "9.0.1",
+          "drivers": [
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "26958bcc909e4cd48fa56d4c4a43ebec",
+          "name": "9.0.0",
+          "drivers": [
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "fab0050c03394f93a633b1c75c01f424",
+          "name": "8.5.1",
+          "drivers": [
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-firmware_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-910-npu-driver_26.1.0_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d801%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-910-npu-driver_26.0.rc1_linux-x86-64.run"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d500",
+      "name": "310P 系列产品",
+      "cann_versions": [
+        {
+          "id": "29dc36143a4646c88d98aefaf7b56845",
+          "name": "9.2.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C29dc36143a4646c88d98aefaf7b56845%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C29dc36143a4646c88d98aefaf7b56845%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "bcc87fc38cd74df28cf5c415cf2aea75",
+          "name": "9.2.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2Cbcc87fc38cd74df28cf5c415cf2aea75%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2Cbcc87fc38cd74df28cf5c415cf2aea75%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "827aa1c7b5d64b8396ac42a6e266a0a2",
+          "name": "9.1.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C827aa1c7b5d64b8396ac42a6e266a0a2%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C827aa1c7b5d64b8396ac42a6e266a0a2%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "89dda9ba9de741349efa03687a487678",
+          "name": "9.1.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C89dda9ba9de741349efa03687a487678%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C89dda9ba9de741349efa03687a487678%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C89dda9ba9de741349efa03687a487678%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C89dda9ba9de741349efa03687a487678%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C89dda9ba9de741349efa03687a487678%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C89dda9ba9de741349efa03687a487678%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-x86-64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "4c5e5df86ec14d40a0176f862029f7ac",
+          "name": "9.0.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C4c5e5df86ec14d40a0176f862029f7ac%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C4c5e5df86ec14d40a0176f862029f7ac%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-x86-64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "26958bcc909e4cd48fa56d4c4a43ebec",
+          "name": "9.0.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C26958bcc909e4cd48fa56d4c4a43ebec%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C26958bcc909e4cd48fa56d4c4a43ebec%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-x86-64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-x86-64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "fab0050c03394f93a633b1c75c01f424",
+          "name": "8.5.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2Cfab0050c03394f93a633b1c75c01f424%2C31%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2Cfab0050c03394f93a633b1c75c01f424%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-firmware_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310p-npu-driver_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-firmware_9.0.0.9.220.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310p-npu-driver_26.1.1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-aarch64.run"
+                },
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d500%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310p-npu-driver_26.0.rc1_linux-x86-64.run"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d105",
+      "name": "310B 系列产品",
+      "cann_versions": [
+        {
+          "id": "bcc87fc38cd74df28cf5c415cf2aea75",
+          "name": "9.2.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2Cbcc87fc38cd74df28cf5c415cf2aea75%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "827aa1c7b5d64b8396ac42a6e266a0a2",
+          "name": "9.1.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C827aa1c7b5d64b8396ac42a6e266a0a2%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "89dda9ba9de741349efa03687a487678",
+          "name": "9.1.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C89dda9ba9de741349efa03687a487678%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C89dda9ba9de741349efa03687a487678%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-firmware-soc_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-driver-soc_26.1.0_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-firmware-soc_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-driver-soc_26.1.0_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C89dda9ba9de741349efa03687a487678%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C89dda9ba9de741349efa03687a487678%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "4c5e5df86ec14d40a0176f862029f7ac",
+          "name": "9.0.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C4c5e5df86ec14d40a0176f862029f7ac%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C4c5e5df86ec14d40a0176f862029f7ac%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-firmware-soc_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-driver-soc_26.1.0_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-firmware-soc_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-driver-soc_26.1.0_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C4c5e5df86ec14d40a0176f862029f7ac%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "26958bcc909e4cd48fa56d4c4a43ebec",
+          "name": "9.0.0",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C26958bcc909e4cd48fa56d4c4a43ebec%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C26958bcc909e4cd48fa56d4c4a43ebec%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-firmware-soc_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-driver-soc_26.1.0_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-firmware-soc_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-driver-soc_26.1.0_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2C26958bcc909e4cd48fa56d4c4a43ebec%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "fab0050c03394f93a633b1c75c01f424",
+          "name": "8.5.1",
+          "drivers": [
+            {
+              "id": "31",
+              "name": "Ascend HDK 26.2.RC1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2Cfab0050c03394f93a633b1c75c01f424%2C31%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-firmware-soc_9.2.0.2.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.2.RC1/Ascend-hdk-310b-npu-driver-soc_26.2.rc1_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "28",
+              "name": "Ascend HDK 26.1.1",
+              "architectures": [
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2Cfab0050c03394f93a633b1c75c01f424%2C28%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-firmware-soc_9.0.0.8.200.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-driver-soc_26.1.0_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-firmware-soc_9.0.0.8.200.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.1.1/Ascend-hdk-310b-npu-driver-soc_26.1.0_linux-aarch64.run"
+                }
+              ]
+            },
+            {
+              "id": "26",
+              "name": "Ascend HDK 26.0.RC1",
+              "architectures": [
+                {
+                  "id": "X86_64",
+                  "name": "X86_64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CX86_64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-x86-64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-x86-64.run"
+                },
+                {
+                  "id": "AArch64",
+                  "name": "AArch64",
+                  "install_method": {
+                    "id": "offline_run_file",
+                    "name": "离线安装 (Runfile)"
+                  },
+                  "source_url": "https://www.hiascend.com/hardware/firmware-drivers?ids=d105%2Cfab0050c03394f93a633b1c75c01f424%2C26%2CAArch64%2Coffline_run_file",
+                  "firmware_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run",
+                  "driver_runfile": "https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-aarch64.run",
+                  "command_text": "获取固件与驱动\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-firmware_9.0.0.0.205.run\nwget https://ascend-repo.obs.cn-east-2.myhuaweicloud.com/Ascend%20HDK/Ascend%20HDK%2026.0.RC1/Ascend-hdk-310b-npu-driver_26.0.rc1_linux-aarch64.run"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -7,6 +7,156 @@ export type StressOs = 'windows' | 'linux';
 export type StressMode = 'local' | 'remote';
 export type StressKind = 'cpu' | 'x86cpu' | 'armcpu' | 'memory' | 'disk' | 'gpu';
 
+export interface DomesticGpuProfile {
+  id: string;
+  name: string;
+  gpu_models: string[];
+  systems: string[];
+  arch: 'x86_64' | 'aarch64';
+  driver_version: string;
+  cann_version: string;
+  driver_url: string;
+  firmware_url?: string;
+  cann_url: string;
+  cann_ops_url?: string;
+  firmware_text?: string;
+  cann_text?: string;
+  toolkit_cann_version_id?: string;
+  toolkit_cann_version?: string;
+  compatibility_url: string;
+  reference: string;
+  verified: boolean;
+  hardware_id?: string;
+  os_id?: string;
+  cann_version_id?: string;
+  driver_id?: string;
+  driver_source?: string;
+}
+
+export async function listDomesticGpuProfilesApi(): Promise<{ profiles: DomesticGpuProfile[] }> {
+  return requestClient.get('/stress/domestic-gpu/profiles');
+}
+
+export interface DomesticGpuPackageJob {
+  id: string;
+  profile_id: string;
+  component: 'driver' | 'firmware' | 'cann';
+  status: 'running' | 'pausing' | 'paused' | 'success' | 'error';
+  started_at: number;
+  finished_at: number;
+  path: string;
+  error: string;
+  total_bytes: number;
+  downloaded_bytes: number;
+  progress: number;
+}
+
+export async function listDomesticGpuPackageJobsApi(): Promise<{ jobs: DomesticGpuPackageJob[] }> {
+  return requestClient.get('/stress/domestic-gpu/packages/jobs');
+}
+
+export async function downloadDomesticGpuPackageApi(profileId: string, component: 'driver' | 'firmware' | 'cann'): Promise<{ ok: boolean; job: DomesticGpuPackageJob }> {
+  return requestClient.post('/stress/domestic-gpu/packages/download', { profile_id: profileId, component });
+}
+
+export async function pauseDomesticGpuPackageApi(jobId: string): Promise<{ ok: boolean; job: DomesticGpuPackageJob }> {
+  return requestClient.post('/stress/domestic-gpu/packages/pause', { job_id: jobId });
+}
+
+export async function resumeDomesticGpuPackageApi(jobId: string): Promise<{ ok: boolean; job: DomesticGpuPackageJob }> {
+  return requestClient.post('/stress/domestic-gpu/packages/resume', { job_id: jobId });
+}
+
+export async function saveDomesticGpuProfileApi(data: Partial<DomesticGpuProfile>, id = ''): Promise<{ ok: boolean; profile: DomesticGpuProfile }> {
+  return id
+    ? requestClient.put(`/stress/domestic-gpu/profiles/${encodeURIComponent(id)}`, data)
+    : requestClient.post('/stress/domestic-gpu/profiles', data);
+}
+
+export async function deleteDomesticGpuProfileApi(id: string): Promise<{ ok: boolean }> {
+  return requestClient.delete(`/stress/domestic-gpu/profiles/${encodeURIComponent(id)}`);
+}
+
+export interface AscendCatalogOption { id: string; name: string; has_run_files?: boolean }
+export interface AscendDriverOption extends AscendCatalogOption { cann_id: string; cann_name: string; driver_id: string; driver_name: string; hardware_id: string; hardware_name: string; arch: string; source?: string; package_name?: string }
+export interface AscendCatalog {
+  cann_versions: { versionId: number | string; versionName: string; publishTime?: string; legacy?: boolean }[];
+  hardware_options: AscendCatalogOption[];
+  os_options: (AscendCatalogOption & { install_method_id: string })[];
+  driver_options: AscendDriverOption[];
+  selected_cann_version_id?: string;
+  updated_at?: number;
+}
+
+export async function getAscendCatalogApi(): Promise<AscendCatalog> {
+  return requestClient.get('/stress/domestic-gpu/ascend/catalog');
+}
+
+export async function refreshAscendCatalogApi(): Promise<AscendCatalog> {
+  return requestClient.post('/stress/domestic-gpu/ascend/refresh', undefined, { timeout: 60_000 });
+}
+
+export interface AscendRunfileCatalog {
+  firmware: any;
+  cann: any;
+  generated_at?: string;
+}
+
+export interface CatalogUpdateJob {
+  id: string;
+  kind: string;
+  status: 'running' | 'success' | 'error';
+  started_at: number;
+  finished_at: number;
+  message: string;
+}
+
+export async function getAscendRunfileCatalogApi(): Promise<AscendRunfileCatalog> {
+  return requestClient.get('/stress/domestic-gpu/ascend/runfile-catalog', { timeout: 60_000 });
+}
+
+export async function refreshAscendRunfileCatalogApi(): Promise<AscendRunfileCatalog> {
+  return requestClient.post('/stress/domestic-gpu/ascend/runfile-catalog/refresh', undefined, { timeout: 300_000 });
+}
+
+export async function startAscendRunfileUpdateApi(): Promise<{ ok: boolean; job: CatalogUpdateJob }> {
+  return requestClient.post('/stress/domestic-gpu/ascend/runfile-catalog/refresh-async');
+}
+
+export async function getAscendRunfileUpdateStatusApi(): Promise<{ ok: boolean; job: CatalogUpdateJob | null }> {
+  return requestClient.get('/stress/domestic-gpu/ascend/runfile-catalog/update-status');
+}
+
+export async function getAscendOptionsApi(cannVersionId: string, hardwareId = '', arch = '', osId = ''): Promise<AscendCatalog> {
+  return requestClient.get('/stress/domestic-gpu/ascend/options', { params: { cann_version_id: cannVersionId, hardware_id: hardwareId, arch, os_id: osId } });
+}
+
+export async function resolveAscendDownloadsApi(data: { cann_version_id: string; hardware_id: string; arch: string; os_id: string; driver_id?: string; driver_version?: string; cann_version?: string }): Promise<{ ok: boolean; driver_url: string; firmware_url: string; cann_url: string; cann_ops_url: string; driver_version: string; cann_version: string; driver_id: string; hardware_id: string; hardware_name: string; os_id: string; source?: string }> {
+  return requestClient.post('/stress/domestic-gpu/ascend/resolve', data, { timeout: 60_000 });
+}
+
+export async function resolveAscendQuickInstallApi(data: { hardware_id: string; arch: string; firmware_cann_version_id: string; cann_version_id: string }): Promise<{
+  ok: boolean;
+  firmware_text: string;
+  cann_text: string;
+  firmware_download_url: string;
+  driver_download_url: string;
+  cann_download_url: string;
+  cann_ops_url: string;
+  firmware_url: string;
+  cann_url: string;
+  driver_version: string;
+  driver_id: string;
+  firmware_cann_version: string;
+  cann_version: string;
+  hardware_id: string;
+  hardware_name: string;
+  arch: string;
+  saved_file: string;
+}> {
+  return requestClient.post('/stress/domestic-gpu/ascend/quick-install', data, { timeout: 60_000 });
+}
+
 export interface StressDiskOptions {
   filename?: string;
   size?: string;
@@ -456,7 +606,7 @@ export interface GpuPackage {
   id: string;
   name: string;
   path: string;
-  kind: 'driver' | 'cuda' | 'other';
+  kind: 'driver' | 'cuda' | 'ascend_driver' | 'ascend_firmware' | 'ascend_cann' | 'other';
   version: string;
   size_bytes: number;
   modified_at: number;
@@ -505,6 +655,14 @@ export async function deleteGpuProfileApi(profileId: string): Promise<any> {
 
 export async function listOfficialGpuVersionsApi(refresh = false): Promise<{ driver_versions: string[]; cuda_versions: string[]; cuda_archives: Record<string, string>; systems: { id: string; label: string; versions: { id: string; label: string; available?: boolean }[] }[]; updated_at: number; compatibility_summary?: { compatible: boolean; message: string } }> {
   return requestClient.get('/stress/gpu/official-versions', { params: { refresh }, timeout: 60_000 });
+}
+
+export async function startOfficialGpuUpdateApi(): Promise<{ ok: boolean; job: CatalogUpdateJob }> {
+  return requestClient.post('/stress/gpu/official-versions/refresh-async');
+}
+
+export async function getOfficialGpuUpdateStatusApi(): Promise<{ ok: boolean; job: CatalogUpdateJob | null }> {
+  return requestClient.get('/stress/gpu/official-versions/update-status');
 }
 
 export async function getOfficialGpuCacheApi(): Promise<{ driver_versions?: string[]; cuda_versions?: string[]; systems?: { id: string; label: string; versions: { id: string; label: string; available?: boolean }[] }[]; updated_at?: number }> {

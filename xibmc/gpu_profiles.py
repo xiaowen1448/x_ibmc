@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
 
-from . import config, operation_logs, storage, stress_hosts
+from . import catalog_paths, config, operation_logs, storage, stress_hosts
 
 PACKAGE_ROOT = config.BASE_DIR / "data" / "gpu_packages"
 PACKAGE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -430,6 +430,9 @@ def official_versions(refresh: bool = False) -> dict[str, Any]:
         },
         "updated_at": time.time(),
     }
+    catalog_path = catalog_paths.writable_catalog_dir() / "nvidia" / "nvidia_official_catalog.json"
+    catalog_path.parent.mkdir(parents=True, exist_ok=True)
+    catalog_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     _save_setting("official_cache", result)
     return result
 
@@ -486,13 +489,16 @@ def register_package_directory(path: str) -> dict[str, Any]:
 def _package(path: Path, directory: Path) -> dict[str, Any]:
     stat = path.stat()
     lowered = path.name.lower()
-    kind = "driver" if lowered.startswith("nvidia-linux-") else "cuda" if lowered.startswith("cuda_") else "other"
+    kind = "driver" if lowered.startswith("nvidia-linux-") else "cuda" if lowered.startswith("cuda_") else "ascend_driver" if "npu-driver" in lowered else "ascend_firmware" if "npu-firmware" in lowered else "ascend_cann" if "cann" in lowered else "other"
     version = ""
     if kind == "driver":
         match = re.search(r"(?<!\d)(\d+\.\d+\.\d+)(?!\d)", path.name)
         version = match.group(1) if match else ""
     elif kind == "cuda":
         match = re.search(r"(?<!\d)(\d+\.\d+)(?:\.\d+)?(?!\d)", path.name)
+        version = match.group(1) if match else ""
+    elif kind.startswith("ascend_"):
+        match = re.search(r"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:\.rc\d+)?)(?!\d)", path.name)
         version = match.group(1) if match else ""
     valid, error = _package_validity(path, kind)
     return {
@@ -504,7 +510,7 @@ def _package(path: Path, directory: Path) -> dict[str, Any]:
 
 
 def _package_validity(path: Path, kind: str) -> tuple[bool, str]:
-    minimum_size = 10 * 1024 * 1024 if kind == "driver" else 100 * 1024 * 1024
+    minimum_size = 10 * 1024 * 1024 if kind == "driver" else 100 * 1024 * 1024 if kind == "cuda" else 100 * 1024 if kind == "ascend_firmware" else 1024 * 1024
     size = path.stat().st_size
     if size < minimum_size:
         return False, f"文件大小异常（{size} 字节）"
@@ -514,8 +520,8 @@ def _package_validity(path: Path, kind: str) -> tuple[bool, str]:
     except OSError as exc:
         return False, str(exc)
     if not header.startswith(b"#!"):
-        return False, "文件头无效，可能不是完整的 NVIDIA/CUDA 安装包"
-    marker = b"NVIDIA" if kind == "driver" else b"cuda"
+        return False, "文件头无效，可能不是完整的安装包"
+    marker = b"NVIDIA" if kind == "driver" else b"cuda" if kind == "cuda" else b"ascend" if kind == "ascend_cann" else b"npu"
     if marker.lower() not in header.lower():
         return False, "安装包类型标记不匹配"
     return True, ""
@@ -536,7 +542,7 @@ def import_package(path: str) -> dict[str, Any]:
     if not source.is_file():
         raise ValueError("本地安装包不存在")
     if source.suffix.lower() != ".run":
-        raise ValueError("目前支持 NVIDIA 驱动和 CUDA Toolkit 的 .run 安装包")
+        raise ValueError("目前支持 NVIDIA、CUDA 和昇腾 .run 安装包")
     destination = source
     package_root = PACKAGE_ROOT.resolve()
     if package_root != source.parent and package_root not in source.parents:
@@ -545,7 +551,7 @@ def import_package(path: str) -> dict[str, Any]:
             shutil.copy2(source, destination)
     item = _package(destination, destination.parent)
     if item["kind"] == "other":
-        raise ValueError("无法识别安装包类型，文件名应以 NVIDIA-Linux- 或 cuda_ 开头")
+        raise ValueError("无法识别安装包类型，文件名应包含 NVIDIA-Linux、cuda、npu-driver、npu-firmware 或 cann")
     return item
 
 

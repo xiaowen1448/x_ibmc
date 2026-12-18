@@ -17,11 +17,140 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 
-from ... import config, gpu_profiles, operation_logs, stress_button_scripts, stress_hosts, stress_result_templates, stress_sources, stress_tasks, stress_tools
+from ... import ascend_catalog, ascend_runfile_catalog, catalog_update_jobs, config, domestic_gpu_packages, domestic_gpu_profiles, gpu_profiles, operation_logs, stress_button_scripts, stress_hosts, stress_result_templates, stress_sources, stress_tasks, stress_tools
 from ...stress_runtime import TOOL_LABELS, install_manager, linux_command, manager as runtime_manager, parameter_summary, resolve_host_tools, tool_installed_path
 from ...stress_runtime import check_host_tools, check_tool_availability, cleanup_host_run, disconnect_host, get_host_metrics, login_host, normalize_request, scan_stress_hosts, test_host_connection, uninstall_host_tool
 
 router = APIRouter(prefix="/stress", tags=["stress"])
+
+
+@router.get("/domestic-gpu/profiles")
+def list_domestic_gpu_profiles() -> dict[str, Any]:
+    return {"profiles": domestic_gpu_profiles.list_profiles()}
+
+
+@router.get("/domestic-gpu/packages/jobs")
+def list_domestic_gpu_package_jobs() -> dict[str, Any]:
+    return {"jobs": domestic_gpu_packages.list_jobs()}
+
+
+@router.post("/domestic-gpu/packages/download")
+def download_domestic_gpu_package(body: dict[str, Any]) -> dict[str, Any]:
+    profile = domestic_gpu_profiles.get_profile(str(body.get("profile_id") or ""))
+    try:
+        return {"ok": True, "job": domestic_gpu_packages.start_download(profile, str(body.get("component") or ""))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/domestic-gpu/packages/pause")
+def pause_domestic_gpu_package(body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job": domestic_gpu_packages.pause_download(str(body.get("job_id") or ""))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/domestic-gpu/packages/resume")
+def resume_domestic_gpu_package(body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job": domestic_gpu_packages.resume_download(str(body.get("job_id") or ""))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/domestic-gpu/ascend/catalog")
+def domestic_gpu_ascend_catalog() -> dict[str, Any]:
+    try:
+        return {"ok": True, **ascend_catalog.catalog()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/domestic-gpu/ascend/refresh")
+def refresh_domestic_gpu_ascend_catalog() -> dict[str, Any]:
+    try:
+        ascend_catalog.refresh_catalog()
+        return {"ok": True, **ascend_catalog.catalog()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/domestic-gpu/ascend/runfile-catalog")
+def domestic_gpu_ascend_runfile_catalog() -> dict[str, Any]:
+    try:
+        return {"ok": True, **ascend_runfile_catalog.load_catalog()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/domestic-gpu/ascend/runfile-catalog/refresh")
+def refresh_domestic_gpu_ascend_runfile_catalog() -> dict[str, Any]:
+    try:
+        return {"ok": True, **ascend_runfile_catalog.refresh_catalog()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/domestic-gpu/ascend/runfile-catalog/refresh-async")
+def refresh_domestic_gpu_ascend_runfile_catalog_async() -> dict[str, Any]:
+    return {"ok": True, "job": catalog_update_jobs.start_job("ascend", ascend_runfile_catalog.refresh_catalog)}
+
+
+@router.get("/domestic-gpu/ascend/runfile-catalog/update-status")
+def domestic_gpu_ascend_runfile_update_status() -> dict[str, Any]:
+    return {"ok": True, "job": catalog_update_jobs.latest_job("ascend")}
+
+
+@router.get("/domestic-gpu/ascend/options")
+def domestic_gpu_ascend_options(cann_version_id: str = "", hardware_id: str = "", arch: str = "", os_id: str = "") -> dict[str, Any]:
+    try:
+        return {"ok": True, **ascend_catalog.options(cann_version_id, hardware_id, arch, os_id)}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/domestic-gpu/ascend/resolve")
+def domestic_gpu_ascend_resolve(body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, **ascend_catalog.resolve(body)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/domestic-gpu/ascend/quick-install")
+def domestic_gpu_ascend_quick_install(body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, **ascend_catalog.quick_install(body)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/domestic-gpu/profiles")
+def create_domestic_gpu_profile(body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "profile": domestic_gpu_profiles.save_profile(body)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/domestic-gpu/profiles/{profile_id}")
+def update_domestic_gpu_profile(profile_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "profile": domestic_gpu_profiles.update_profile(profile_id, body)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/domestic-gpu/profiles/{profile_id}")
+def delete_domestic_gpu_profile(profile_id: str) -> dict[str, Any]:
+    if not domestic_gpu_profiles.delete_profile(profile_id):
+        raise HTTPException(status_code=400, detail="该配置为内置配置或不存在")
+    return {"ok": True}
 
 
 @router.get("/operation-logs")
@@ -409,6 +538,16 @@ def list_official_gpu_versions(refresh: bool = False) -> dict[str, Any]:
         return gpu_profiles.official_versions(refresh)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"获取 NVIDIA 官方版本失败：{exc}") from exc
+
+
+@router.post("/gpu/official-versions/refresh-async")
+def refresh_official_gpu_versions_async() -> dict[str, Any]:
+    return {"ok": True, "job": catalog_update_jobs.start_job("nvidia", lambda: gpu_profiles.official_versions(refresh=True))}
+
+
+@router.get("/gpu/official-versions/update-status")
+def official_gpu_versions_update_status() -> dict[str, Any]:
+    return {"ok": True, "job": catalog_update_jobs.latest_job("nvidia")}
 
 
 @router.get("/gpu/official-cache")

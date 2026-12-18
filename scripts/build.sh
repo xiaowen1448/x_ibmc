@@ -23,6 +23,7 @@ python3 -m PyInstaller \
     --name xibmc \
     --onefile \
     --add-data "web-xibmc/dist:web-xibmc/dist" \
+    --add-data "xibmc/catalog:xibmc/catalog" \
     --hidden-import uvicorn.logging \
     --hidden-import uvicorn.loops.auto \
     --hidden-import uvicorn.protocols.http.auto \
