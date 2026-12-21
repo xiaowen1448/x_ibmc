@@ -22,6 +22,7 @@ import time
 import uuid
 import urllib.parse
 import urllib.request
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +174,7 @@ def list_dir_files() -> list[dict[str, Any]]:
             "id": "download", "offset": int(download.get("received") or 0),
             "size": int(download.get("total") or 0),
             "percent": int(download.get("percent") or 0),
+            "speed": int(download.get("speed") or 0),
             "status": "uploading" if download_status == "downloading" else download_status,
             "error": download.get("error") or "",
         }
@@ -641,6 +643,7 @@ class DownloadManager:
                 raise RuntimeError("当前没有可暂停的下载任务")
             self._pause.set()
             self._state["status"] = "paused"
+            self._state["speed"] = 0
             return dict(self._state)
 
     def resume(self) -> dict[str, Any]:
@@ -649,6 +652,7 @@ class DownloadManager:
                 raise RuntimeError("当前没有可继续的下载任务")
             self._pause.clear()
             self._state["status"] = "downloading"
+            self._state["speed"] = 0
             return dict(self._state)
 
     # ---------- 内部 ----------
@@ -683,7 +687,6 @@ class DownloadManager:
     def _run(self, url: str, target: Path, iso_id: int = 0, resume_offset: int = 0) -> None:
         part = target.with_name(target.name + _PART_SUFFIX)
         received = int(resume_offset or 0)
-        started = time.time()
         try:
             headers = {"User-Agent": "x_ibmc/imagelib"}
             if resume_offset:
@@ -707,7 +710,7 @@ class DownloadManager:
                         fh.seek(resume_offset)
                     else:
                         fh.truncate(0)
-                    self._read_download(resp, fh, total, started)
+                    self._read_download(resp, fh, total)
                     received = int(self._state["received"])
             if self._cancel.is_set():
                 raise RuntimeError("已取消")
@@ -739,30 +742,51 @@ class DownloadManager:
                 })
             log.warning("镜像下载失败 %s：%s", url, exc)
 
-    def _read_download(self, response: Any, handle: Any, total: int, started: float) -> None:
+    def _read_download(self, response: Any, handle: Any, total: int) -> None:
+        samples: deque[tuple[float, int]] = deque()
+        received = int(self._state["received"])
+        samples.append((time.monotonic(), received))
         while True:
             if self._cancel.is_set():
                 raise RuntimeError("已取消")
+            paused = False
             while self._pause.is_set() and not self._cancel.is_set():
+                paused = True
                 time.sleep(0.1)
             if self._cancel.is_set():
                 raise RuntimeError("已取消")
+            if paused:
+                samples.clear()
+                samples.append((time.monotonic(), received))
             chunk = response.read(_CHUNK)
             if not chunk:
                 break
+            paused = False
             while self._pause.is_set() and not self._cancel.is_set():
+                paused = True
                 time.sleep(0.1)
             if self._cancel.is_set():
                 raise RuntimeError("已取消")
             handle.write(chunk)
             handle.flush()
-            received = int(self._state["received"]) + len(chunk)
-            elapsed = max(time.time() - started, 0.001)
+            received += len(chunk)
+            now = time.monotonic()
+            if paused:
+                samples.clear()
+                samples.append((now, received))
+                speed = 0
+            else:
+                samples.append((now, received))
+                cutoff = now - 2
+                while len(samples) > 1 and samples[0][0] < cutoff:
+                    samples.popleft()
+                elapsed = max(now - samples[0][0], 0.001)
+                speed = int((received - samples[0][1]) / elapsed)
             with self._lock:
                 self._state["received"] = received
                 self._state["total"] = total
                 self._state["percent"] = int(received * 100 / total) if total else 0
-                self._state["speed"] = int(received / elapsed)
+                self._state["speed"] = speed
 
 
 _manager = DownloadManager()

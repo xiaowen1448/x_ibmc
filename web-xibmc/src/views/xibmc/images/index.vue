@@ -137,6 +137,22 @@ function humanSize(bytes?: number) {
   return `${value.toFixed(1)} ${units[unit]}`;
 }
 
+function formatSpeed(bytesPerSecond?: number) {
+  if (!bytesPerSecond || bytesPerSecond <= 0) return '—';
+  return `${humanSize(bytesPerSecond)}/s`;
+}
+
+function formatEta(upload?: ImageListEntry['upload']) {
+  const total = upload?.total || upload?.size || 0;
+  const received = upload?.received ?? upload?.offset ?? 0;
+  const speed = upload?.speed || 0;
+  if (!total || total <= received || speed <= 0) return '—';
+  const seconds = Math.ceil((total - received) / speed);
+  if (seconds < 60) return `${seconds} 秒`;
+  if (seconds < 3600) return `${Math.ceil(seconds / 60)} 分钟`;
+  return `${(seconds / 3600).toFixed(1)} 小时`;
+}
+
 async function load() {
   loading.value = true;
   try {
@@ -647,6 +663,9 @@ onUnmounted(stopStatusPolling);
                 </Button>
               </div>
               <Progress :percent="record.upload?.percent ?? 0" size="small" class="mt-1 !w-1/2" />
+              <div class="mt-1 text-xs text-gray-500">
+                网速：{{ formatSpeed(record.upload?.speed) }} · 预计完成：{{ formatEta(record.upload) }}
+              </div>
             </template>
             <template v-else>
               <Tag :color="record.validation === 'valid' ? 'success' : record.validation === 'invalid' || record.validation === 'missing' ? 'error' : record.validation === 'pending' ? 'processing' : 'default'">

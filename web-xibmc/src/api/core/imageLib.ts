@@ -58,7 +58,10 @@ export interface ImageListEntry {
     id: string;
     offset: number;
     size: number;
+    received?: number;
+    total?: number;
     percent: number;
+    speed?: number;
     status: string;
   };
 }

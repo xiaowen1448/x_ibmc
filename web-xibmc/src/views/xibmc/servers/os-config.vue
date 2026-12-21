@@ -1119,17 +1119,17 @@ onMounted(async () => {
               <template v-else>
                 <div v-if="record.ipmi_client?.installed" class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
                   <svg class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
+                  <ToolAction icon="detect" label="检测 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
+                  <ToolAction icon="uninstall" label="卸载 IPMI 工具" icon-only danger :loading="ipmiRunning === `${record.id}:uninstall`" @click="runIpmiAction(record as OsConfigRecord, 'uninstall')" />
                   <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">ipmitool</span>
                   <span class="shrink-0 text-green-600">已安装</span>
                   <span class="max-w-24 shrink-0 truncate font-mono text-gray-400" :title="record.ipmi_client.version">{{ ipmiVersionText(record.ipmi_client.version) }}</span>
-                  <ToolAction icon="detect" label="检测 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
-                  <ToolAction icon="uninstall" label="卸载 IPMI 工具" icon-only danger :loading="ipmiRunning === `${record.id}:uninstall`" @click="runIpmiAction(record as OsConfigRecord, 'uninstall')" />
                 </div>
                 <div v-else class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
                   <ToolAction icon="install" label="安装 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:install`" @click="runIpmiAction(record as OsConfigRecord, 'install')" />
+                  <ToolAction icon="detect" label="检测 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
                   <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">ipmitool</span>
                   <span class="shrink-0 text-orange-500">未安装</span>
-                  <ToolAction icon="detect" label="检测 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
                 </div>
               <div v-if="record.ipmi_client" class="max-w-64 truncate text-xs" :class="record.ipmi_client.ibmc?.present ? 'text-green-600' : 'text-gray-400'">
                 {{ record.ipmi_client.ibmc?.present ? `iBMC 可用 ${record.ipmi_client.ibmc.version}` : '未检测到 iBMC芯片' }}

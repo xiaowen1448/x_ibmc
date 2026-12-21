@@ -6,6 +6,7 @@
 - 同一时刻只有一个下载任务（镜像动辄数 GB，并发会把磁盘打满）。
 """
 
+import io
 import json
 import sys
 import threading
@@ -435,6 +436,34 @@ def test_download_resumes_from_local_part(image_dir):
         assert not (image_dir / "x.iso.part").exists()
     finally:
         server.shutdown()
+
+
+def test_download_speed_excludes_resumed_bytes(monkeypatch):
+    manager = imagelib.DownloadManager()
+    resumed_bytes = 64 * 1024 * 1024
+    manager._state.update({
+        "busy": True,
+        "status": "downloading",
+        "received": resumed_bytes,
+        "total": resumed_bytes + imagelib._CHUNK,
+    })
+
+    class Response:
+        def __init__(self):
+            self.finished = False
+
+        def read(self, size):
+            if self.finished:
+                return b""
+            self.finished = True
+            return b"x" * size
+
+    clock = iter([100.0, 100.25])
+    monkeypatch.setattr(imagelib.time, "monotonic", lambda: next(clock))
+    manager._read_download(Response(), io.BytesIO(), manager._state["total"])
+
+    assert manager.state()["received"] == resumed_bytes + imagelib._CHUNK
+    assert manager.state()["speed"] == imagelib._CHUNK * 4
 
 
 def test_download_sanitizes_filename(image_dir):
