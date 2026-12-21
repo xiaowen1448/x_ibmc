@@ -66,6 +66,8 @@ const detail = ref<LogPullJob | null>(null);
 const detailOpen = ref(false);
 const previewPath = ref('');
 const previewText = ref('');
+const previewOpen = ref(false);
+const previewLoading = ref(false);
 const pushInfo = ref<Record<string, any> | null>(null);
 
 const form = ref({
@@ -262,7 +264,38 @@ async function previewFile(path: string) {
   if (!detail.value) return;
   previewPath.value = path;
   previewText.value = '';
-  previewText.value = await previewLogFileApi(detail.value.id, path);
+  previewLoading.value = true;
+  const child = window.open('', '_blank', 'width=1100,height=760');
+  if (!child) {
+    previewOpen.value = true;
+  } else {
+    child.document.title = `日志预览 · ${path}`;
+    const output = child.document.createElement('pre');
+    output.textContent = '正在加载日志…';
+    output.style.margin = '16px';
+    output.style.whiteSpace = 'pre-wrap';
+    output.style.overflow = 'auto';
+    output.style.height = 'calc(100vh - 32px)';
+    output.style.fontSize = '12px';
+    child.document.body.append(output);
+    try {
+      previewText.value = await previewLogFileApi(detail.value.id, path);
+      output.textContent = previewText.value || '暂无日志内容';
+    } catch (error: any) {
+      output.textContent = error?.message || '日志预览失败';
+    } finally {
+      previewLoading.value = false;
+      child.focus();
+    }
+    return;
+  }
+  try {
+    previewText.value = await previewLogFileApi(detail.value.id, path);
+  } catch (error: any) {
+    message.error(error?.message || '日志预览失败');
+  } finally {
+    previewLoading.value = false;
+  }
 }
 
 async function downloadJob(job: LogPullJob) {
@@ -442,14 +475,12 @@ onMounted(async () => {
             </template>
           </template>
         </Table>
-        <div v-if="previewPath" class="mt-3">
-          <div class="mb-1 flex items-center">
-            <span class="text-xs text-gray-500">{{ previewPath }}</span>
-            <Button class="ml-auto" size="small" type="link" @click="previewPath = ''">收起</Button>
-          </div>
-          <pre class="max-h-80 overflow-auto rounded-md bg-[#0f172a] p-3 text-xs leading-5 text-[#d4d4d4]">{{ previewText }}</pre>
-        </div>
       </template>
     </Drawer>
+    <Modal v-model:open="previewOpen" :title="previewPath" width="1000px" :footer="null">
+      <Spin :spinning="previewLoading">
+        <pre class="max-h-[65vh] min-h-48 overflow-auto rounded-md bg-[#0f172a] p-3 text-xs leading-5 text-[#d4d4d4]">{{ previewText || '暂无日志内容' }}</pre>
+      </Spin>
+    </Modal>
   </component>
 </template>

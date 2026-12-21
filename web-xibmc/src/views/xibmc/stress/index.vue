@@ -1431,7 +1431,7 @@ onMounted(async () => {
             <span v-if="!sourceLinksFor(hostTestKinds(record as StressHost), record.tool ?? '').length" class="text-gray-400">未关联</span>
             <div v-else class="space-y-1">
               <div class="divide-y divide-gray-100 dark:divide-gray-800">
-                <div v-for="tool in hostParameterTools(record as StressHost)" :key="tool.key" class="py-1.5">
+                <div v-for="tool in hostParameterTools(record as StressHost)" :key="tool.key" class="py-0.5">
                   <div class="min-w-0 text-xs">
                     <div class="flex w-full min-w-0 items-center justify-start gap-1">
                     <ToolAction v-if="!tool.installed && !installJobForTool(record as StressHost, tool)" icon="install" label="安装工具" icon-only :disabled="record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'install_gpu_burn'" @click="handleToolInstall(record as StressHost, tool)" />

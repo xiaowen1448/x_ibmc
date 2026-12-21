@@ -1074,8 +1074,8 @@ onMounted(async () => {
           </template>
           <template v-else-if="column.dataIndex === 'gpu'">
             <div class="text-xs">
-              <div class="flex flex-wrap items-start gap-2">
-                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.label" class="flex min-w-[220px] flex-none flex-nowrap items-center gap-1 whitespace-nowrap px-1 py-1.5">
+              <div class="flex flex-wrap items-start gap-0">
+                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.label" class="flex min-w-[220px] flex-none flex-nowrap items-center gap-1 whitespace-nowrap px-1 py-0.5">
                   <ToolAction v-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'running' && gpuJobFor(record as OsConfigRecord, component)?.kind !== 'uninstall'" icon="stop" :label="`暂停${component.label}任务`" icon-only @click="pauseGpuJob(record as OsConfigRecord)" />
                   <ToolAction v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'paused'" icon="install" :label="`继续${component.label}任务`" icon-only @click="resumeGpuJob(record as OsConfigRecord)" />
                   <button
