@@ -58,6 +58,12 @@ DRIVER_DIR.mkdir(parents=True, exist_ok=True)
 TOOL_DIR = Path(os.environ.get("XIBMC_TOOL_DIR", DATA_DIR / "tools"))
 TOOL_DIR.mkdir(parents=True, exist_ok=True)
 
+# 测试工具统一存储：来源文件与页面上传文件分开存放，均不依赖原始路径。
+STRESS_SOURCE_ROOT = Path(os.environ.get("XIBMC_STRESS_SOURCE_ROOT", DATA_DIR / "stress_sources")).resolve()
+STRESS_SOURCE_ROOT.mkdir(parents=True, exist_ok=True)
+STRESS_UPLOAD_ROOT = Path(os.environ.get("XIBMC_STRESS_UPLOAD_ROOT", DATA_DIR / "stress_tool_uploads")).resolve()
+STRESS_UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
+
 # 硬件配置 / SN 报表导出目录
 REPORT_DIR = Path(os.environ.get("XIBMC_REPORT_DIR", DATA_DIR / "reports"))
 REPORT_DIR.mkdir(parents=True, exist_ok=True)

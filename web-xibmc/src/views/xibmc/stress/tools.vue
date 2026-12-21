@@ -30,6 +30,7 @@ import {
   listStressHostsApi,
   listStressInstallJobsApi,
   listGpuProfilesApi,
+  listDomesticGpuProfilesApi,
   updateStressHostApi,
   saveStressToolApi,
   updateStressToolApi,
@@ -41,6 +42,7 @@ import {
   type StressDiskOptions,
   type StressResultTemplate,
   type GpuProfile,
+  type DomesticGpuProfile,
 } from '#/api';
 
 import { usePolling } from '#/composables/usePolling';
@@ -89,7 +91,7 @@ interface ToolRow {
 
 const rows = ref<ToolRow[]>([]);
 const sources = ref<StressSource[]>([]);
-const gpuProfiles = ref<GpuProfile[]>([]);
+const gpuProfiles = ref<(GpuProfile | DomesticGpuProfile)[]>([]);
 const resultTemplates = ref<StressResultTemplate[]>([]);
 const hosts = ref<StressHost[]>([]);
 const installJobs = ref<StressInstallJob[]>([]);
@@ -251,7 +253,7 @@ const columns = [
   { title: '参数', dataIndex: 'parameters', key: 'parameters', width: '20%' },
   { title: '系统 / 依赖 / 硬件', dataIndex: 'environment', key: 'environment', width: '18%' },
   { title: '执行命令', dataIndex: 'command', key: 'command', width: '16%' },
-  { title: '关联源码 / 主机', dataIndex: 'association', key: 'association', width: '10%' },
+  { title: '关联测试工具 / 主机', dataIndex: 'association', key: 'association', width: '10%' },
   { title: '结果模板', dataIndex: 'result_template', key: 'result_template', width: '10%' },
   { title: '操作', dataIndex: 'action', key: 'action', width: '8%' },
 ];
@@ -266,12 +268,12 @@ const isGpuBurnSource = computed(() => selectedSources.value.some((source) => /g
 const activeKinds = computed(() => [...new Set([
   ...selectedSources.value.flatMap((source) => source.kinds ?? []),
   ...form.value.kinds,
-  ...(isGpuBurnSource.value ? ['gpu'] : []),
+  ...(isGpuBurnSource.value ? ['nvidia_gpu'] : []),
 ])]);
 const showParameters = computed(() => Boolean(form.value.sourceIds.length) || isBuiltinEdit.value);
 const isCpuParameter = computed(() => activeKinds.value.some((kind) => ['cpu', 'x86cpu', 'armcpu'].includes(kind)));
 const isMemoryParameter = computed(() => activeKinds.value.includes('memory'));
-const isGpuParameter = computed(() => activeKinds.value.includes('gpu') || isGpuBurnSource.value);
+const isGpuParameter = computed(() => activeKinds.value.some((kind) => ['gpu', 'nvidia_gpu', 'ascend_gpu'].includes(kind)) || isGpuBurnSource.value);
 const isStorageParameter = computed(() => activeKinds.value.includes('disk'));
 const selectedGpuProfile = computed(() => gpuProfiles.value.find((item) => item.id === form.value.gpuProfileId));
 const formSystemOptions = computed(() => {
@@ -307,7 +309,7 @@ function parameterSummary(row: ToolRow) {
       return `${row.duration_min} 分钟 · ${options.size || '1G'} · ${options.rw || 'write'} · bs ${options.bs || '1M'} · jobs ${options.numjobs || 1} · depth ${options.iodepth || 1} · ${options.ioengine || 'sync'} · ${options.direct === false ? '缓存' : '直写'}`;
     }
     if (kind === 'memory') return `${row.duration_min} 分钟 · 占用 ${row.percent}%`;
-    if (kind === 'gpu') return `${row.duration_min} 分钟 · GPU ${row.gpu_index || 'all'}`;
+    if (['gpu', 'nvidia_gpu', 'ascend_gpu'].includes(kind)) return `${row.duration_min} 分钟 · ${kindLabel(kind)} ${row.gpu_index || 'all'}`;
     return `${row.duration_min} 分钟 · ${row.percent}% · worker ${row.workers || 'auto'} · ${row.cpu_method}`;
   });
   return `${parts.join('；')} ${sample}`.trim();
@@ -323,7 +325,7 @@ function displayCommand(row: ToolRow) {
       return `[disk] fio --name=stress --filename=${options.filename || '/root/xibmc-fio-disk.dat'} --size=${options.size || '1G'} --rw=${options.rw || 'write'} --bs=${options.bs || '1M'} --numjobs=${options.numjobs || 1} --iodepth=${options.iodepth || 1} --ioengine=${options.ioengine || 'sync'} --time_based --runtime=${row.duration_min * 60} --direct=${options.direct === false ? 0 : 1} --group_reporting`;
     }
     const template = row.kind_commands?.[kind] || row.command;
-    const binary = row.builtin_tool || (kind === 'gpu' ? 'gpu_burn' : 'stress-ng');
+    const binary = row.builtin_tool || (['gpu', 'nvidia_gpu', 'ascend_gpu'].includes(kind) ? 'gpu_burn' : 'stress-ng');
     return `[${kind}] ${template
       .replaceAll('{tool}', binary)
       .replaceAll('{duration}', String(row.duration_min * 60))
@@ -355,7 +357,7 @@ async function refreshInstallJobs() {
 async function load() {
   loading.value = true;
   try {
-    const [presetResult, customResult, sourceResult, hostResult, installResult, gpuProfileResult, templateResult] = await Promise.all([getStressToolPresetsApi(), listStressToolConfigsApi(), listStressSourcesApi(), listStressHostsApi(), listStressInstallJobsApi(), listGpuProfilesApi(), listStressResultTemplatesApi()]);
+    const [presetResult, customResult, sourceResult, hostResult, installResult, gpuProfileResult, ascendResult, templateResult] = await Promise.all([getStressToolPresetsApi(), listStressToolConfigsApi(), listStressSourcesApi(), listStressHostsApi(), listStressInstallJobsApi(), listGpuProfilesApi(), listDomesticGpuProfilesApi(), listStressResultTemplatesApi()]);
     resultTemplates.value = templateResult.templates ?? [];
     const presetRows: ToolRow[] = (presetResult.presets ?? []).map((item) => ({
       id: `preset:${item.id}`, builtin: true, name: item.name, kinds: item.kinds,
@@ -393,7 +395,7 @@ async function load() {
     }));
     rows.value = [...presetRows, ...customRows];
     sources.value = sourceResult.sources ?? [];
-    gpuProfiles.value = gpuProfileResult.profiles ?? [];
+    gpuProfiles.value = [...(gpuProfileResult.profiles ?? []), ...(ascendResult.profiles ?? [])];
     hosts.value = hostResult.hosts ?? [];
     installJobs.value = installResult.jobs ?? [];
     if (!hostSelectionTouched.value && !selectedHostId.value) {
@@ -466,7 +468,14 @@ function selectHost(hostId: string) {
 }
 
 function templateKind(kind: string) {
-  return ['cpu', 'x86cpu', 'armcpu'].includes(kind) ? 'cpu' : kind;
+  return ['cpu', 'x86cpu', 'armcpu'].includes(kind) ? 'cpu' : ['gpu', 'nvidia_gpu', 'ascend_gpu'].includes(kind) ? 'gpu' : kind;
+}
+
+function kindLabel(kind: string) {
+  if (kind === 'nvidia_gpu') return 'NVIDIA GPU';
+  if (kind === 'ascend_gpu') return '昇腾 GPU';
+  if (kind === 'gpu') return 'GPU';
+  return kind.toUpperCase();
 }
 
 function sourceNamesForKinds(kinds: string[]) {
@@ -501,7 +510,7 @@ function selectGpuProfile(profileId: string) {
   form.value.gpuProfileId = profileId;
   const profile = selectedGpuProfile.value;
   if (!profile) return;
-  form.value.kinds = [...(availableKinds.value.length ? availableKinds.value : ['gpu'])];
+  form.value.kinds = [...(availableKinds.value.length ? availableKinds.value : [selectedGpuProfile.value?.vendor === 'ascend' ? 'ascend_gpu' : 'nvidia_gpu'])];
   form.value.systemTypes = [...profile.systems];
   form.value.hardwareTypes = [...profile.gpu_models];
 }
@@ -512,7 +521,7 @@ async function save() {
     return;
   }
   if (!form.value.builtinTool && !form.value.sourceIds.length && !isBuiltinEdit.value) {
-    message.warning('请选择关联源代码');
+    message.warning('请选择关联测试工具');
     return;
   }
   if (isGpuBurnSource.value && !form.value.gpuProfileId) {
@@ -567,28 +576,32 @@ async function save() {
     const savedTool = result.tool;
     if (form.value.hostId) {
       const host = hosts.value.find((item) => item.id === form.value.hostId);
-      await updateStressHostApi(form.value.hostId, {
-        name: host?.name ?? '',
-        host: host?.host ?? '',
-        port: host?.port ?? 22,
-        transport: host?.transport ?? 'ssh',
-        username: host?.username ?? '',
-        os: host?.os ?? 'linux',
-        system_type: host?.system_type ?? 'linux',
-        distro: host?.distro ?? 'adaptive',
-        note: host?.note ?? '',
-        kinds: savedTool.kinds,
-        duration_min: savedTool.duration_min,
-        percent: savedTool.percent,
-        workers: savedTool.workers,
-        cpu_method: savedTool.cpu_method,
-        gpu_index: savedTool.gpu_index,
-        tool: savedTool.id,
-        parameter_id: savedTool.id,
-        disk_options: savedTool.disk_options,
-        gpu_install_enabled: Boolean(savedTool.gpu_profile_id),
-        gpu_profile_id: savedTool.gpu_profile_id || '',
-      });
+      try {
+        await updateStressHostApi(form.value.hostId, {
+          name: host?.name ?? '',
+          host: host?.host ?? '',
+          port: host?.port ?? 22,
+          transport: host?.transport ?? 'ssh',
+          username: host?.username ?? '',
+          os: host?.os ?? 'linux',
+          system_type: host?.system_type ?? 'linux',
+          distro: host?.distro ?? 'adaptive',
+          note: host?.note ?? '',
+          kinds: savedTool.kinds,
+          duration_min: savedTool.duration_min,
+          percent: savedTool.percent,
+          workers: savedTool.workers,
+          cpu_method: savedTool.cpu_method,
+          gpu_index: savedTool.gpu_index,
+          tool: savedTool.id,
+          parameter_id: savedTool.id,
+          disk_options: savedTool.disk_options,
+          gpu_install_enabled: Boolean(savedTool.gpu_profile_id),
+          gpu_profile_id: savedTool.gpu_profile_id || '',
+        });
+      } catch (error: any) {
+        message.warning(`工具已保存，但主机关联失败：${error?.message || '请稍后重试'}`);
+      }
     }
     modalOpen.value = false;
     message.success('工具配置已保存，程序将自动调用');
@@ -658,7 +671,7 @@ onMounted(load);
           <Button size="small" type="link" @click="apply(record as ToolRow)">应用配置</Button>
         </template>
         <template v-if="column.dataIndex === 'kinds'">
-          <Tag v-for="kind in record.kinds" :key="kind" color="blue">{{ kind.toUpperCase() }}</Tag>
+          <Tag v-for="kind in record.kinds" :key="kind" color="blue">{{ kindLabel(kind) }}</Tag>
         </template>
         <template v-else-if="column.dataIndex === 'parameters'">
           <Tooltip :title="parameterSummary(record as ToolRow)">
@@ -679,7 +692,7 @@ onMounted(load);
           <div class="whitespace-normal break-words text-xs">硬件：{{ record.hardware_types.join('、') || '-' }}</div>
         </template>
         <template v-else-if="column.dataIndex === 'association'">
-          <div class="text-xs">源码：{{ (record.source_ids?.length ? record.source_ids : record.source_id ? [record.source_id] : []).map((id: string) => sources.find((item) => item.id === id)?.name).filter(Boolean).join('、') || '未关联' }}</div>
+          <div class="text-xs">测试工具：{{ (record.source_ids?.length ? record.source_ids : record.source_id ? [record.source_id] : []).map((id: string) => sources.find((item) => item.id === id)?.name).filter(Boolean).join('、') || '未关联' }}</div>
           <div v-if="record.gpu_profile_id" class="text-xs">GPU：{{ gpuProfiles.find((item) => item.id === record.gpu_profile_id)?.name || record.gpu_profile_id }}</div>
           <div class="text-xs">主机：{{ hosts.find((item) => item.id === record.host_id)?.name || '未关联' }}</div>
         </template>
@@ -698,8 +711,8 @@ onMounted(load);
       <Form layout="vertical">
         <div class="grid grid-cols-2 gap-3">
           <Form.Item label="参数名称"><Input v-model:value="form.name" /></Form.Item>
-          <Form.Item label="关联源代码"><Select v-model:value="form.sourceIds" mode="multiple" :options="sources.map((item) => ({ label: `${item.name}（${item.kinds.map((kind) => kind.toUpperCase()).join('/')}）`, value: item.id }))" @change="(value: any) => selectSources(Array.isArray(value) ? value.map(String) : [])" /></Form.Item>
-          <Form.Item label="测试类型"><Select v-model:value="form.kinds" mode="multiple" :disabled="!availableKinds.length || Boolean(form.sourceIds.length)" :options="availableKinds.map((value) => ({ label: value.toUpperCase(), value }))" placeholder="请先选择源代码" /></Form.Item>
+          <Form.Item label="关联测试工具"><Select v-model:value="form.sourceIds" mode="multiple" :options="sources.map((item) => ({ label: `${item.name}（${item.kinds.map(kindLabel).join('/')}）`, value: item.id }))" @change="(value: any) => selectSources(Array.isArray(value) ? value.map(String) : [])" /></Form.Item>
+          <Form.Item label="测试类型"><Select v-model:value="form.kinds" mode="multiple" :disabled="!availableKinds.length || Boolean(form.sourceIds.length)" :options="availableKinds.map((value) => ({ label: kindLabel(value), value }))" placeholder="请先选择测试工具" /></Form.Item>
           <Form.Item label="关联结果模板">
             <Select v-model:value="form.resultTemplateIds" mode="multiple" :options="resultTemplates.filter((template) => activeKinds.some((kind) => template.kind === templateKind(kind))).map((template) => ({ label: `${template.name}（${template.format.toUpperCase()}）`, value: template.id }))" placeholder="自动匹配全部结果模板" />
           </Form.Item>
@@ -707,7 +720,7 @@ onMounted(load);
           <Form.Item v-if="showParameters && (isCpuParameter || isMemoryParameter || isGpuParameter)" label="硬件种类"><Select v-model:value="form.hardwareTypes" mode="multiple" :disabled="isGpuBurnSource && Boolean(form.gpuProfileId)" :options="formHardwareOptions" /></Form.Item>
         </div>
         <Card v-if="showParameters && isCpuParameter" class="mb-3" size="small" title="CPU 测试参数">
-          <div class="mb-3 text-xs text-gray-500">关联源码：{{ sourceNamesForKinds(['cpu', 'x86cpu', 'armcpu']) }}</div>
+          <div class="mb-3 text-xs text-gray-500">关联测试工具：{{ sourceNamesForKinds(['cpu', 'x86cpu', 'armcpu']) }}</div>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <Form.Item label="目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
             <Form.Item label="CPU worker（0=自动）"><InputNumber v-model:value="form.workers" :min="0" :max="1024" class="!w-full" /></Form.Item>
@@ -716,7 +729,7 @@ onMounted(load);
           </div>
         </Card>
         <Card v-if="showParameters && isMemoryParameter" class="mb-3" size="small" title="内存测试参数">
-          <div class="mb-3 text-xs text-gray-500">关联源码：{{ sourceNamesForKinds(['memory']) }}</div>
+          <div class="mb-3 text-xs text-gray-500">关联测试工具：{{ sourceNamesForKinds(['memory']) }}</div>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Form.Item label="目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
             <Form.Item label="内存大小（MB，0=按比例）"><InputNumber v-model:value="form.memMb" :min="0" :max="1048576" class="!w-full" /></Form.Item>
@@ -724,18 +737,18 @@ onMounted(load);
           </div>
         </Card>
         <Card v-if="showParameters && (isGpuParameter || isGpuBurnSource)" class="mb-3" size="small" title="GPU 测试参数">
-          <div class="mb-3 text-xs text-gray-500">关联源码：{{ sourceNamesForKinds(['gpu']) }}</div>
+          <div class="mb-3 text-xs text-gray-500">关联测试工具：{{ sourceNamesForKinds(['gpu', 'nvidia_gpu', 'ascend_gpu']) }}</div>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Form.Item label="GPU 目标占用（%）"><InputNumber v-model:value="form.percent" :min="1" :max="99" class="!w-full" /></Form.Item>
             <Form.Item label="测试时长（分钟）"><InputNumber v-model:value="form.durationMin" :min="1" :max="10080" class="!w-full" /></Form.Item>
             <Form.Item label="GPU 序号（0=全部）"><InputNumber v-model:value="form.gpuIndex" :min="0" :max="64" class="!w-full" /></Form.Item>
-            <Form.Item v-if="isGpuBurnSource" label="NVIDIA 驱动 / CUDA 组合">
-              <Select v-model:value="form.gpuProfileId" :options="gpuProfiles.map((profile) => ({ label: profile.name, value: profile.id }))" placeholder="请选择 NVIDIA 驱动 / CUDA 组合" @change="(value: any) => selectGpuProfile(String(value || ''))" />
+            <Form.Item v-if="isGpuParameter" label="GPU 驱动 / CANN 组合">
+              <Select v-model:value="form.gpuProfileId" :options="gpuProfiles.map((profile) => ({ label: profile.name, value: profile.id }))" placeholder="请选择 GPU 驱动 / CANN 组合" @change="(value: any) => selectGpuProfile(String(value || ''))" />
             </Form.Item>
           </div>
         </Card>
         <Card v-if="showParameters && isStorageParameter" class="mb-3" size="small" title="存储测试套件">
-          <div class="mb-3 text-xs text-gray-500">关联源码：{{ sourceNamesForKinds(['disk']) }}</div>
+          <div class="mb-3 text-xs text-gray-500">关联测试工具：{{ sourceNamesForKinds(['disk']) }}</div>
           <Form.Item label="测试项目">
             <Checkbox.Group v-model:value="form.diskOptions.as_ssd_tests" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Checkbox v-for="item in storageTestOptions" :key="item.value" :value="item.value">{{ item.label }}</Checkbox>

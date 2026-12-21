@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 
 from ... import ascend_catalog, ascend_runfile_catalog, catalog_update_jobs, config, domestic_gpu_packages, domestic_gpu_profiles, gpu_profiles, operation_logs, stress_button_scripts, stress_hosts, stress_result_templates, stress_sources, stress_tasks, stress_tools
@@ -179,7 +179,7 @@ class StressHostIn(BaseModel):
     arch: str = ""
     transport: str = "ssh"
     note: str = ""
-    kinds: list[str] = ["x86cpu", "memory", "gpu"]
+    kinds: list[str] = ["x86cpu", "memory", "nvidia_gpu"]
     duration_min: int = 10
     percent: int = 99
     workers: int = 0
@@ -261,6 +261,7 @@ class StressSourceIn(BaseModel):
     type: str
     location: str
     kinds: list[str] = []
+    filename: str = ""
 
 
 class SourceKindsIn(BaseModel):
@@ -493,7 +494,7 @@ def reset_button_script(action: str) -> dict[str, Any]:
 
 @router.post("/hosts/{host_id}/button-scripts/{action}")
 def run_host_button_script(host_id: str, action: str) -> dict[str, Any]:
-    if action not in {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia"}:
+    if action not in {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia", "install_ascend", "uninstall_ascend", "check_ascend"}:
         raise HTTPException(status_code=400, detail="不支持该按钮功能动作")
     try:
         return {"ok": True, "job_id": stress_button_scripts.manager.start(host_id, action)}
@@ -533,9 +534,9 @@ def delete_gpu_profile(profile_id: str) -> dict[str, Any]:
 
 
 @router.get("/gpu/official-versions")
-def list_official_gpu_versions(refresh: bool = False) -> dict[str, Any]:
+def list_official_gpu_versions(refresh: bool = False, arch: str = "") -> dict[str, Any]:
     try:
-        return gpu_profiles.official_versions(refresh)
+        return gpu_profiles.official_versions(refresh, arch)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"获取 NVIDIA 官方版本失败：{exc}") from exc
 
@@ -718,9 +719,57 @@ def clean_gpu_download(job_id: str) -> dict[str, Any]:
 @router.post("/sources")
 def create_source(body: StressSourceIn) -> dict[str, Any]:
     try:
+        if body.type == "url":
+            return {"ok": True, "source": stress_sources.import_url_source(body.name, body.location, body.kinds, body.filename)}
         return {"ok": True, "source": stress_sources.import_source(body.name, body.type, body.location, body.kinds)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sources/validate-url")
+def validate_source_url(body: dict[str, str]) -> dict[str, Any]:
+    try:
+        return {"ok": True, **stress_sources.validate_url(body.get("url") or "")}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sources/{source_id}/pause")
+def pause_source_download(source_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "source": stress_sources.pause_url_download(source_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sources/{source_id}/resume")
+def resume_source_download(source_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "source": stress_sources.resume_url_download(source_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sources/upload")
+async def upload_source(
+    name: str = Form(...),
+    type: str = Form(...),
+    kinds: str = Form(""),
+    relative_paths: str = Form(""),
+    files: list[UploadFile] = File(...),
+) -> dict[str, Any]:
+    try:
+        paths = json.loads(relative_paths or "[]")
+        uploaded = [
+            {"filename": file.filename or "", "file": file.file, "relative_path": paths[index] if index < len(paths) else file.filename}
+            for index, file in enumerate(files)
+        ]
+        selected_kinds = [item.strip() for item in kinds.split(",") if item.strip()]
+        return {"ok": True, "source": stress_sources.import_uploaded_source(name, type, uploaded, selected_kinds)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"测试工具上传失败：{exc}") from exc
 
 
 @router.put("/sources/{source_id}")
@@ -767,7 +816,7 @@ def start_host_task(host_id: str, body: HostStartIn | None = None) -> dict[str, 
         raise HTTPException(status_code=409, detail=detail)
     payload = {
         "mode": "remote", "host_id": host_id,
-        "kinds": host.get("kinds") or ["x86cpu", "memory", "gpu"],
+        "kinds": host.get("kinds") or ["x86cpu", "memory", "nvidia_gpu"],
         "duration_min": host.get("duration_min") or 10,
         "percent": host.get("percent") or 99,
         "workers": host.get("workers") or 0,
@@ -1126,7 +1175,7 @@ def uninstall_tool(tool_id: str, body: ToolHostIn) -> dict[str, Any]:
 def preview_runtime(body: RuntimeRunIn) -> dict[str, Any]:
     payload = body.model_dump()
     params = normalize_request(payload)
-    kinds = [kind for kind in payload.get("kinds", []) if kind in ("cpu", "x86cpu", "armcpu", "memory", "disk", "gpu")]
+    kinds = [kind for kind in payload.get("kinds", []) if kind in ("cpu", "x86cpu", "armcpu", "memory", "disk", "gpu", "nvidia_gpu", "ascend_gpu")]
     if not kinds:
         raise HTTPException(status_code=400, detail="请至少选择一种测试类型")
     tools = {"cuda_driver": payload.get("tool") in ("auto", "cuda-driver"), "gpu_burn": True, "stress_ng": True}

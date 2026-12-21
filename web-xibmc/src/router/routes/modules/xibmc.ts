@@ -53,6 +53,16 @@ const xibmcRoutes: RouteRecordRaw[] = [
   },
   {
     meta: {
+      icon: 'lucide:cpu',
+      order: 925,
+      title: 'GPU驱动管理',
+    },
+    name: 'XibmcGpuManagement',
+    path: '/xibmc/gpu',
+    component: () => import('#/views/xibmc/gpu/index.vue'),
+  },
+  {
+    meta: {
       icon: 'lucide:folder-sync',
       order: 934,
       title: $t('page.xibmc.tftp'),

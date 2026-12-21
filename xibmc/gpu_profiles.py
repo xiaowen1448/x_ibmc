@@ -37,14 +37,14 @@ PROFILES = [
     },
     {
         "id": "nvidia-580-cuda130",
-        "name": "NVIDIA 580.167.08 + CUDA 13.0",
-        "driver_version": "580.167.08",
+        "name": "NVIDIA 580.173.02 + CUDA 13.0",
+        "driver_version": "580.173.02",
         "cuda_version": "13.0",
         "minimum_driver": "580.65.06",
         "arch": "x86_64",
-        "driver_url": "https://download.nvidia.com/XFree86/Linux-x86_64/580.167.08/NVIDIA-Linux-x86_64-580.167.08.run",
+        "driver_url": "https://download.nvidia.com/XFree86/Linux-x86_64/580.173.02/NVIDIA-Linux-x86_64-580.173.02.run",
         "cuda_url": "https://developer.download.nvidia.com/compute/cuda/13.0.2/local_installers/cuda_13.0.2_580.95.05_linux.run",
-        "reference": "gpu-install-linux/packages/nvidia/NVIDIA-Linux-x86_64-580.167.08.run",
+        "reference": "gpu-install-linux/packages/nvidia/NVIDIA-Linux-x86_64-580.173.02.run",
         "tested": ["NVIDIA 580 驱动包（CUDA 13.0 组合待目标机验证）"],
         "systems": ["ubuntu2204", "ubuntu2404", "generic"],
         "gpu_models": ["NVIDIA RTX 40 系列", "NVIDIA L40", "NVIDIA H20-3e", "NVIDIA H100", "NVIDIA H200", "NVIDIA B200", "NVIDIA GB200"],
@@ -65,6 +65,9 @@ PROFILES = [
     },
 ]
 
+for _profile in PROFILES:
+    _profile["vendor"] = "nvidia"
+
 COMMON_PROFILE_SPECS = [
     ("520.61.05", "11.8", "11.8.0", "x86_64", ["NVIDIA T4", "NVIDIA V100", "NVIDIA A100", "NVIDIA A800"]),
     ("525.60.13", "12.0", "12.0.0", "x86_64", ["NVIDIA A100", "NVIDIA A800", "NVIDIA V100"]),
@@ -76,16 +79,17 @@ COMMON_PROFILE_SPECS = [
     ("580.178.04", "13.0", "13.0.2", "x86_64", ["NVIDIA L40", "NVIDIA H20-3e", "NVIDIA H100", "NVIDIA H200", "NVIDIA RTX 40 系列"]),
     ("550.54.15", "12.4", "12.4.1", "aarch64", ["NVIDIA Grace H100", "NVIDIA Grace H200", "NVIDIA GB200"]),
     ("570.148.08", "12.8", "12.8.2", "aarch64", ["NVIDIA Grace H100", "NVIDIA Grace H200", "NVIDIA GB200"]),
-    ("580.167.08", "13.0", "13.0.2", "aarch64", ["NVIDIA Grace H100", "NVIDIA Grace H200", "NVIDIA GB200", "NVIDIA B200"]),
+    ("580.173.02", "13.0", "13.0.3", "aarch64", ["NVIDIA Grace H100", "NVIDIA Grace H200", "NVIDIA GB200", "NVIDIA B200"]),
 ]
 
 for driver_version, cuda_version, cuda_full, arch, gpu_models in COMMON_PROFILE_SPECS:
     driver_platform = "Linux-x86_64" if arch == "x86_64" else "Linux-aarch64"
     cuda_suffix = "linux" if arch == "x86_64" else "linux_sbsa"
-    cuda_package_driver = "580.95.05" if driver_version == "580.178.04" else driver_version
+    cuda_package_driver = "580.95.05" if driver_version == "580.178.04" else "580.126.20" if driver_version == "580.173.02" else driver_version
     PROFILES.append({
         "id": f"nvidia-{driver_version.split('.')[0]}-cuda{cuda_version.replace('.', '')}-{arch}",
         "name": f"NVIDIA {driver_version} + CUDA {cuda_version} ({arch})",
+        "vendor": "nvidia",
         "driver_version": driver_version,
         "cuda_version": cuda_version,
         "minimum_driver": driver_version,
@@ -103,6 +107,10 @@ SYSTEMS = [
     {"id": "ubuntu2404", "label": "Ubuntu 24.04", "arch": "x86_64", "repository": "ubuntu2404"},
     {"id": "kylin-v10", "label": "Kylin V10 SP3", "arch": "x86_64", "repository": "rhel9"},
     {"id": "rhel9", "label": "RHEL / Rocky / AlmaLinux 9", "arch": "x86_64", "repository": "rhel9"},
+    {"id": "openeuler2203", "label": "openEuler 22.03 LTS", "arch": "x86_64", "repository": "openeuler2203"},
+    {"id": "openeuler2203sp3", "label": "openEuler 22.03 LTS SP3", "arch": "x86_64", "repository": "openeuler2203"},
+    {"id": "openeuler2203sp4", "label": "openEuler 22.03 LTS SP4", "arch": "x86_64", "repository": "openeuler2203"},
+    {"id": "openeuler2403", "label": "openEuler 24.03 LTS", "arch": "x86_64", "repository": "openeuler2403"},
     {"id": "generic", "label": "通用 Linux x86_64", "arch": "x86_64", "repository": "generic"},
 ]
 
@@ -127,6 +135,7 @@ CUDA_MINIMUM_DRIVERS = {
 LOCAL_SYSTEM_CATEGORIES = [
     {"id": "rhel", "label": "RHEL", "versions": [{"id": "rhel7", "label": "7", "available": True}]},
     {"id": "openeuler", "label": "openEuler", "versions": [
+        {"id": "openeuler2203", "label": "22.03 LTS", "available": True},
         {"id": "openeuler2203sp3", "label": "22.03 SP3", "available": True},
         {"id": "openeuler2203sp4", "label": "22.03 SP4", "available": True},
         {"id": "openeuler2403", "label": "24.03 LTS", "available": True},
@@ -196,6 +205,7 @@ def get_profile(profile_id: str) -> dict[str, Any]:
 def save_profile(payload: dict[str, Any]) -> dict[str, Any]:
     required = ("name", "driver_version", "cuda_version", "minimum_driver", "arch", "driver_url", "cuda_url")
     profile = {key: str(payload.get(key) or "").strip() for key in required}
+    profile["vendor"] = "nvidia"
     if not all(profile.values()):
         raise ValueError("请完整填写驱动、CUDA、最低驱动、架构和下载地址")
     if profile["arch"] not in ("x86_64", "aarch64"):
@@ -238,6 +248,7 @@ def update_profile(profile_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     merged = {**current, **payload}
     required = ("name", "driver_version", "cuda_version", "minimum_driver", "arch", "driver_url", "cuda_url")
     profile = {key: str(merged.get(key) or "").strip() for key in required}
+    profile["vendor"] = "nvidia"
     if not all(profile.values()):
         raise ValueError("请完整填写驱动、CUDA、最低驱动、架构和下载地址")
     if profile["arch"] not in ("x86_64", "aarch64"):
@@ -395,9 +406,29 @@ def _validate_system_repositories(systems: list[dict[str, Any]]) -> list[dict[st
     return systems
 
 
-def official_versions(refresh: bool = False) -> dict[str, Any]:
+def _url_available(url: str) -> bool:
+    try:
+        request = Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+        with urlopen(request, timeout=15) as response:
+            return response.status < 400
+    except Exception:
+        return False
+
+
+def _cuda_runfile_url(cuda_version: str, arch: str) -> str:
+    catalog = _setting("official_cache", {})
+    archive = (catalog.get("cuda_archives") or {}).get(cuda_version)
+    if not archive:
+        return ""
+    html = _fetch_text(archive)
+    pattern = r'https://developer\.download\.nvidia\.com/compute/cuda/[^"\'<> ]+_linux_sbsa\.run' if arch == "aarch64" else r'https://developer\.download\.nvidia\.com/compute/cuda/[^"\'<> ]+_linux\.run'
+    match = re.search(pattern, html)
+    return match.group(0) if match else ""
+
+
+def official_versions(refresh: bool = False, arch: str = "") -> dict[str, Any]:
     cache = _setting("official_cache", {})
-    if cache and cache.get("systems") and not refresh:
+    if cache and cache.get("systems") and not refresh and not arch:
         return cache
     driver_html = _fetch_text("https://download.nvidia.com/XFree86/Linux-x86_64/")
     drivers = sorted(set(re.findall(r"href=['\"](\d+\.\d+\.\d+)/['\"]", driver_html)), key=lambda value: tuple(map(int, value.split("."))), reverse=True)
@@ -430,10 +461,24 @@ def official_versions(refresh: bool = False) -> dict[str, Any]:
         },
         "updated_at": time.time(),
     }
+    full_result = json.loads(json.dumps(result))
+    if arch in ("x86_64", "aarch64"):
+        driver_platform = "Linux-aarch64" if arch == "aarch64" else "Linux-x86_64"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
+            driver_available = list(executor.map(
+                lambda version: _url_available(f"https://download.nvidia.com/XFree86/{driver_platform}/{version}/NVIDIA-{driver_platform}-{version}.run"),
+                result["driver_versions"],
+            ))
+            cuda_available = list(executor.map(
+                lambda version: _url_available(_cuda_runfile_url(version, arch)),
+                result["cuda_versions"],
+            ))
+        result["driver_versions"] = [version for version, available in zip(result["driver_versions"], driver_available) if available]
+        result["cuda_versions"] = [version for version, available in zip(result["cuda_versions"], cuda_available) if available]
     catalog_path = catalog_paths.writable_catalog_dir() / "nvidia" / "nvidia_official_catalog.json"
     catalog_path.parent.mkdir(parents=True, exist_ok=True)
-    catalog_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    _save_setting("official_cache", result)
+    catalog_path.write_text(json.dumps(full_result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _save_setting("official_cache", full_result)
     return result
 
 
@@ -453,6 +498,13 @@ def resolve_official_urls(driver_version: str, cuda_version: str, arch: str = "x
     if not archive:
         raise ValueError("该 CUDA 版本不在 NVIDIA 官方归档中")
     html = _fetch_text(archive)
+    if arch == "aarch64":
+        sbsa_match = re.search(r'https://developer\.download\.nvidia\.com/compute/cuda/[^"\'<> ]+_linux_sbsa\.run', html)
+        if sbsa_match:
+            return {
+                "driver_url": f"https://download.nvidia.com/XFree86/Linux-aarch64/{driver_version}/NVIDIA-Linux-aarch64-{driver_version}.run",
+                "cuda_url": sbsa_match.group(0),
+            }
     match = re.search(r'https://developer\.download\.nvidia\.com/compute/cuda/[^"\'<> ]+_linux\.run', html)
     if not match:
         raise ValueError("官方页面未找到 Linux .run 安装包，请手动指定下载地址")
@@ -617,6 +669,8 @@ def detect_host_gpu(host_id: str) -> dict[str, Any]:
             ("NVIDIA 驱动", "nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", True),
             ("CUDA Toolkit", "command -v nvcc || test -x /usr/local/cuda/bin/nvcc", True),
             ("CUDA 运行库", "find /usr/local -path '*/lib64/libcuda.so.1' -print -quit 2>/dev/null", False),
+            ("Ascend 驱动 / 固件", "command -v npu-smi && npu-smi info", False),
+            ("Ascend CANN", "command -v ccec || test -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec", False),
         ]
         checks = []
         for name, command, required in commands:
@@ -627,7 +681,10 @@ def detect_host_gpu(host_id: str) -> dict[str, Any]:
                 if version.stdout.strip():
                     detail = version.stdout.strip().splitlines()[-1]
             checks.append({"name": name, "ok": result.exit_code == 0, "required": required, "detail": detail or ("已检测" if result.exit_code == 0 else "未检测到")})
-        available = all(item["ok"] for item in checks if item["required"])
+        ascend_detected = any((item["name"] or "").startswith("Ascend") and item["ok"] for item in checks)
+        available = all(item["ok"] for item in checks if item["required"]) if not ascend_detected else all(
+            item["ok"] for item in checks if (item["name"] or "").startswith("Ascend")
+        )
         tools = dict(host.get("tools") or {})
         tools["gpu_environment"] = {
             "available": available,
@@ -831,6 +888,90 @@ class GpuJobManager:
         stress_hosts.update_task_status(host_id, "安装工具中")
         threading.Thread(target=self._uninstall, args=(job,), daemon=True).start()
         return job["id"]
+
+    def start_ascend(self, host_id: str, profile_id: str, components: list[str]) -> str:
+        from . import domestic_gpu_profiles
+
+        host = stress_hosts.get_host(host_id)
+        if not host:
+            raise ValueError("测试主机不存在")
+        if host.get("transport") != "ssh" or host.get("system_type") == "windows":
+            raise ValueError("昇腾安装仅支持 Linux SSH 测试主机")
+        components = components or ["firmware", "driver", "cann"]
+        if any(component not in ("firmware", "driver", "cann") for component in components):
+            raise ValueError("昇腾安装组件不正确")
+        if any(item.get("host_id") == host_id and item.get("status") == "running" for item in self.list()):
+            raise ValueError("该主机已有 GPU 任务正在运行")
+        profile = domestic_gpu_profiles.get_profile(profile_id)
+        job = self._new_job("install", host_id=host_id, profile=profile, components=components, vendor="ascend")
+        job["steps"] = [
+            {"key": "connect", "title": "连接昇腾主机", "status": "pending"},
+            {"key": "firmware", "title": "安装昇腾固件", "status": "pending"},
+            {"key": "driver", "title": "安装昇腾驱动", "status": "pending"},
+            {"key": "cann", "title": "安装昇腾 CANN Toolkit 与算子包", "status": "pending"},
+            {"key": "verify", "title": "验证昇腾环境", "status": "pending"},
+        ]
+        self._persist(job)
+        stress_hosts.update_task_status(host_id, "安装工具中")
+        threading.Thread(target=self._run_ascend_script, args=(job, "install_ascend"), daemon=True).start()
+        return job["id"]
+
+    def start_uninstall_ascend(self, host_id: str, components: list[str]) -> str:
+        host = stress_hosts.get_host(host_id)
+        if not host:
+            raise ValueError("测试主机不存在")
+        components = components or ["firmware", "driver", "cann"]
+        if any(component not in ("firmware", "driver", "cann") for component in components):
+            raise ValueError("昇腾卸载组件不正确")
+        if any(item.get("host_id") == host_id and item.get("status") == "running" for item in self.list()):
+            raise ValueError("该主机已有 GPU 任务正在运行")
+        job = self._new_job("uninstall", host_id=host_id, components=components, vendor="ascend")
+        job["steps"] = [
+            {"key": "connect", "title": "连接昇腾主机", "status": "pending"},
+            {"key": "firmware", "title": "卸载昇腾固件", "status": "pending"},
+            {"key": "driver", "title": "卸载昇腾驱动", "status": "pending"},
+            {"key": "cann", "title": "卸载昇腾 CANN", "status": "pending"},
+            {"key": "verify", "title": "验证昇腾环境", "status": "pending"},
+        ]
+        self._persist(job)
+        stress_hosts.update_task_status(host_id, "安装工具中")
+        threading.Thread(target=self._run_ascend_script, args=(job, "uninstall_ascend"), daemon=True).start()
+        return job["id"]
+
+    def _run_ascend_script(self, job: dict[str, Any], action: str) -> None:
+        from . import stress_button_scripts
+
+        host = stress_hosts.get_host(job["host_id"])
+        try:
+            self.step(job, "connect", "running")
+            self.log(job, f"开始执行{action}", 10)
+            for key in ("firmware", "driver", "cann"):
+                if key in job.get("components", []):
+                    self.step(job, key, "running")
+            result = stress_button_scripts.execute(action, host, {
+                "ascend_profile_id": (job.get("profile") or {}).get("id", ""),
+                "components": ",".join(job.get("components") or []),
+            })
+            self.log(job, result.get("output") or "昇腾脚本执行完成", 90)
+            if not result.get("ok"):
+                raise RuntimeError(f"昇腾脚本执行失败（退出码 {result.get('exit_code')}）")
+            for key in ("firmware", "driver", "cann"):
+                if key in job.get("components", []):
+                    self.step(job, key, "done")
+            self.step(job, "connect", "done")
+            self.step(job, "verify", "done")
+            job.update(status="done", progress=100, finished_at=time.time())
+            tools = dict(host.get("tools") or {})
+            installed = action == "install_ascend"
+            for component in job.get("components") or []:
+                tools[f"ascend_{component}"] = installed
+            stress_hosts.update_status(job["host_id"], "connected", "昇腾脚本执行完成", tools)
+            stress_hosts.update_task_status(job["host_id"], "已就绪")
+        except Exception as exc:
+            job.update(status="failed", error=str(exc), finished_at=time.time())
+            self.log(job, str(exc))
+            stress_hosts.update_task_status(job["host_id"], "安装失败")
+        self._persist(job)
 
     def download(self, profile_id: str, component: str, system_version: str = "generic") -> str:
         if component not in ("driver", "cuda"):

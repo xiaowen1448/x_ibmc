@@ -92,6 +92,7 @@ def get_profile(profile_id: str) -> dict[str, Any]:
 def _validate(payload: dict[str, Any], current: dict[str, Any] | None = None) -> dict[str, Any]:
     merged = {**(current or {}), **payload}
     profile = {key: str(merged.get(key) or "").strip() for key in ("name", "arch", "driver_version", "cann_version")}
+    profile["vendor"] = "ascend"
     if not all(profile.values()):
         raise ValueError("请完整填写名称、架构、驱动版本和 CANN 版本")
     if profile["arch"] not in ("x86_64", "aarch64"):

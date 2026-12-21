@@ -30,14 +30,25 @@ export interface OsConfigRecord {
     profile_name: string;
     driver_version: string;
     cuda_version: string;
+    cann_version?: string;
+    nvidia_driver_version?: string;
+    nvidia_cuda_version?: string;
+    ascend_driver_version?: string;
+    ascend_cann_version?: string;
+    ascend_firmware_version?: string;
     driver_installed: boolean;
     cuda_installed: boolean;
+    firmware_installed?: boolean;
+    firmware_version?: string;
+    ascend_driver_installed?: boolean;
+    ascend_cann_installed?: boolean;
+    vendor?: string;
     checked_at: number;
     stress_host_id: string;
     last_job_id?: string;
     environment_error?: string;
     profile_mismatch?: boolean;
-    profiles?: { id: string; name: string; driver_version: string; cuda_version: string; gpu_models: string[]; systems: string[]; arch: string }[];
+    profiles?: { id: string; name: string; driver_version: string; cuda_version?: string; cann_version?: string; vendor?: string; gpu_models: string[]; systems: string[]; arch: string }[];
   };
   json_path?: string;
   saved_at?: number;
@@ -151,16 +162,16 @@ export async function detectOsConfigGpuApi(recordId: string): Promise<{ ok: bool
   return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/detect`, undefined, { timeout: 120_000 });
 }
 
-export async function installOsConfigGpuApi(recordId: string, profileId: string, components: ('driver' | 'cuda')[] = ['driver', 'cuda']): Promise<{ ok: boolean; job_id: string; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
-  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/install`, { profile_id: profileId, components }, { timeout: 120_000 });
+export async function installOsConfigGpuApi(recordId: string, profileId: string, components: ('driver' | 'cuda' | 'firmware' | 'cann')[] = ['driver', 'cuda'], vendor = ''): Promise<{ ok: boolean; job_id: string; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
+  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/install`, { profile_id: profileId, components, vendor }, { timeout: 120_000 });
 }
 
 export async function selectOsConfigGpuProfileApi(recordId: string, profileId: string): Promise<{ ok: boolean; record: OsConfigRecord; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
   return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/profile`, { profile_id: profileId }, { timeout: 60_000 });
 }
 
-export async function uninstallOsConfigGpuApi(recordId: string, components: ('driver' | 'cuda')[] = ['driver', 'cuda']): Promise<{ ok: boolean; job_id: string; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
-  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/uninstall`, { components }, { timeout: 120_000 });
+export async function uninstallOsConfigGpuApi(recordId: string, components: ('driver' | 'cuda' | 'firmware' | 'cann')[] = ['driver', 'cuda'], vendor = ''): Promise<{ ok: boolean; job_id: string; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
+  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/uninstall`, { components, vendor }, { timeout: 120_000 });
 }
 
 export async function listOsConfigTemplatesApi(): Promise<{ templates: OsConfigTemplate[] }> {

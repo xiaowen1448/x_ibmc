@@ -127,7 +127,7 @@ def detect_gpu(record_id: str) -> dict[str, Any]:
 def install_gpu(record_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
         body = body or {}
-        return os_config.install_gpu(record_id, str(body.get("profile_id") or ""), body.get("components"))
+        return os_config.install_gpu(record_id, str(body.get("profile_id") or ""), body.get("components"), body.get("vendor") or "")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -147,7 +147,7 @@ def select_gpu_profile(record_id: str, body: dict[str, str]) -> dict[str, Any]:
 @router.post("/records/{record_id}/gpu/uninstall")
 def uninstall_gpu(record_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
-        return os_config.uninstall_gpu(record_id, (body or {}).get("components"))
+        return os_config.uninstall_gpu(record_id, (body or {}).get("components"), (body or {}).get("vendor") or "")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

@@ -47,7 +47,7 @@ def save_task(payload: dict[str, Any], task_id: str = "") -> dict[str, Any]:
     kinds = payload.get("kinds") or []
     if isinstance(kinds, str):
         kinds = [kinds]
-    kinds = [kind for kind in kinds if kind in ("cpu", "memory", "gpu")]
+    kinds = [kind for kind in kinds if kind in ("cpu", "memory", "gpu", "nvidia_gpu", "ascend_gpu")]
     if not kinds:
         raise ValueError("请至少选择一种测试类型")
     with _LOCK:

@@ -9,6 +9,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from . import operation_logs, storage, stress_hosts
 
@@ -275,6 +276,129 @@ ldconfig || true
 log "NVIDIA driver and CUDA removed; reboot may be required"
 """
 
+INSTALL_ASCEND_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-ascend] %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+
+FIRMWARE_URL={firmware_url}
+DRIVER_URL={driver_url}
+CANN_URL={cann_url}
+FIRMWARE_LOCAL={firmware_local_path}
+DRIVER_LOCAL={driver_local_path}
+CANN_LOCAL={cann_local_path}
+COMPONENTS={components}
+
+install_packages() {
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y "$@"
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y "$@"
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y "$@"
+  else
+    log "no supported package manager"
+    exit 2
+  fi
+}
+
+install_packages curl wget tar gzip bash
+mkdir -p /tmp/xibmc-ascend
+fetch_run() {
+  local url="$1" local_path="$2" target="$3"
+  if [ -n "$local_path" ] && [ -f "$local_path" ]; then
+    cp "$local_path" "$target"
+  else
+    [ -n "$url" ] || { log "missing runfile url"; return 1; }
+    curl -fL --retry 3 "$url" -o "$target"
+  fi
+  chmod +x "$target"
+}
+
+case ",$COMPONENTS," in
+  *,firmware,*)
+    log "installing Ascend firmware"
+    fetch_run "$FIRMWARE_URL" "$FIRMWARE_LOCAL" /tmp/xibmc-ascend/firmware.run
+    /tmp/xibmc-ascend/firmware.run --full
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*)
+    log "installing Ascend driver"
+    fetch_run "$DRIVER_URL" "$DRIVER_LOCAL" /tmp/xibmc-ascend/driver.run
+    /tmp/xibmc-ascend/driver.run --full
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,cann,*)
+    log "installing Ascend CANN Toolkit and operators"
+    fetch_run "$CANN_URL" "$CANN_LOCAL" /tmp/xibmc-ascend/cann.run
+    /tmp/xibmc-ascend/cann.run --install
+    ;;
+esac
+
+cat >/etc/profile.d/xibmc-ascend.sh <<'EOF'
+export PATH=/usr/local/Ascend/ascend-toolkit/latest/bin:/usr/local/Ascend/cann/latest/bin${PATH:+:$PATH}
+export LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64:/usr/local/Ascend/cann/latest/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+EOF
+chmod 0644 /etc/profile.d/xibmc-ascend.sh
+ldconfig || true
+rm -rf /tmp/xibmc-ascend
+
+case ",$COMPONENTS," in
+  *,driver,*) command -v npu-smi >/dev/null 2>&1 || { log "npu-smi is missing"; exit 3; } ;;
+esac
+case ",$COMPONENTS," in
+  *,cann,*) { command -v ccec >/dev/null 2>&1 || [ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ]; } || { log "CANN compiler is missing"; exit 4; } ;;
+esac
+log "Ascend components installed: $COMPONENTS"
+"""
+
+UNINSTALL_ASCEND_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-ascend] %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+COMPONENTS={components}
+
+case ",$COMPONENTS," in
+  *,cann,*)
+    for uninstaller in /usr/local/Ascend/ascend-toolkit/latest/bin/ascend-toolkit-uninstall /usr/local/Ascend/cann/latest/bin/ascend-toolkit-uninstall; do
+      [ -x "$uninstaller" ] && "$uninstaller" --silent || true
+    done
+    rm -rf /usr/local/Ascend/ascend-toolkit /usr/local/Ascend/cann
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*)
+    [ -x /usr/local/Ascend/driver/uninstall.sh ] && /usr/local/Ascend/driver/uninstall.sh --silent || true
+    rm -rf /usr/local/Ascend/driver
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,firmware,*)
+    for uninstaller in /usr/local/Ascend/firmware/uninstall.sh /usr/local/Ascend/npu-firmware/uninstall.sh; do
+      [ -x "$uninstaller" ] && "$uninstaller" --silent || true
+    done
+    rm -rf /usr/local/Ascend/firmware /usr/local/Ascend/npu-firmware
+    ;;
+esac
+rm -f /etc/profile.d/xibmc-ascend.sh
+ldconfig || true
+log "Ascend components removed: $COMPONENTS"
+"""
+
+CHECK_ASCEND_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-ascend-check] %s\n' "$*"; }
+command -v npu-smi >/dev/null 2>&1 || { log "npu-smi missing"; exit 1; }
+npu-smi info
+if command -v ccec >/dev/null 2>&1 || [ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ]; then
+  log "CANN toolkit available"
+else
+  log "CANN toolkit missing"
+  exit 2
+fi
+"""
+
 LEGACY_SCRIPTS = {
     "install": "set -euo pipefail\n# 示例：验证工具已由自定义脚本安装\ncommand -v {tool}\n",
     "uninstall": "set -euo pipefail\n# 示例：删除已安装路径\nrm -f {paths}\n",
@@ -351,9 +475,30 @@ ACTIONS = {
         "placeholders": "{host} {port} {username}",
         "default_script": UNINSTALL_NVIDIA_SCRIPT,
     },
+    "install_ascend": {
+        "label": "一键安装昇腾驱动 / 固件 / CANN", "target": "远端 Linux 昇腾测试主机",
+        "mode": "自动安装昇腾固件、驱动和 CANN",
+        "description": "按固件、驱动、CANN 顺序安装，可上传本地 Runfile 或从官方地址下载。",
+        "placeholders": "{host} {port} {username} {ascend_profile_id} {driver_version} {cann_version} {firmware_url} {driver_url} {cann_url} {firmware_local_path} {driver_local_path} {cann_local_path} {components}",
+        "default_script": INSTALL_ASCEND_SCRIPT,
+    },
+    "uninstall_ascend": {
+        "label": "一键卸载昇腾驱动 / 固件 / CANN", "target": "远端 Linux 昇腾测试主机",
+        "mode": "卸载昇腾组件",
+        "description": "调用昇腾官方卸载器并清理安装目录和环境变量。",
+        "placeholders": "{host} {port} {username} {components}",
+        "default_script": UNINSTALL_ASCEND_SCRIPT,
+    },
+    "check_ascend": {
+        "label": "检测昇腾驱动 / 固件 / CANN", "target": "远端 Linux 昇腾测试主机",
+        "mode": "检测昇腾环境",
+        "description": "检测 npu-smi 和 CANN 编译器是否可用。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": CHECK_ASCEND_SCRIPT,
+    },
 }
 
-_DEFAULT_ENABLED_ACTIONS = {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia"}
+_DEFAULT_ENABLED_ACTIONS = {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia", "install_ascend", "uninstall_ascend", "check_ascend"}
 
 
 def _load() -> dict[str, Any]:
@@ -388,6 +533,7 @@ def definition_timeout(action: str) -> int:
         "install": 3600, "uninstall": 600, "check": 120, "stop_install": 120, "start": 120, "stop": 120,
         "install_gpu_burn": 1800, "uninstall_gpu_burn": 300,
         "install_nvidia": 7200, "uninstall_nvidia": 1800,
+        "install_ascend": 7200, "uninstall_ascend": 1800, "check_ascend": 120,
     }[action]
 
 
@@ -451,6 +597,12 @@ def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> di
         "cuda_url": "",
         "driver_local_path": "",
         "cuda_local_path": "",
+        "ascend_profile_id": "",
+        "firmware_url": "",
+        "firmware_local_path": "",
+        "driver_local_path": "",
+        "cann_local_path": "",
+        "components": "driver,firmware,cann",
     }
     if not values["gpu_profile_id"] and host.get("tool"):
         tool = stress_tools.get_tool(host.get("tool") or "") or {}
@@ -465,6 +617,22 @@ def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> di
             "cuda_version": profile.get("cuda_version") or "",
             "driver_url": profile.get("driver_url") or "",
             "cuda_url": profile.get("cuda_url") or "",
+        })
+    ascend_profile_id = str(extra.get("ascend_profile_id") or host.get("ascend_profile_id") or "") if extra else str(host.get("ascend_profile_id") or "")
+    if ascend_profile_id:
+        from . import domestic_gpu_profiles
+
+        try:
+            ascend_profile = domestic_gpu_profiles.get_profile(ascend_profile_id)
+        except ValueError:
+            ascend_profile = {}
+        values.update({
+            "ascend_profile_id": ascend_profile_id,
+            "firmware_url": ascend_profile.get("firmware_url") or "",
+            "driver_url": ascend_profile.get("driver_url") or "",
+            "cann_url": ascend_profile.get("cann_url") or "",
+            "driver_version": ascend_profile.get("driver_version") or "",
+            "cann_version": ascend_profile.get("cann_version") or "",
         })
     values.update(extra or {})
     if source_id:
@@ -502,6 +670,26 @@ def _upload_local_gpu_packages(transport: Any, host: dict[str, Any], extra: dict
     return uploaded
 
 
+def _upload_local_ascend_packages(transport: Any, host: dict[str, Any], extra: dict[str, Any]) -> dict[str, str]:
+    from . import gpu_profiles
+
+    values = context_for(host, extra)
+    packages = gpu_profiles.list_packages()
+    remote_root = f"/tmp/xibmc-ascend-button-{uuid.uuid4().hex[:8]}"
+    transport.run(f"mkdir -p {shlex.quote(remote_root)}", timeout=30)
+    uploaded: dict[str, str] = {}
+    for component, kind in (("firmware", "ascend_firmware"), ("driver", "ascend_driver"), ("cann", "ascend_cann")):
+        url = values.get(f"{component}_url") or ""
+        filename = Path(urlparse(url).path).name if url else ""
+        package = next((item for item in packages if item.get("kind") == kind and item.get("name") == filename and item.get("valid")), None)
+        if not package:
+            continue
+        remote = f"{remote_root}/{Path(package['path']).name}"
+        transport.put_file(remote, package["path"])
+        uploaded[f"{component}_local_path"] = remote
+    return uploaded
+
+
 def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = None) -> dict[str, Any]:
     from .logpull.transports import SshTransport
 
@@ -518,6 +706,9 @@ def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = No
         script_extra = dict(extra or {})
         if action == "install_nvidia":
             script_extra.update(_upload_local_gpu_packages(transport, host, script_extra))
+        if action == "install_ascend":
+            script_extra.update(_upload_local_ascend_packages(transport, host, script_extra))
+            script_extra.setdefault("components", "driver,firmware,cann")
         script, timeout = render_script(action, host, script_extra)
         remote = f"/tmp/xibmc-button-{action}-{uuid.uuid4().hex[:8]}.sh"
         transport.put_text(remote, script)
@@ -629,6 +820,14 @@ class ButtonInstallManager:
             elif action == "uninstall_nvidia":
                 tools["cuda_driver"] = False
                 tools["cuda_toolkit"] = False
+            elif action == "install_ascend":
+                tools["ascend_driver"] = True
+                tools["ascend_firmware"] = True
+                tools["ascend_cann"] = True
+            elif action == "uninstall_ascend":
+                tools["ascend_driver"] = False
+                tools["ascend_firmware"] = False
+                tools["ascend_cann"] = False
             stress_hosts.update_status(job["host_id"], "connected", "按钮功能安装脚本执行完成", tools)
             stress_hosts.update_task_status(job["host_id"], "已就绪")
         except Exception as exc:

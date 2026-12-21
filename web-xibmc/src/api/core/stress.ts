@@ -5,9 +5,10 @@ import { downloadFile } from '#/api/download';
 
 export type StressOs = 'windows' | 'linux';
 export type StressMode = 'local' | 'remote';
-export type StressKind = 'cpu' | 'x86cpu' | 'armcpu' | 'memory' | 'disk' | 'gpu';
+export type StressKind = 'cpu' | 'x86cpu' | 'armcpu' | 'memory' | 'disk' | 'gpu' | 'nvidia_gpu' | 'ascend_gpu';
 
 export interface DomesticGpuProfile {
+  vendor?: string;
   id: string;
   name: string;
   gpu_models: string[];
@@ -259,6 +260,8 @@ export interface StressHost {
   result_template_ids?: string[];
   gpu_install_enabled?: boolean;
   gpu_profile_id?: string;
+  ascend_profile_id?: string;
+  gpu_vendor?: string;
 }
 
 export type StressHostPayload = Partial<StressHost> & { password?: string };
@@ -380,8 +383,15 @@ export interface StressTool {
 export interface StressSource {
   id: string;
   name: string;
-  type: 'local' | 'archive' | 'url' | 'git';
+  type: 'files' | 'folder' | 'archive' | 'url' | 'git' | 'local';
   location: string;
+  artifact_type?: 'source' | 'binary' | 'archive';
+  architectures?: string[];
+  status?: 'pending' | 'downloading' | 'pausing' | 'paused' | 'success' | 'error';
+  progress?: number;
+  filename?: string;
+  error?: string;
+  available?: boolean;
   file_count: number;
   size_bytes: number;
   kinds: StressKind[];
@@ -566,7 +576,7 @@ export async function resetButtonScriptApi(action: string): Promise<any> {
   return requestClient.post(`/stress/button-scripts/${encodeURIComponent(action)}/reset`);
 }
 
-export async function runHostButtonScriptApi(hostId: string, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia'): Promise<{ ok: boolean; job_id: string }> {
+export async function runHostButtonScriptApi(hostId: string, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend'): Promise<{ ok: boolean; job_id: string }> {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/button-scripts/${encodeURIComponent(action)}`, undefined, { timeout: 120_000 });
 }
 
@@ -587,6 +597,7 @@ export async function listStressSourcesApi(): Promise<{ sources: StressSource[] 
 }
 
 export interface GpuProfile {
+  vendor?: string;
   id: string;
   name: string;
   driver_version: string;
@@ -653,8 +664,8 @@ export async function deleteGpuProfileApi(profileId: string): Promise<any> {
   return requestClient.delete(`/stress/gpu/profiles/${encodeURIComponent(profileId)}`);
 }
 
-export async function listOfficialGpuVersionsApi(refresh = false): Promise<{ driver_versions: string[]; cuda_versions: string[]; cuda_archives: Record<string, string>; systems: { id: string; label: string; versions: { id: string; label: string; available?: boolean }[] }[]; updated_at: number; compatibility_summary?: { compatible: boolean; message: string } }> {
-  return requestClient.get('/stress/gpu/official-versions', { params: { refresh }, timeout: 60_000 });
+export async function listOfficialGpuVersionsApi(refresh = false, arch = ''): Promise<{ driver_versions: string[]; cuda_versions: string[]; cuda_archives: Record<string, string>; systems: { id: string; label: string; versions: { id: string; label: string; available?: boolean }[] }[]; updated_at: number; compatibility_summary?: { compatible: boolean; message: string } }> {
+  return requestClient.get('/stress/gpu/official-versions', { params: { refresh, arch }, timeout: 120_000 });
 }
 
 export async function startOfficialGpuUpdateApi(): Promise<{ ok: boolean; job: CatalogUpdateJob }> {
@@ -753,8 +764,30 @@ export async function listGpuJobsApi(hostId = ''): Promise<{ jobs: GpuJob[] }> {
   return requestClient.get('/stress/gpu/jobs', { params: { host_id: hostId } });
 }
 
-export async function importStressSourceApi(data: { name: string; type: string; location: string; kinds?: StressKind[] }): Promise<any> {
+export async function importStressSourceApi(data: { name: string; type: string; location: string; kinds?: StressKind[]; filename?: string }): Promise<any> {
   return requestClient.post('/stress/sources', data);
+}
+
+export async function uploadStressSourceApi(data: { name: string; type: string; kinds: StressKind[] }, files: File[], relativePaths: string[] = []): Promise<any> {
+  const form = new FormData();
+  form.append('name', data.name);
+  form.append('type', data.type);
+  form.append('kinds', data.kinds.join(','));
+  form.append('relative_paths', JSON.stringify(relativePaths));
+  for (const file of files) form.append('files', file);
+  return requestClient.post('/stress/sources/upload', form, { timeout: 300_000 });
+}
+
+export async function validateStressSourceUrlApi(url: string): Promise<{ ok: boolean; available: boolean; filename: string; size_bytes: number }> {
+  return requestClient.post('/stress/sources/validate-url', { url }, { timeout: 30_000 });
+}
+
+export async function pauseStressSourceDownloadApi(sourceId: string): Promise<any> {
+  return requestClient.post(`/stress/sources/${encodeURIComponent(sourceId)}/pause`);
+}
+
+export async function resumeStressSourceDownloadApi(sourceId: string): Promise<any> {
+  return requestClient.post(`/stress/sources/${encodeURIComponent(sourceId)}/resume`);
 }
 
 export async function deleteStressSourceApi(sourceId: string): Promise<any> {

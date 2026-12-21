@@ -15,7 +15,7 @@ import { updateOsConfigTemplateApi } from '#/api';
 import { getOsConfigRecordCredentialApi, saveDefaultOsConfigTemplateApi } from '#/api';
 import { listOperationLogsApi, recordStressOperationApi, type OperationLog } from '#/api';
 import { deleteOsConfigTemplateApi } from '#/api';
-import { listGpuProfilesApi, type GpuProfile } from '#/api';
+import { listDomesticGpuProfilesApi, listGpuProfilesApi, type DomesticGpuProfile, type GpuProfile } from '#/api';
 import ToolAction from '../shared/ToolAction.vue';
 import HardwareInfoTabs from './hardware-info-tabs.vue';
 
@@ -53,14 +53,17 @@ const dataViewOpen = ref(false);
 const ipmiRunning = ref('');
 const gpuRunning = ref('');
 const gpuJob = ref<any>(null);
-const gpuProfiles = ref<GpuProfile[]>([]);
+const gpuProfiles = ref<(GpuProfile | DomesticGpuProfile)[]>([]);
 const gpuInstallOpen = ref(false);
 const gpuInstallRecord = ref<OsConfigRecord | null>(null);
-const gpuSettingsOpen = ref(false);
-const gpuSettingsRecord = ref<OsConfigRecord | null>(null);
-const gpuSettingsProfileId = ref('');
+const nvidiaSettingsOpen = ref(false);
+const nvidiaSettingsRecord = ref<OsConfigRecord | null>(null);
+const nvidiaSettingsProfileId = ref('');
+const ascendSettingsOpen = ref(false);
+const ascendSettingsRecord = ref<OsConfigRecord | null>(null);
+const ascendSettingsProfileId = ref('');
 const gpuInstallProfileId = ref('');
-const gpuInstallComponents = ref<('driver' | 'cuda')[]>(['driver', 'cuda']);
+const gpuInstallComponents = ref<('driver' | 'cuda' | 'firmware' | 'cann')[]>(['driver', 'cuda']);
 const sshRunning = ref('');
 const targets = ref<ScanTarget[]>([]);
 const nics = ref<{ name: string; ip: string; cidr: string; virtual: boolean }[]>([]);
@@ -189,7 +192,7 @@ const recordColumns = [
   { title: 'IP 地址', dataIndex: 'host', key: 'host', width: 140 },
   { title: '状态', dataIndex: 'status', key: 'status', width: 160 },
   { title: '操作系统', dataIndex: 'system', key: 'system', width: 210 },
-  { title: 'GPU 驱动', dataIndex: 'gpu', key: 'gpu', width: 280 },
+  { title: 'GPU 驱动', dataIndex: 'gpu', key: 'gpu', width: 560 },
   { title: 'IPMI', dataIndex: 'ipmi', key: 'ipmi', width: 220 },
   { title: '数据模板', dataIndex: 'template', key: 'template', width: 220 },
   { title: '操作', dataIndex: 'action', key: 'action', width: 360 },
@@ -238,10 +241,10 @@ function collectionBaseFolder(path: string) {
 async function load() {
   loading.value = true;
   try {
-    const [recordResult, templateResult, gpuResult] = await Promise.all([listOsConfigRecordsApi(), listOsConfigTemplatesApi(), listGpuProfilesApi()]);
+    const [recordResult, templateResult, gpuResult, ascendResult] = await Promise.all([listOsConfigRecordsApi(), listOsConfigTemplatesApi(), listGpuProfilesApi(), listDomesticGpuProfilesApi()]);
     records.value = recordResult.records ?? [];
     templates.value = templateResult.templates ?? [];
-    gpuProfiles.value = gpuResult.profiles ?? [];
+    gpuProfiles.value = [...(gpuResult.profiles ?? []), ...(ascendResult.profiles ?? [])];
     if (!current.value && records.value[0]) current.value = records.value[0];
   } finally {
     loading.value = false;
@@ -513,23 +516,16 @@ function ipmiSectionRows(section: { output?: string }) {
   return rows;
 }
 
-function gpuProfileOptions(record: OsConfigRecord) {
+function gpuProfileOptions(record: OsConfigRecord, vendor = '') {
   const system = record.system ?? {};
-  const distro = String(system.distro || system.id || 'generic').toLowerCase();
-  const version = String(system.version_id || system.version || '');
-  const systemId = distro === 'ubuntu'
-    ? (version.startsWith('24.') ? 'ubuntu2404' : 'ubuntu2204')
-    : distro === 'kylin'
-      ? 'kylin-v10'
-      : ['rhel', 'redhat', 'centos', 'rocky', 'almalinux'].includes(distro)
-        ? 'rhel9'
-        : distro === 'openeuler'
-          ? (version.startsWith('24.03') ? 'openeuler2403' : String(system.pretty_name || '').toUpperCase().includes('SP4') ? 'openeuler2203sp4' : 'openeuler2203sp3')
-          : 'generic';
-  const arch = String(system.arch || '').toLowerCase();
-  const detected = record.gpu_info?.profiles?.length ? record.gpu_info.profiles : gpuProfiles.value;
-  return detected.filter((profile) => profile.systems.includes(systemId) && (!arch || !profile.arch || profile.arch.toLowerCase() === arch)).map((profile) => ({
-    label: `${profile.name} · 驱动 ${profile.driver_version} · CUDA ${profile.cuda_version}`,
+  const kernel = String(system.kernel || '').toLowerCase();
+  const rawArch = String(system.arch || (kernel.includes('aarch64') || kernel.includes('arm64') ? 'aarch64' : kernel.includes('x86_64') ? 'x86_64' : '')).toLowerCase();
+  const normalizeArch = (value: string) => value.includes('arm') || value.includes('aarch') ? 'aarch64' : value.includes('x86') || value.includes('amd') ? 'x86_64' : value;
+  const arch = normalizeArch(rawArch);
+  return gpuProfiles.value.filter((profile) => (!vendor || profile.vendor === vendor) && (!arch || !profile.arch || normalizeArch(profile.arch.toLowerCase()) === arch)).map((profile) => ({
+    label: profile.vendor === 'ascend'
+      ? `${profile.name} · 驱动 ${profile.driver_version} · CANN ${'cann_version' in profile ? profile.cann_version : ''}`
+      : `${profile.name} · 驱动 ${profile.driver_version} · CUDA ${'cuda_version' in profile ? profile.cuda_version : ''}`,
     value: profile.id,
   }));
 }
@@ -540,38 +536,47 @@ function gpuProfileMismatch(record: OsConfigRecord) {
 }
 
 const selectedGpuInstallProfile = computed(() => {
-  const profiles = gpuInstallRecord.value?.gpu_info?.profiles?.length ? gpuInstallRecord.value.gpu_info.profiles : gpuProfiles.value;
-  return profiles.find((profile) => profile.id === gpuInstallProfileId.value);
+  return gpuProfiles.value.find((profile) => profile.id === gpuInstallProfileId.value);
 });
 
-function openGpuInstall(record: OsConfigRecord, component: 'driver' | 'cuda' = 'driver') {
-  if (!record.gpu_info?.profile_id) {
-    message.warning('请先选择驱动和 CUDA 版本');
-    openGpuSettings(record);
-    return;
-  }
-  if (gpuProfileMismatch(record)) {
-    message.warning('压力测试参数不匹配，请重新选择驱动和 CUDA 版本');
-    return;
-  }
+function openGpuInstall(record: OsConfigRecord, component: 'driver' | 'cuda' | 'firmware' | 'cann' = 'driver', vendor = '') {
   gpuInstallRecord.value = record;
-  gpuInstallProfileId.value = record.gpu_info?.profile_id || gpuProfileOptions(record)[0]?.value || '';
-  gpuInstallComponents.value = [component];
+  const currentProfile = gpuProfiles.value.find((item) => item.id === record.gpu_info?.profile_id);
+  const profile = currentProfile?.vendor === vendor ? currentProfile : gpuProfiles.value.find((item) => item.vendor === vendor && gpuProfileOptions(record).some((option) => option.value === item.id));
+  if (!profile) {
+    message.warning(`请先选择${vendor === 'ascend' ? '昇腾' : ' NVIDIA'}驱动 / CANN 版本`);
+    openGpuSettings(record, vendor);
+    return;
+  }
+  gpuInstallProfileId.value = profile.id;
+  gpuInstallComponents.value = profile?.vendor === 'ascend' ? ['firmware', 'driver', 'cann'] : [component];
   gpuInstallOpen.value = true;
 }
 
-function openGpuSettings(record: OsConfigRecord) {
-  gpuSettingsRecord.value = record;
-  gpuSettingsProfileId.value = record.gpu_info?.profile_id || gpuProfileOptions(record)[0]?.value || '';
-  gpuSettingsOpen.value = true;
+function openGpuSettings(record: OsConfigRecord, vendor = '') {
+  const currentProfile = gpuProfiles.value.find((item) => item.id === record.gpu_info?.profile_id);
+  if (vendor === 'ascend') {
+    ascendSettingsRecord.value = record;
+    const options = gpuProfileOptions(record, 'ascend');
+    ascendSettingsProfileId.value = currentProfile?.vendor === 'ascend' ? currentProfile.id : options[0]?.value || '';
+    ascendSettingsOpen.value = true;
+    return;
+  }
+  nvidiaSettingsRecord.value = record;
+  const options = gpuProfileOptions(record, 'nvidia');
+  nvidiaSettingsProfileId.value = currentProfile?.vendor === 'nvidia' ? currentProfile.id : options[0]?.value || '';
+  nvidiaSettingsOpen.value = true;
 }
 
-async function saveGpuSettings() {
-  if (!gpuSettingsRecord.value || !gpuSettingsProfileId.value) return message.warning('请选择驱动和 CUDA 版本');
+async function saveGpuSettings(vendor: 'nvidia' | 'ascend') {
+  const record = vendor === 'ascend' ? ascendSettingsRecord.value : nvidiaSettingsRecord.value;
+  const profileId = vendor === 'ascend' ? ascendSettingsProfileId.value : nvidiaSettingsProfileId.value;
+  if (!record || !profileId) return message.warning(`请选择${vendor === 'ascend' ? '昇腾驱动 / CANN' : ' NVIDIA 驱动 / CUDA'}版本`);
   try {
-    const result = await selectOsConfigGpuProfileApi(gpuSettingsRecord.value.id, gpuSettingsProfileId.value);
+    const result = await selectOsConfigGpuProfileApi(record.id, profileId);
     updateGpuRecord(result.record);
-    gpuSettingsOpen.value = false;
+    if (vendor === 'ascend') ascendSettingsOpen.value = false;
+    else nvidiaSettingsOpen.value = false;
     message.success('驱动 / CUDA 版本已选择');
   } catch (error: any) {
     message.error(error?.message ?? '版本选择失败');
@@ -579,9 +584,23 @@ async function saveGpuSettings() {
 }
 
 function gpuComponents(record: OsConfigRecord) {
+  const selectedProfile = gpuProfiles.value.find((item) => item.id === record.gpu_info?.profile_id);
+  const kernel = String(record.system?.kernel || '').toLowerCase();
+  const rawArch = String(record.system?.arch || (kernel.includes('aarch64') || kernel.includes('arm64') ? 'aarch64' : kernel.includes('x86_64') ? 'x86_64' : '')).toLowerCase();
+  const normalizeArch = (value: string) => value.includes('arm') || value.includes('aarch') ? 'aarch64' : value.includes('x86') || value.includes('amd') ? 'x86_64' : value;
+  const arch = normalizeArch(rawArch);
+  const matchesArch = (profile: GpuProfile | DomesticGpuProfile) => !arch || !profile.arch || normalizeArch(profile.arch.toLowerCase()) === arch;
+  const nvidiaProfile = selectedProfile?.vendor === 'nvidia' ? selectedProfile : gpuProfiles.value.find((item) => item.vendor === 'nvidia' && matchesArch(item));
+  const ascendProfile = selectedProfile?.vendor === 'ascend' ? selectedProfile : gpuProfiles.value.find((item) => item.vendor === 'ascend' && matchesArch(item));
+  const ascendFirmwareVersion = ascendProfile && 'firmware_url' in ascendProfile
+    ? ascendProfile.firmware_url?.match(/npu-firmware[_-]([0-9][0-9._-]+?)\.run/i)?.[1] || ''
+    : '';
   return [
-    { key: 'driver' as const, label: 'NVIDIA 驱动', installed: Boolean(record.gpu_info?.driver_installed), version: record.gpu_info?.driver_version || '' },
-    { key: 'cuda' as const, label: 'CUDA', installed: Boolean(record.gpu_info?.cuda_installed), version: record.gpu_info?.cuda_version || '' },
+    { key: 'driver' as const, label: 'NVIDIA 驱动', vendor: 'nvidia', installed: Boolean(record.gpu_info?.driver_installed), version: record.gpu_info?.nvidia_driver_version || (selectedProfile?.vendor === 'nvidia' ? record.gpu_info?.driver_version : '') || nvidiaProfile?.driver_version || '' },
+    { key: 'cuda' as const, label: 'CUDA', vendor: 'nvidia', installed: Boolean(record.gpu_info?.cuda_installed), version: record.gpu_info?.nvidia_cuda_version || (selectedProfile?.vendor === 'nvidia' ? record.gpu_info?.cuda_version : '') || (nvidiaProfile && 'cuda_version' in nvidiaProfile ? nvidiaProfile.cuda_version : '') || '' },
+    { key: 'firmware' as const, label: '昇腾固件', vendor: 'ascend', installed: Boolean(record.gpu_info?.firmware_installed), version: record.gpu_info?.ascend_firmware_version || (selectedProfile?.vendor === 'ascend' ? record.gpu_info?.firmware_version : '') || ascendFirmwareVersion },
+    { key: 'driver' as const, label: '昇腾驱动', vendor: 'ascend', installed: Boolean(record.gpu_info?.ascend_driver_installed), version: record.gpu_info?.ascend_driver_version || (selectedProfile?.vendor === 'ascend' ? record.gpu_info?.driver_version : '') || ascendProfile?.driver_version || '' },
+    { key: 'cann' as const, label: '昇腾 CANN', vendor: 'ascend', installed: Boolean(record.gpu_info?.ascend_cann_installed), version: record.gpu_info?.ascend_cann_version || (selectedProfile?.vendor === 'ascend' ? record.gpu_info?.cann_version : '') || (ascendProfile && 'cann_version' in ascendProfile ? ascendProfile.cann_version : '') || '' },
   ];
 }
 
@@ -598,11 +617,11 @@ async function detectGpu(record: OsConfigRecord) {
   }
 }
 
-async function runGpuAction(record: OsConfigRecord, action: 'install' | 'uninstall', component: 'driver' | 'cuda' = 'driver') {
-  gpuRunning.value = `${record.id}:${action === 'install' ? gpuInstallComponents.value.join(',') : component}:${action}`;
+async function runGpuAction(record: OsConfigRecord, action: 'install' | 'uninstall', component: 'driver' | 'cuda' | 'firmware' | 'cann' = 'driver', vendor = '') {
+  gpuRunning.value = `${record.id}:${vendor}:${action === 'install' ? gpuInstallComponents.value.join(',') : component}:${action}`;
   gpuJob.value = null;
   try {
-    const result = action === 'install' ? await installOsConfigGpuApi(record.id, gpuInstallProfileId.value, gpuInstallComponents.value) : await uninstallOsConfigGpuApi(record.id, [component]);
+    const result = action === 'install' ? await installOsConfigGpuApi(record.id, gpuInstallProfileId.value, gpuInstallComponents.value, vendor) : await uninstallOsConfigGpuApi(record.id, [component], vendor);
     if (action === 'install') gpuInstallOpen.value = false;
     message.success({ content: action === 'install' ? 'GPU 驱动 / CUDA 安装任务已启动' : 'GPU 驱动 / CUDA 卸载任务已启动', key: `os-gpu-${record.id}`, duration: 0 });
     const deadline = Date.now() + 2 * 60 * 60 * 1000;
@@ -781,18 +800,18 @@ onMounted(async () => {
             <div v-if="record.system.kernel" class="text-xs text-gray-400">{{ record.system.kernel }}</div>
           </template>
           <template v-else-if="column.dataIndex === 'gpu'">
-            <div class="space-y-1 text-xs">
-              <div class="divide-y divide-gray-100 dark:divide-gray-800">
+            <div class="text-xs">
+              <div class="flex flex-wrap items-start gap-2">
                 <div v-if="gpuProfileMismatch(record as OsConfigRecord)" class="py-1 text-xs text-red-500">压力测试参数不匹配</div>
-                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.key" class="flex min-w-0 items-center gap-1 py-1.5">
+                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.label" class="flex min-w-[220px] flex-1 flex-wrap items-center gap-1 px-1 py-1.5">
                   <svg v-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
-                  <ToolAction v-else icon="install" :label="`安装${component.label}`" icon-only :disabled="gpuProfileMismatch(record as OsConfigRecord)" :loading="gpuRunning === `${record.id}:${component.key}:install`" @click="openGpuInstall(record as OsConfigRecord, component.key)" />
+                  <ToolAction v-else icon="install" :label="`安装${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:install`" @click="openGpuInstall(record as OsConfigRecord, component.key, component.vendor)" />
                   <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">{{ component.label }}</span>
                   <span class="shrink-0" :class="component.installed ? 'text-green-600' : 'text-orange-500'">{{ component.installed ? '已安装' : '未安装' }}</span>
-                  <span v-if="record.gpu_info?.profile_id" class="max-w-24 shrink-0 truncate font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
-                  <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key)" />
+                  <span class="max-w-24 shrink-0 truncate font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
+                  <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key, component.vendor)" />
                   <ToolAction icon="detect" :label="`检测${component.label}`" icon-only :loading="gpuRunning === `${record.id}:detect`" @click="detectGpu(record as OsConfigRecord)" />
-                  <ToolAction icon="config" label="选择驱动 / CUDA 版本" icon-only @click="openGpuSettings(record as OsConfigRecord)" />
+                  <ToolAction icon="config" :label="`选择${component.vendor === 'ascend' ? '昇腾驱动 / CANN' : 'NVIDIA 驱动 / CUDA'}版本`" icon-only @click="openGpuSettings(record as OsConfigRecord, component.vendor)" />
                 </div>
               </div>
               <Progress v-if="gpuJob && (gpuRunning.endsWith(':install') || gpuRunning.endsWith(':uninstall'))" :percent="gpuJob.progress || 0" size="small" class="mt-2" />
@@ -1039,22 +1058,33 @@ onMounted(async () => {
         </Tabs.TabPane>
       </Tabs>
     </Modal>
-    <Modal v-model:open="gpuSettingsOpen" title="选择 NVIDIA 驱动 / CUDA 版本" ok-text="保存选择" @ok="saveGpuSettings">
+    <Modal v-model:open="nvidiaSettingsOpen" title="选择 NVIDIA 驱动 / CUDA 版本" ok-text="保存选择" @ok="saveGpuSettings('nvidia')">
       <Form layout="vertical">
-        <Form.Item label="目标主机"><Input :value="gpuSettingsRecord ? `${gpuSettingsRecord.name} · ${gpuSettingsRecord.host}` : ''" disabled /></Form.Item>
-        <Form.Item label="系统类型 / 架构"><Input :value="gpuSettingsRecord ? `${gpuSettingsRecord.system?.pretty_name || gpuSettingsRecord.system?.distro || '-'} · ${gpuSettingsRecord.system?.arch || '-'}` : ''" disabled /></Form.Item>
-        <Form.Item label="驱动和 CUDA 版本">
-          <Select v-model:value="gpuSettingsProfileId" class="w-full" :options="gpuSettingsRecord ? gpuProfileOptions(gpuSettingsRecord) : []" placeholder="选择兼容的驱动和 CUDA 版本" />
+        <Form.Item label="目标主机"><Input :value="nvidiaSettingsRecord ? `${nvidiaSettingsRecord.name} · ${nvidiaSettingsRecord.host}` : ''" disabled /></Form.Item>
+        <Form.Item label="系统类型 / 架构"><Input :value="nvidiaSettingsRecord ? `${nvidiaSettingsRecord.system?.pretty_name || nvidiaSettingsRecord.system?.distro || '-'} · ${nvidiaSettingsRecord.system?.arch || '-'}` : ''" disabled /></Form.Item>
+        <Form.Item label="驱动 / CUDA 版本">
+          <Select v-model:value="nvidiaSettingsProfileId" class="w-full" :options="nvidiaSettingsRecord ? gpuProfileOptions(nvidiaSettingsRecord, 'nvidia') : []" placeholder="选择 NVIDIA 驱动 / CUDA 组合" />
         </Form.Item>
       </Form>
-      <Alert type="info" show-icon message="仅展示与主机系统类型和架构兼容的配置。" />
+      <Alert type="info" show-icon message="仅展示与主机架构兼容的 NVIDIA 配置。" />
     </Modal>
 
-    <Modal v-model:open="gpuInstallOpen" title="安装 NVIDIA GPU 驱动 / CUDA" :confirm-loading="gpuRunning === `${gpuInstallRecord?.id}:${gpuInstallComponents.join(',')}:install`" ok-text="开始安装" @ok="gpuInstallRecord && runGpuAction(gpuInstallRecord, 'install', gpuInstallComponents[0] || 'driver')">
+    <Modal v-model:open="ascendSettingsOpen" title="选择昇腾驱动 / CANN 版本" ok-text="保存选择" @ok="saveGpuSettings('ascend')">
+      <Form layout="vertical">
+        <Form.Item label="目标主机"><Input :value="ascendSettingsRecord ? `${ascendSettingsRecord.name} · ${ascendSettingsRecord.host}` : ''" disabled /></Form.Item>
+        <Form.Item label="系统类型 / 架构"><Input :value="ascendSettingsRecord ? `${ascendSettingsRecord.system?.pretty_name || ascendSettingsRecord.system?.distro || '-'} · ${ascendSettingsRecord.system?.arch || '-'}` : ''" disabled /></Form.Item>
+        <Form.Item label="驱动 / 固件 / CANN 版本">
+          <Select v-model:value="ascendSettingsProfileId" class="w-full" :options="ascendSettingsRecord ? gpuProfileOptions(ascendSettingsRecord, 'ascend') : []" placeholder="选择昇腾驱动 / CANN 组合" />
+        </Form.Item>
+      </Form>
+      <Alert type="info" show-icon message="仅展示与主机架构兼容的昇腾配置。" />
+    </Modal>
+
+    <Modal v-model:open="gpuInstallOpen" :title="selectedGpuInstallProfile?.vendor === 'ascend' ? '一键安装昇腾固件 / 驱动 / CANN' : '安装 NVIDIA GPU 驱动 / CUDA'" :confirm-loading="gpuRunning === `${gpuInstallRecord?.id}:${gpuInstallComponents.join(',')}:install`" ok-text="开始安装" @ok="gpuInstallRecord && runGpuAction(gpuInstallRecord, 'install', gpuInstallComponents[0] || 'driver', selectedGpuInstallProfile?.vendor)">
       <Form layout="vertical">
         <Form.Item label="目标主机"><Input :value="gpuInstallRecord ? `${gpuInstallRecord.name} · ${gpuInstallRecord.host}` : ''" disabled /></Form.Item>
       </Form>
-      <Alert v-if="selectedGpuInstallProfile" class="mb-3" type="info" show-icon :message="`NVIDIA 驱动 ${selectedGpuInstallProfile.driver_version} · CUDA ${selectedGpuInstallProfile.cuda_version}`" description="将安装当前选择版本，安装步骤和日志可在“任务和日志”页面查看。" />
+      <Alert v-if="selectedGpuInstallProfile" class="mb-3" type="info" show-icon :message="selectedGpuInstallProfile.vendor === 'ascend' ? `昇腾驱动 ${selectedGpuInstallProfile.driver_version} · CANN ${'cann_version' in selectedGpuInstallProfile ? selectedGpuInstallProfile.cann_version : ''}` : `NVIDIA 驱动 ${selectedGpuInstallProfile.driver_version} · CUDA ${'cuda_version' in selectedGpuInstallProfile ? selectedGpuInstallProfile.cuda_version : ''}`" description="将安装当前选择版本，安装步骤和日志可在“任务和日志”页面查看。" />
     </Modal>
   </Page>
 </template>

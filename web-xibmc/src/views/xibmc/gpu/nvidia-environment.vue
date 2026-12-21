@@ -3,14 +3,14 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
 import { Alert, AutoComplete, Button, Card, Cascader, Form, Input, Modal, Popconfirm, Select, Space, Spin, Table, Tag, message } from 'ant-design-vue';
 
-import { checkGpuCompatibilityApi, cleanGpuDownloadApi, deleteGpuProfileApi, downloadGpuPackageApi, getOfficialGpuCacheApi, getOfficialGpuUpdateStatusApi, listGpuJobsApi, listGpuPackagesApi, listGpuProfilesApi, listOfficialGpuVersionsApi, pauseGpuDownloadApi, resolveOfficialGpuUrlsApi, resumeGpuDownloadApi, saveGpuProfileApi, startOfficialGpuUpdateApi, updateGpuProfileApi, type GpuJob, type GpuPackage, type GpuProfile } from '#/api';
+import { checkGpuCompatibilityApi, cleanGpuDownloadApi, deleteGpuProfileApi, downloadGpuPackageApi, getOfficialGpuUpdateStatusApi, listGpuJobsApi, listGpuPackagesApi, listGpuProfilesApi, listOfficialGpuVersionsApi, pauseGpuDownloadApi, resolveOfficialGpuUrlsApi, resumeGpuDownloadApi, saveGpuProfileApi, startOfficialGpuUpdateApi, updateGpuProfileApi, type GpuJob, type GpuPackage, type GpuProfile } from '#/api';
 
 defineOptions({ name: 'XibmcNvidiaGpuEnvironment' });
 
 const systemCategories = ref<{ id: string; label: string; versions: { id: string; label: string; available?: boolean }[] }[]>([
   { id: 'ubuntu', label: 'Ubuntu', versions: [{ id: 'ubuntu2204', label: '22.04' }, { id: 'ubuntu2404', label: '24.04' }] },
   { id: 'rhel', label: 'RHEL', versions: [{ id: 'rhel7', label: '7' }, { id: 'rhel8', label: '8' }, { id: 'rhel9', label: '9' }, { id: 'rhel10', label: '10' }] },
-  { id: 'openeuler', label: 'openEuler', versions: [{ id: 'openeuler2203sp3', label: '22.03 SP3' }, { id: 'openeuler2203sp4', label: '22.03 SP4' }, { id: 'openeuler2403', label: '24.03 LTS' }] },
+  { id: 'openeuler', label: 'openEuler', versions: [{ id: 'openeuler2203', label: '22.03 LTS' }, { id: 'openeuler2203sp3', label: '22.03 SP3' }, { id: 'openeuler2203sp4', label: '22.03 SP4' }, { id: 'openeuler2403', label: '24.03 LTS' }] },
   { id: 'kylin', label: 'Kylin', versions: [{ id: 'kylin-v10', label: 'V10 SP3' }, { id: 'kylin-v11', label: 'V11' }] },
 ]);
 
@@ -50,6 +50,10 @@ let timer: ReturnType<typeof setInterval> | undefined;
 let compatibilityTimer: ReturnType<typeof setTimeout> | undefined;
 
 const hasRunningJob = computed(() => jobs.value.some((item) => item.status === 'running'));
+function systemMatches(systems: string[], target: string) {
+  if (systems.includes(target)) return true;
+  return target.startsWith('openeuler2203') && systems.some((system) => system.startsWith('openeuler2203'));
+}
 const latestDownloadJob = (profileId: string, component: 'driver' | 'cuda') => jobs.value.find((item) => {
   if (item.kind !== 'download' || item.profile?.id !== profileId) return false;
   if (item.components?.length && item.components.length !== 1) return false;
@@ -71,7 +75,7 @@ const rows = computed(() => profiles.value.map((item) => {
   return {
     ...item, driver, cuda,
     localValid: Boolean(driver?.valid && cuda?.valid),
-    supported: item.systems.includes(systemVersion.value),
+    supported: systemMatches(item.systems, systemVersion.value),
   };
 }));
 const filteredRows = computed(() => {
@@ -85,21 +89,21 @@ const filteredRows = computed(() => {
   ].join(' ').toLowerCase().includes(query));
 });
 const matchingProfiles = computed(() => profiles.value.filter((item) => {
-  const systemMatches = item.systems.includes(profileForm.value.target_system);
+  const matchesSystem = systemMatches(item.systems, profileForm.value.target_system);
   const selectedModels = profileForm.value.gpu_models;
   const gpuMatches = !selectedModels.length || selectedModels.some((model) => item.gpu_models.includes(model));
-  return systemMatches && gpuMatches;
+  return matchesSystem && gpuMatches;
 }));
 const gpuModelOptions = computed(() => [...new Set([
   ...commonGpuModels,
-  ...profiles.value.filter((item) => item.systems.includes(profileForm.value.target_system)).flatMap((item) => item.gpu_models),
+  ...profiles.value.filter((item) => systemMatches(item.systems, profileForm.value.target_system)).flatMap((item) => item.gpu_models),
 ])].map((value) => ({ label: value, value })));
 const driverVersionOptions = computed(() => [...new Set([
-  ...matchingProfiles.value.map((item) => item.driver_version),
+  ...(officialDrivers.value.length ? matchingProfiles.value.filter((item) => officialDrivers.value.includes(item.driver_version)).map((item) => item.driver_version) : matchingProfiles.value.map((item) => item.driver_version)),
   ...officialDrivers.value,
 ])].map((value) => ({ value })));
 const cudaVersionOptions = computed(() => [...new Set([
-  ...matchingProfiles.value.map((item) => item.cuda_version),
+  ...(officialCudaVersions.value.length ? matchingProfiles.value.filter((item) => officialCudaVersions.value.includes(item.cuda_version)).map((item) => item.cuda_version) : matchingProfiles.value.map((item) => item.cuda_version)),
   ...officialCudaVersions.value,
 ])].map((value) => ({ value })));
 const systemCascadeOptions = computed(() => systemCategories.value.map((category) => ({
@@ -107,6 +111,10 @@ const systemCascadeOptions = computed(() => systemCategories.value.map((category
   value: category.id,
   children: category.versions.map((version) => ({ label: version.label, value: version.id, disabled: version.available === false })),
 })));
+const selectedSystemPaths = computed(() => profileForm.value.systems.map((systemId) => {
+  const category = systemCategories.value.find((item) => item.versions.some((version) => version.id === systemId));
+  return [category?.id || systemId, systemId];
+}));
 
 function mergeSystemCategories(primary: { id: string; label: string; versions: { id: string; label: string }[] }[], fallback: { id: string; label: string; versions: { id: string; label: string }[] }[]) {
   const allowed = new Set(['ubuntu', 'rhel', 'openeuler', 'kylin']);
@@ -200,7 +208,7 @@ async function toggleDownload(profileValue: GpuProfileRow, component: 'driver' |
     if (existing?.status === 'running') {
       await pauseDownload(profileValue, component);
       return;
-    } else if (existing && ['paused', 'stopped', 'failed'].includes(existing.status)) {
+    } else if (existing && ['paused', 'stopped'].includes(existing.status)) {
       await resumeGpuDownloadApi(existing.id);
       message.success('下载已继续');
     } else {
@@ -255,7 +263,7 @@ function downloadStatusText(profileValue: GpuProfileRow, component: 'driver' | '
     if (state?.status === 'done' && state.package?.valid) return `已完成 · ${componentVersion(profileValue, component)}`;
     return `${state?.percent || 0}% 下载中`;
   }
-  if (job?.status === 'paused') return '已暂停';
+  if (job?.status === 'paused') return `已暂停 ${state?.percent || 0}%`;
   if (job?.status === 'stopped') return '已停止';
   if (packageInfo?.valid) return `已完成 · ${componentVersion(profileValue, component)}`;
   if (job?.status === 'failed') return '下载失败';
@@ -278,7 +286,7 @@ function openProfileModal() {
     driver_url: '', cuda_url: '', systems: [systemVersion.value], gpu_models: [],
   };
   profileModalOpen.value = true;
-  void loadOfficialCache();
+  void loadOfficialVersions(false);
 }
 
 function openEditProfile(profileValue: GpuProfile) {
@@ -298,39 +306,24 @@ function openEditProfile(profileValue: GpuProfile) {
     gpu_models: [...profileValue.gpu_models],
   };
   profileModalOpen.value = true;
-}
-
-async function loadOfficialCache() {
-  const catalog = await getOfficialGpuCacheApi();
-  const fallbackCategories = [
-      { id: 'ubuntu', label: 'Ubuntu', versions: [{ id: 'ubuntu2204', label: '22.04' }, { id: 'ubuntu2404', label: '24.04' }] },
-      { id: 'rhel', label: 'RHEL', versions: [{ id: 'rhel7', label: '7' }, { id: 'rhel8', label: '8' }, { id: 'rhel9', label: '9' }, { id: 'rhel10', label: '10' }] },
-    { id: 'openeuler', label: 'openEuler', versions: [{ id: 'openeuler2203sp3', label: '22.03 SP3' }, { id: 'openeuler2203sp4', label: '22.03 SP4' }, { id: 'openeuler2403', label: '24.03 LTS' }] },
-    { id: 'kylin', label: 'Kylin', versions: [{ id: 'kylin-v10', label: 'V10 SP3' }, { id: 'kylin-v11', label: 'V11' }] },
-  ];
-  systemCategories.value = mergeSystemCategories([], fallbackCategories);
-  const status = await getOfficialGpuUpdateStatusApi().catch(() => null);
-  if (status?.job?.status === 'running') {
-    officialLoading.value = true;
-    void pollOfficialUpdate();
-  }
-  if (!catalog.driver_versions?.length) return;
-  officialDrivers.value = catalog.driver_versions;
-  officialCudaVersions.value = catalog.cuda_versions || [];
-  systemCategories.value = mergeSystemCategories(catalog.systems || [], systemCategories.value);
-  officialUpdatedAt.value = catalog.updated_at || 0;
+  void loadOfficialVersions(false);
 }
 
 async function loadOfficialVersions(refresh: boolean) {
   officialLoading.value = true;
   try {
-    const catalog = await listOfficialGpuVersionsApi(refresh);
+    const updateStatus = await getOfficialGpuUpdateStatusApi().catch(() => null);
+    if (updateStatus?.job?.status === 'running') {
+      void pollOfficialUpdate();
+      return;
+    }
+    const catalog = await listOfficialGpuVersionsApi(refresh, profileForm.value.arch);
     officialDrivers.value = catalog.driver_versions;
     officialCudaVersions.value = catalog.cuda_versions;
     systemCategories.value = mergeSystemCategories(catalog.systems || [], [
       { id: 'ubuntu', label: 'Ubuntu', versions: [{ id: 'ubuntu2204', label: '22.04' }, { id: 'ubuntu2404', label: '24.04' }] },
       { id: 'rhel', label: 'RHEL', versions: [{ id: 'rhel7', label: '7' }, { id: 'rhel8', label: '8' }, { id: 'rhel9', label: '9' }, { id: 'rhel10', label: '10' }] },
-      { id: 'openeuler', label: 'openEuler', versions: [{ id: 'openeuler2203sp3', label: '22.03 SP3' }, { id: 'openeuler2203sp4', label: '22.03 SP4' }, { id: 'openeuler2403', label: '24.03 LTS' }] },
+      { id: 'openeuler', label: 'openEuler', versions: [{ id: 'openeuler2203', label: '22.03 LTS' }, { id: 'openeuler2203sp3', label: '22.03 SP3' }, { id: 'openeuler2203sp4', label: '22.03 SP4' }, { id: 'openeuler2403', label: '24.03 LTS' }] },
       { id: 'kylin', label: 'Kylin', versions: [{ id: 'kylin-v10', label: 'V10 SP3' }, { id: 'kylin-v11', label: 'V11' }] },
     ]);
     officialUpdatedAt.value = catalog.updated_at || 0;
@@ -395,8 +388,10 @@ function officialUpdateTime() {
 
 function changeSystemSelection(values: any) {
   const selected = Array.isArray(values) ? values : [];
-  profileForm.value.system_category = String(selected[0] || '');
-  profileForm.value.target_system = String(selected[1] || '');
+  const paths = selected.filter((path: unknown) => Array.isArray(path));
+  profileForm.value.systems = paths.map((path: unknown[]) => String(path.at(-1) || ''));
+  profileForm.value.system_category = paths.length ? String(paths[0]?.at(0) || '') : '';
+  profileForm.value.target_system = profileForm.value.systems[0] || '';
 }
 
 async function resolveOfficial() {
@@ -435,7 +430,7 @@ async function saveProfile() {
       ...values,
       minimum_driver: minimumDriverForCuda(profileForm.value.cuda_version),
       reference: '',
-      systems: [profileForm.value.target_system],
+      systems: profileForm.value.systems,
       gpu_models: profileForm.value.gpu_models,
     };
     if (editingProfileId.value) await updateGpuProfileApi(editingProfileId.value, payload);
@@ -531,8 +526,8 @@ onUnmounted(() => {
           <span class="text-xs text-gray-500">更新时间：{{ officialUpdateTime() }}</span>
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Form.Item label="系统版本" name="target_system" :rules="[{ required: true }]"><Cascader :value="[profileForm.system_category, profileForm.target_system]" :options="systemCascadeOptions" placeholder="请选择系统类别和版本" @change="changeSystemSelection" /></Form.Item>
-          <Form.Item label="系统架构" name="arch"><Select v-model:value="profileForm.arch" :options="[{ label: 'x86_64', value: 'x86_64' }, { label: 'aarch64', value: 'aarch64' }]" @change="resolveOfficial" /></Form.Item>
+          <Form.Item label="系统版本" name="target_system" :rules="[{ required: true }]"><Cascader :value="selectedSystemPaths" :options="systemCascadeOptions" mode="multiple" placeholder="请选择系统类别和版本（可多选）" @change="changeSystemSelection" /></Form.Item>
+          <Form.Item label="系统架构" name="arch"><Select v-model:value="profileForm.arch" :options="[{ label: 'x86_64', value: 'x86_64' }, { label: 'aarch64', value: 'aarch64' }]" @change="loadOfficialVersions(false)" /></Form.Item>
           <Form.Item label="适配 GPU 型号" name="gpu_models" :rules="[{ required: true, type: 'array', min: 1, message: '请选择适配 GPU 型号' }]"><Select v-model:value="profileForm.gpu_models" mode="multiple" :options="gpuModelOptions" show-search option-filter-prop="label" placeholder="选择或输入 GPU 型号" /></Form.Item>
           <template v-if="profileForm.gpu_models.length">
             <Form.Item label="NVIDIA 驱动版本" name="driver_version" :rules="[{ required: true }]">

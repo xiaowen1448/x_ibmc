@@ -119,7 +119,7 @@ onMounted(load);
           <template v-else-if="column.key === 'action'">
             <Button size="small" type="link" @click="openDetail(record)">详情</Button>
             <Button size="small" type="link" @click="openEdit(record)">编辑</Button>
-            <Button size="small" type="link" @click="router.push({ path: '/xibmc/gpu', query: { tab: 'config', credential: record.id } })">安装</Button>
+            <Button size="small" type="link" @click="router.push({ path: '/xibmc/gpu', query: { tab: 'domestic', view: 'config', credential: record.id } })">安装</Button>
             <Popconfirm title="确认删除该配置？" @confirm="remove(record.id)">
               <Button danger size="small" type="link">删除</Button>
             </Popconfirm>

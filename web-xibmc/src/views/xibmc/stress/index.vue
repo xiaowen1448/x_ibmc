@@ -39,6 +39,7 @@ import {
   listStressInstallJobsApi,
   listGpuJobsApi,
   listGpuProfilesApi,
+  listDomesticGpuProfilesApi,
   autoInstallHostGpuApi,
   deleteGpuJobApi,
   stopStressInstallJobApi,
@@ -66,6 +67,7 @@ import {
   type StressInstallJob,
   type GpuJob,
   type GpuProfile,
+  type DomesticGpuProfile,
   type StressKind,
   type StressMetric,
   type StressRuntimeRun,
@@ -79,7 +81,6 @@ import StressResultTemplates from './result-templates.vue';
 import ButtonFunctionConfig from './button-function-config.vue';
 import SourceManager from './source-manager.vue';
 import BulkHostModal from './bulk-host-modal.vue';
-import GpuEnvironment from './gpu-environment.vue';
 import ToolAction from '../shared/ToolAction.vue';
 
 defineOptions({ name: 'XibmcStress' });
@@ -106,7 +107,7 @@ const LOCAL_HOST: StressHost = {
   task_status: '已就绪',
   active_run_id: '',
   last_run_id: '',
-  kinds: ['x86cpu', 'memory', 'gpu'],
+  kinds: ['x86cpu', 'memory', 'nvidia_gpu'],
   duration_min: 10,
   percent: 99,
   workers: 0,
@@ -159,7 +160,7 @@ const credentialLoading = ref(false);
 const hosts = ref<StressHost[]>([LOCAL_HOST]);
 const passwordAccounts = ref<AccountItem[]>([]);
 const selectedHostId = ref('local');
-const kinds = ref<StressKind[]>(['x86cpu', 'memory', 'gpu']);
+const kinds = ref<StressKind[]>(['x86cpu', 'memory', 'nvidia_gpu']);
 const durationMin = ref(10);
 const percent = ref(99);
 const workers = ref(0);
@@ -190,6 +191,7 @@ const operationLogs = ref<OperationLog[]>([]);
 const installJobs = ref<StressInstallJob[]>([]);
 const gpuJobs = ref<GpuJob[]>([]);
 const gpuProfiles = ref<GpuProfile[]>([]);
+const ascendProfiles = ref<DomesticGpuProfile[]>([]);
 const runtimeRuns = ref<StressRuntimeRun[]>([]);
 const logDetailOpen = ref(false);
 const logDetailLoading = ref(false);
@@ -392,13 +394,16 @@ const runStatusMeta: Record<string, string> = {
   failed: '失败',
   stopped: '已停止',
 };
-const kindLabels: Record<string, string> = { cpu: 'CPU（兼容）', x86cpu: 'x86 CPU', armcpu: 'ARM CPU', memory: '内存', disk: '存储（硬盘）', gpu: 'GPU' };
+const kindLabels: Record<string, string> = { cpu: 'CPU（兼容）', x86cpu: 'x86 CPU', armcpu: 'ARM CPU', memory: '内存', disk: '存储（硬盘）', gpu: 'GPU', nvidia_gpu: 'NVIDIA GPU', ascend_gpu: '昇腾 GPU' };
+function isGpuKind(kind: string) {
+  return ['gpu', 'nvidia_gpu', 'ascend_gpu'].includes(kind);
+}
 const hostColumns = [
   { title: '任务名称', dataIndex: 'name', key: 'name', width: 190 },
   { title: 'IP 地址 / 主机名', dataIndex: 'host', key: 'host', width: 210 },
   { title: '连接类型', dataIndex: 'transport', key: 'transport', width: 160 },
   { title: '压力测试参数', dataIndex: 'parameter_summary', key: 'parameter_summary', width: 280 },
-  { title: '关联源码', dataIndex: 'source', key: 'source', width: 160 },
+  { title: '关联测试工具', dataIndex: 'source', key: 'source', width: 160 },
   { title: '工具配置', dataIndex: 'tool_config', key: 'tool_config', width: 300 },
   { title: '操作', key: 'action', width: 480 },
 ];
@@ -475,7 +480,7 @@ function sourceLinksFor(hostKinds: StressKind[], toolId: string) {
 function hostSourceSummary(host: StressHost) {
   const links = sourceLinksFor(hostTestKinds(host), host.tool ?? '');
   const names = links.map((item) => item.sourceName);
-  return names.length ? names.join('、') : '未关联源码';
+  return names.length ? names.join('、') : '未关联测试工具';
 }
 
 function hostTestKinds(host: StressHost): StressKind[] {
@@ -584,7 +589,7 @@ function hostNeedsGpuEnvironment(host: StressHost) {
     : toolConfigs.value.filter((item) => (item.source_ids?.length || item.source_id) && item.kinds.some((kind) => hostTestKinds(host).includes(kind)));
   return candidates.some((tool) => {
     const sourceIds = tool.source_ids?.length ? tool.source_ids : tool.source_id ? [tool.source_id] : [];
-    return tool.kinds.includes('gpu') && sourceIds.some((sourceId) => {
+    return tool.kinds.some(isGpuKind) && sourceIds.some((sourceId) => {
       const source = stressSources.value.find((item) => item.id === sourceId);
       return Boolean(tool.gpu_profile_id || /cuda|gpu[-_]?burn/i.test(`${tool.dependencies || ''} ${source?.dependencies || ''} ${source?.name || ''}`));
     });
@@ -595,23 +600,34 @@ function hostGpuEnvironment(host: StressHost) {
   const preset = toolPresets.value.find((item) => item.id === host.parameter_id);
   const config = toolConfigs.value.find((item) => item.id === host.tool);
   const hostSources = new Set(config?.source_ids?.length ? config.source_ids : config?.source_id ? [config.source_id] : []);
-  const relatedGpuConfig = toolConfigs.value.find((item) => item.gpu_profile_id && item.kinds.includes('gpu') && (!hostSources.size || (item.source_ids ?? []).some((sourceId) => hostSources.has(sourceId))));
+  const relatedGpuConfig = toolConfigs.value.find((item) => item.gpu_profile_id && item.kinds.some(isGpuKind) && (!hostSources.size || (item.source_ids ?? []).some((sourceId) => hostSources.has(sourceId))));
   const profileId = config?.gpu_profile_id || preset?.gpu_profile_id || relatedGpuConfig?.gpu_profile_id || host.gpu_profile_id || '';
   const profile = gpuProfiles.value.find((item) => item.id === profileId);
+  const ascendProfile = ascendProfiles.value.find((item) => item.id === host.ascend_profile_id);
+  if (host.gpu_vendor === 'ascend' || ascendProfile) {
+    const tools = host.tools ?? {};
+    return [
+      { key: 'firmware', label: '昇腾固件', vendor: 'ascend', installed: Boolean(tools.ascend_firmware), version: tools.ascend_firmware_version || '' },
+      { key: 'driver', label: '昇腾驱动', vendor: 'ascend', installed: Boolean(tools.ascend_driver || tools.ascend_driver_version), version: ascendProfile?.driver_version || tools.ascend_driver_version || '' },
+      { key: 'cann', label: '昇腾 CANN', vendor: 'ascend', installed: Boolean(tools.ascend_cann || tools.ascend_cann_version), version: ascendProfile?.cann_version || tools.ascend_cann_version || '' },
+    ];
+  }
   const tools = host.tools ?? {};
   return [
-    {
+    { ...{
       key: 'driver',
       label: '驱动',
+      vendor: 'nvidia',
       installed: Boolean(tools.cuda_driver || tools.cuda_driver_version),
       version: profile?.driver_version || tools.cuda_driver_version || '',
-    },
-    {
+    } },
+    { ...{
       key: 'cuda',
       label: 'CUDA',
+      vendor: 'nvidia',
       installed: Boolean(tools.cuda_toolkit || tools.cuda_toolkit_version),
       version: profile?.cuda_version || tools.cuda_toolkit_version || '',
-    },
+    } },
   ];
 }
 
@@ -733,21 +749,23 @@ async function loadPasswordAccounts() {
 
 async function loadTools() {
   try {
-    const [dropdown, presets, custom, sourceResult, profileResult] = await Promise.all([
+    const [dropdown, presets, custom, sourceResult, profileResult, ascendResult] = await Promise.all([
       getStressToolsApi(),
       getStressToolPresetsApi(),
       listStressToolConfigsApi(),
       listStressSourcesApi(),
       listGpuProfilesApi(),
+      listDomesticGpuProfilesApi(),
     ]);
     toolConfigs.value = custom.tools ?? [];
     stressSources.value = sourceResult.sources ?? [];
     gpuProfiles.value = profileResult.profiles ?? [];
+    ascendProfiles.value = ascendResult.profiles ?? [];
     toolOptions.value = (dropdown.tools ?? []).map((item) => {
       const config = toolConfigs.value.find((candidate) => candidate.id === item.value);
       const sourceIds = config?.source_ids?.length ? config.source_ids : config?.source_id ? [config.source_id] : [];
       const sourceNames = sourceIds.map((id) => stressSources.value.find((candidate) => candidate.id === id)?.name).filter(Boolean).join('、');
-      return { ...item, label: sourceNames ? `${item.label}（源码：${sourceNames}）` : item.label };
+      return { ...item, label: sourceNames ? `${item.label}（测试工具：${sourceNames}）` : item.label };
     });
     const customPresets: StressToolPreset[] = (custom.tools ?? []).map((item) => ({
       id: item.id,
@@ -830,9 +848,9 @@ async function toggleToolInstall(host: StressHost, toolId = '', sourceId = '') {
   await installTools(host, toolId, sourceId);
 }
 
-async function runGpuToolAction(host: StressHost, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia', component: 'driver' | 'cuda' = 'driver') {
+async function runGpuToolAction(host: StressHost, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend', component: 'driver' | 'cuda' | 'firmware' | 'cann' = 'driver') {
   if (runningButtonAction.value) return;
-  if (action === 'install_nvidia' && !(await testConnection(host, false))) {
+  if (['install_nvidia', 'install_ascend'].includes(action) && !(await testConnection(host, false))) {
     message.warning('主机无法连接，已取消安装');
     return;
   }
@@ -841,12 +859,15 @@ async function runGpuToolAction(host: StressHost, action: 'install_gpu_burn' | '
     uninstall_gpu_burn: '卸载 gpu-burn',
     install_nvidia: '安装 NVIDIA 驱动 / CUDA',
     uninstall_nvidia: '卸载 NVIDIA 驱动 / CUDA',
+    install_ascend: '一键安装昇腾固件 / 驱动 / CANN',
+    uninstall_ascend: '一键卸载昇腾固件 / 驱动 / CANN',
+    check_ascend: '检测昇腾环境',
   };
   await recordUiOperation(action, host, labels[action] || action);
   runningButtonAction.value = { hostId: host.id, action };
   try {
     if (action === 'install_nvidia') {
-      await autoInstallHostGpuApi(host.id, [component]);
+      await autoInstallHostGpuApi(host.id, [component as 'driver' | 'cuda']);
     } else {
       await runHostButtonScriptApi(host.id, action);
     }
@@ -1053,7 +1074,7 @@ async function fillParameters(host: StressHost) {
   const parameter = toolPresets.value.find((item) => item.id === selectedParameterId.value);
   diskOptions.value = { ...(parameter?.disk_options ?? host.disk_options ?? {}) };
   resultTemplateId.value = parameter?.result_template_id ?? host.result_template_id ?? '';
-  kinds.value = [...(parameter?.kinds ?? host.kinds ?? ['x86cpu', 'memory', 'gpu'])];
+  kinds.value = [...(parameter?.kinds ?? host.kinds ?? ['x86cpu', 'memory', 'nvidia_gpu'])];
   durationMin.value = parameter?.duration_min ?? host.duration_min ?? 10;
   percent.value = parameter?.percent ?? host.percent ?? 99;
   memMb.value = parameter?.mem_mb ?? host.mem_mb ?? 0;
@@ -1310,7 +1331,7 @@ async function openHostMonitor(host: StressHost = selectedHost.value) {
   selectedHostId.value = host.id;
   const parameter = toolPresets.value.find((item) => item.id === host.parameter_id);
   const firstKind = parameter?.kinds?.[0] ?? host.kinds?.[0];
-  monitorTab.value = firstKind === 'disk' ? 'disk' : firstKind === 'memory' ? 'memory' : firstKind === 'gpu' ? 'gpu' : 'cpu';
+  monitorTab.value = firstKind === 'disk' ? 'disk' : firstKind === 'memory' ? 'memory' : isGpuKind(firstKind || '') ? 'gpu' : 'cpu';
   if (host.id === 'local') {
     message.warning('请选择远程测试主机');
     return;
@@ -1373,8 +1394,7 @@ onMounted(async () => {
       <Tabs.TabPane key="tools" tab="压力测试参数" />
       <Tabs.TabPane key="result-templates" tab="测试结果模板" />
       <Tabs.TabPane key="tool-configs" tab="功能配置" />
-      <Tabs.TabPane key="gpu" tab="GPU 驱动 / CUDA" />
-      <Tabs.TabPane key="sources" tab="测试源码" />
+      <Tabs.TabPane key="sources" tab="测试工具" />
     </Tabs>
 
     <template v-if="activeTab === 'hosts'">
@@ -1443,7 +1463,7 @@ onMounted(async () => {
               </div>
               <div v-if="hostNeedsGpuEnvironment(record as StressHost)" class="mt-1 space-y-1">
                   <div v-for="component in hostGpuEnvironment(record as StressHost)" :key="component.key" class="flex items-center gap-1 text-xs">
-                    <ToolAction v-if="!component.installed" icon="install" :label="`安装${component.label}`" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'install_nvidia'" @click="runGpuToolAction(record as StressHost, 'install_nvidia', component.key as 'driver' | 'cuda')" />
+                    <ToolAction v-if="!component.installed" icon="install" :label="`安装${component.label}`" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === (component.vendor === 'ascend' ? 'install_ascend' : 'install_nvidia')" @click="runGpuToolAction(record as StressHost, component.vendor === 'ascend' ? 'install_ascend' : 'install_nvidia', component.key as 'driver' | 'cuda' | 'firmware' | 'cann')" />
                     <svg v-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                       <circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" />
                     </svg>
@@ -1453,8 +1473,9 @@ onMounted(async () => {
                       <span v-else>{{ component.version || '版本未关联' }} · 远端缺失</span>
                     </span>
                     <ToolAction icon="refresh" label="重新检测" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="checkingTools.has(record.id)" @click="checkInstalledTools(record as StressHost)" />
+                    <ToolAction v-if="component.vendor === 'ascend'" icon="detect" label="检测昇腾环境" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'check_ascend'" @click="runGpuToolAction(record as StressHost, 'check_ascend')" />
                   </div>
-                  <ToolAction v-if="hostGpuEnvironment(record as StressHost).some((component) => component.installed)" icon="uninstall" label="卸载 NVIDIA 驱动 / CUDA" danger :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'uninstall_nvidia'" @click="runGpuToolAction(record as StressHost, 'uninstall_nvidia')" />
+                  <ToolAction v-if="hostGpuEnvironment(record as StressHost).some((component) => component.installed)" icon="uninstall" :label="hostGpuEnvironment(record as StressHost)[0]?.vendor === 'ascend' ? '卸载昇腾固件 / 驱动 / CANN' : '卸载 NVIDIA 驱动 / CUDA'" danger :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && (runningButtonAction?.action === 'uninstall_nvidia' || runningButtonAction?.action === 'uninstall_ascend')" @click="runGpuToolAction(record as StressHost, hostGpuEnvironment(record as StressHost)[0]?.vendor === 'ascend' ? 'uninstall_ascend' : 'uninstall_nvidia')" />
               </div>
             </div>
           </template>
@@ -1484,11 +1505,8 @@ onMounted(async () => {
     <StressTools v-else-if="activeTab === 'tools'" :host-id="selectedHostId" :host-kinds="selectedHost.kinds" @apply="applyToolPreset" />
     <StressResultTemplates v-else-if="activeTab === 'result-templates'" />
     <ButtonFunctionConfig v-else-if="activeTab === 'tool-configs'" />
-    <Card v-else-if="activeTab === 'sources'" size="small" title="测试源码">
-      <SourceManager :sources="stressSources" @refresh="loadTools" />
-    </Card>
+    <SourceManager v-else-if="activeTab === 'sources'" :sources="stressSources" @refresh="loadTools" />
 
-    <GpuEnvironment v-else-if="activeTab === 'gpu'" />
 
     <Card v-else size="small" title="执行日志">
       <Table :columns="executionColumns" :data-source="executionTasks" :pagination="{ pageSize: 20 }" :row-key="executionTaskKey" size="small">
@@ -1569,7 +1587,7 @@ onMounted(async () => {
         <Tabs v-model:active-key="monitorTab">
           <Tabs.TabPane v-if="monitorKinds.some((kind) => ['cpu', 'x86cpu', 'armcpu'].includes(kind))" key="cpu" tab="CPU利用率" />
           <Tabs.TabPane v-if="monitorKinds.includes('memory')" key="memory" tab="内存利用率" />
-          <Tabs.TabPane v-if="monitorKinds.includes('gpu')" key="gpu" tab="GPU利用率" />
+          <Tabs.TabPane v-if="monitorKinds.some(isGpuKind)" key="gpu" tab="GPU利用率" />
           <Tabs.TabPane v-if="monitorKinds.includes('disk')" key="disk" tab="磁盘IO" />
         </Tabs>
         <div class="my-4 rounded bg-gray-50 p-4 dark:bg-gray-900">

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onUnmounted, ref, watch } from 'vue';
 
 import { Button, Card, Form, Input, Modal, Popconfirm, Select, Table, Tag, message } from 'ant-design-vue';
 
-import { deleteStressSourceApi, importStressSourceApi, updateStressSourceTypesApi, type StressSource } from '#/api';
+import { deleteStressSourceApi, importStressSourceApi, pauseStressSourceDownloadApi, resumeStressSourceDownloadApi, updateStressSourceTypesApi, uploadStressSourceApi, validateStressSourceUrlApi, type StressSource } from '#/api';
+import ToolAction from '../shared/ToolAction.vue';
 
 defineOptions({ name: 'XibmcStressSourceManager' });
 const emit = defineEmits<{ refresh: [] }>();
@@ -13,24 +14,59 @@ const modalOpen = ref(false);
 const editOpen = ref(false);
 const savingTypes = ref(false);
 const editingSource = ref<StressSource | null>(null);
+const validatingUrl = ref(false);
+const urlFilename = ref('');
+const urlError = ref('');
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
+let urlValidateTimer: ReturnType<typeof setTimeout> | undefined;
+watch(
+  () => props.sources.map((source) => source.status).join(','),
+  (statuses) => {
+    if (refreshTimer) clearInterval(refreshTimer);
+    if (/pending|downloading|pausing/.test(statuses)) {
+      refreshTimer = setInterval(() => emit('refresh'), 2000);
+    }
+  },
+  { immediate: true },
+);
+onUnmounted(() => {
+  if (refreshTimer) clearInterval(refreshTimer);
+  if (urlValidateTimer) clearTimeout(urlValidateTimer);
+});
 const editKinds = ref<StressSource['kinds']>([]);
+const files = ref<File[]>([]);
+const folderFiles = ref<File[]>([]);
+const fileInput = ref<HTMLInputElement | null>(null);
+const folderInput = ref<HTMLInputElement | null>(null);
 const form = ref<{ name: string; type: string; location: string; kinds: StressSource['kinds'] }>({
   name: '',
-  type: 'local',
+  type: 'files',
   location: '',
   kinds: [],
 });
+watch(
+  () => [form.value.type, form.value.location],
+  () => {
+    urlFilename.value = '';
+    urlError.value = '';
+    if (urlValidateTimer) clearTimeout(urlValidateTimer);
+    if (form.value.type === 'url' && form.value.location.trim()) {
+      urlValidateTimer = setTimeout(() => void validateUrl(), 600);
+    }
+  },
+);
 const kindOptions = [
   { label: 'CPU', value: 'x86cpu' },
   { label: '内存', value: 'memory' },
   { label: '硬盘', value: 'disk' },
-  { label: 'GPU', value: 'gpu' },
+  { label: 'NVIDIA GPU', value: 'nvidia_gpu' },
+  { label: '昇腾 GPU', value: 'ascend_gpu' },
 ] as const;
 const columns = [
-  { title: '源代码名称', dataIndex: 'name', key: 'name', width: 170 },
-  { title: '导入方式', dataIndex: 'type', key: 'type', width: 120 },
-  { title: '来源', dataIndex: 'location', key: 'location' },
-  { title: '测试类型', dataIndex: 'kinds', key: 'kinds', width: 180 },
+  { title: '工具名称', dataIndex: 'name', key: 'name', width: 170 },
+  { title: '类型', dataIndex: 'artifact_type', key: 'artifact_type', width: 110 },
+  { title: '来源', dataIndex: 'location', key: 'location', width: 220 },
+  { title: '测试类型', dataIndex: 'kinds', key: 'kinds', width: 190 },
   { title: '依赖', dataIndex: 'dependency_status', key: 'dependency_status', width: 280 },
   { title: '文件数', dataIndex: 'file_count', key: 'file_count', width: 90 },
   { title: '大小', dataIndex: 'size_bytes', key: 'size_bytes', width: 110 },
@@ -47,6 +83,8 @@ function formatSize(value = 0) {
 
 function kindLabel(kind: string) {
   if (kind === 'x86cpu' || kind === 'armcpu') return 'CPU';
+  if (kind === 'nvidia_gpu') return 'NVIDIA GPU';
+  if (kind === 'ascend_gpu') return '昇腾 GPU';
   return kind.toUpperCase();
 }
 
@@ -54,22 +92,82 @@ function displayKinds(kinds: string[]) {
   return [...new Set(kinds.map(kindLabel))];
 }
 
-function formatLocation(source: StressSource) {
-  const location = (source.location || '').trim();
-  if (source.type === 'git' || /^https?:\/\//i.test(location)) return location.replace(/\\/g, '/');
-  return location.replace(/\//g, '\\').replace(/\\{2,}/g, '\\').replace(/\\$/, '');
+function sourceLabel(source: StressSource) {
+  if (source.type === 'git' || source.type === 'url') return source.location || '远程仓库';
+  if (source.type === 'archive' || source.artifact_type === 'archive') return '本地压缩包';
+  if (source.artifact_type === 'binary') return '本地二进制文件';
+  return '本地上传';
+}
+
+function sourceStatusLabel(source: StressSource) {
+  if (source.status === 'downloading') return `下载中 ${source.progress || 0}%`;
+  if (source.status === 'pausing') return '正在暂停';
+  if (source.status === 'paused') return `已暂停 ${source.progress || 0}%`;
+  if (source.status === 'error') return `下载失败：${source.error || '未知错误'}`;
+  if (source.status === 'pending') return '等待下载';
+  return '已完成';
+}
+
+function artifactLabel(source: StressSource) {
+  if (source.artifact_type === 'binary') return '二进制';
+  if (source.artifact_type === 'archive' || source.type === 'archive') return '压缩包';
+  return '源码';
 }
 
 function inferKinds(name: string) {
   const lowered = name.toLowerCase();
   if (lowered.includes('stress-ng')) return ['x86cpu', 'memory', 'disk'] as StressSource['kinds'];
-  if (lowered.includes('gpu-burn') || lowered.includes('gpu_burn')) return ['gpu'] as StressSource['kinds'];
+  if (lowered.includes('gpu-burn') || lowered.includes('gpu_burn')) return ['nvidia_gpu'] as StressSource['kinds'];
+  if (lowered.includes('ascend') || lowered.includes('npu')) return ['ascend_gpu'] as StressSource['kinds'];
   return [] as StressSource['kinds'];
 }
 
+function selectedUploadCount() {
+  return form.value.type === 'files' ? files.value.length : folderFiles.value.length;
+}
+
+function selectFiles(value: FileList | null, target: 'files' | 'folder') {
+  const selected = Array.from(value || []);
+  if (target === 'files') files.value = selected;
+  if (target === 'folder') folderFiles.value = selected;
+  const first = selected[0];
+  if (first && !form.value.name) {
+    form.value.name = first.name.replace(/\.(zip|tar|gz|tgz|bz2|xz|7z|run|bin)$/i, '');
+    form.value.kinds = inferKinds(form.value.name);
+  }
+}
+
 function openNew() {
-  form.value = { name: '', type: 'local', location: '', kinds: [] };
+  form.value = { name: '', type: 'files', location: '', kinds: [] };
+  urlFilename.value = '';
+  urlError.value = '';
+  files.value = [];
+  folderFiles.value = [];
   modalOpen.value = true;
+}
+
+async function validateUrl() {
+  if (form.value.type !== 'url' || !form.value.location.trim()) return;
+  validatingUrl.value = true;
+  try {
+    const result = await validateStressSourceUrlApi(form.value.location.trim());
+    urlFilename.value = result.filename;
+  } catch (error: any) {
+    urlFilename.value = '';
+    urlError.value = error?.message || 'URL 无法访问';
+  } finally {
+    validatingUrl.value = false;
+  }
+}
+
+async function toggleSourceDownload(source: StressSource) {
+  try {
+    if (source.status === 'downloading' || source.status === 'pausing') await pauseStressSourceDownloadApi(source.id);
+    else await resumeStressSourceDownloadApi(source.id);
+    emit('refresh');
+  } catch (error: any) {
+    message.error(error?.message || '下载操作失败');
+  }
 }
 
 function openEdit(source: StressSource) {
@@ -83,7 +181,7 @@ async function saveTypes() {
   savingTypes.value = true;
   try {
     await updateStressSourceTypesApi(editingSource.value.id, editKinds.value);
-    message.success('源代码测试类型已更新');
+    message.success('测试工具类型已更新');
     editOpen.value = false;
     emit('refresh');
   } finally {
@@ -92,20 +190,40 @@ async function saveTypes() {
 }
 
 async function importSource() {
-  if (!form.value.name.trim() || !form.value.location.trim()) {
-    message.warning('请填写源代码名称和来源');
+  if (!form.value.name.trim()) {
+    message.warning('请填写工具名称');
     return;
   }
   if (!form.value.kinds.length) {
-    message.warning('请选择源代码支持的测试类型');
+    message.warning('请选择测试工具支持的测试类型');
+    return;
+  }
+  if (form.value.type === 'git' && !form.value.location.trim()) {
+    message.warning('请填写 Git 仓库地址');
+    return;
+  }
+  if (form.value.type === 'url' && (!form.value.location.trim() || !urlFilename.value)) {
+    message.warning('请先输入并校验可用的 URL');
+    return;
+  }
+  if (!['git', 'url'].includes(form.value.type) && !selectedUploadCount()) {
+    message.warning('请选择要上传的文件');
     return;
   }
   importing.value = true;
   try {
-    await importStressSourceApi(form.value);
-    message.success('源代码导入成功');
+    if (form.value.type === 'git' || form.value.type === 'url') {
+      await importStressSourceApi(form.value.type === 'url' ? { ...form.value, filename: urlFilename.value } : form.value);
+    } else {
+      const uploaded = form.value.type === 'files' ? files.value : folderFiles.value;
+      const relativePaths = form.value.type === 'folder' ? uploaded.map((file) => (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name) : [];
+      await uploadStressSourceApi(form.value, uploaded, relativePaths);
+    }
+    message.success('测试工具导入成功');
     modalOpen.value = false;
     emit('refresh');
+  } catch (error: any) {
+    message.error(error?.response?.data?.detail || error?.data?.detail || error?.message || '测试工具保存失败，请检查上传文件格式');
   } finally {
     importing.value = false;
   }
@@ -113,20 +231,19 @@ async function importSource() {
 
 async function remove(source: StressSource) {
   await deleteStressSourceApi(source.id);
-  message.success('源代码已删除');
+  message.success('测试工具已删除');
   emit('refresh');
 }
 </script>
 
 <template>
-  <Card size="small" title="源代码管理">
-    <template #extra><Button type="primary" @click="openNew">新建源代码</Button></template>
+  <Card size="small" title="测试工具管理">
+    <template #extra><Button type="primary" @click="openNew">新建测试工具</Button></template>
     <Table :columns="columns" :data-source="props.sources" :pagination="{ pageSize: 10 }" row-key="id" size="small">
       <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'type'">
-          <Tag :color="record.type === 'git' ? 'purple' : record.type === 'archive' ? 'blue' : 'green'">
-            {{ record.type === 'git' ? 'Git 仓库' : record.type === 'archive' ? '本地压缩包' : '本地文件夹' }}
-          </Tag>
+        <template v-if="column.dataIndex === 'artifact_type'">
+          <Tag :color="record.available === false ? 'default' : record.artifact_type === 'binary' ? 'purple' : record.artifact_type === 'archive' || record.type === 'archive' ? 'blue' : 'green'">{{ record.available === false ? '不可用' : artifactLabel(record as StressSource) }}</Tag>
+          <div v-for="architecture in record.architectures || []" :key="architecture" class="mt-1 text-xs text-gray-500">{{ architecture }}</div>
         </template>
         <template v-else-if="column.dataIndex === 'size_bytes'">{{ formatSize(record.size_bytes) }}</template>
         <template v-else-if="column.dataIndex === 'precompiled'">
@@ -136,7 +253,14 @@ async function remove(source: StressSource) {
             <div class="text-gray-400">{{ item.os_family }} {{ item.os_version }} · {{ item.arch }}</div>
           </div>
         </template>
-        <template v-else-if="column.dataIndex === 'location'"><span class="block truncate font-mono text-xs" :title="formatLocation(record as StressSource)">{{ formatLocation(record as StressSource) }}</span></template>
+        <template v-else-if="column.dataIndex === 'location'">
+          <div v-if="record.type === 'url'" class="space-y-1 text-xs">
+            <a :href="record.location" target="_blank" rel="noreferrer" class="block truncate text-blue-600" :title="record.location">{{ record.location }}</a>
+            <div class="truncate font-mono text-gray-500" :title="record.filename">{{ record.filename }}</div>
+            <div :class="record.status === 'error' ? 'text-red-500' : record.status === 'success' ? 'text-green-600' : 'text-blue-600'">{{ sourceStatusLabel(record as StressSource) }}</div>
+          </div>
+          <span v-else class="block truncate text-xs" :title="sourceLabel(record as StressSource)">{{ sourceLabel(record as StressSource) }}</span>
+        </template>
         <template v-else-if="column.dataIndex === 'kinds'">
           <Tag v-for="kind in displayKinds(record.kinds)" :key="kind" color="blue">{{ kind }}</Tag>
         </template>
@@ -148,40 +272,49 @@ async function remove(source: StressSource) {
           <Tag v-else color="error">依赖缺失（未配置依赖）</Tag>
         </template>
         <template v-else-if="column.dataIndex === 'action'">
+          <ToolAction v-if="record.type === 'url' && ['downloading', 'pausing', 'paused', 'error', 'pending'].includes(record.status || '')" :icon="record.status === 'downloading' || record.status === 'pausing' ? 'stop' : 'refresh'" :label="record.status === 'downloading' || record.status === 'pausing' ? '暂停下载' : record.status === 'error' ? '重试下载' : '继续下载'" icon-only @click="toggleSourceDownload(record as StressSource)" />
           <Button size="small" type="link" @click="openEdit(record as StressSource)">编辑</Button>
-          <Popconfirm title="确认删除该源代码？" @confirm="remove(record as StressSource)"><Button danger size="small" type="link">删除</Button></Popconfirm>
+          <Popconfirm title="确认删除该测试工具？" @confirm="remove(record as StressSource)"><Button danger size="small" type="link">删除</Button></Popconfirm>
         </template>
       </template>
     </Table>
 
-    <Modal v-model:open="modalOpen" title="新建源代码" :confirm-loading="importing" width="760px" @ok="importSource">
+    <Modal v-model:open="modalOpen" title="新建测试工具" :confirm-loading="importing" width="760px" @ok="importSource">
       <Form layout="vertical">
-        <Form.Item label="源代码名称"><Input v-model:value="form.name" placeholder="stress-ng / gpu-burn" @change="form.kinds = inferKinds(form.name)" /></Form.Item>
+        <Form.Item label="工具名称"><Input v-model:value="form.name" placeholder="stress-ng / gpu-burn / 自定义工具" @change="form.kinds = inferKinds(form.name)" /></Form.Item>
         <Form.Item label="导入方式">
-          <Select
-            v-model:value="form.type"
-            :options="[{ label: '本地压缩包', value: 'archive' }, { label: '本地文件夹', value: 'local' }, { label: 'Git 仓库地址', value: 'git' }]"
-          />
+          <Select v-model:value="form.type" :options="[{ label: '本地文件', value: 'files' }, { label: '本地文件夹', value: 'folder' }, { label: 'URL 下载', value: 'url' }, { label: 'Git 仓库', value: 'git' }]" />
         </Form.Item>
-        <Form.Item label="来源">
-          <Input
-            v-model:value="form.location"
-            :placeholder="form.type === 'archive' ? 'D:\\downloads\\stress-ng.tar.gz' : form.type === 'git' ? 'https://github.com/ColinIanKing/stress-ng.git' : 'D:\\github代码库\\stress-ng'"
-          />
+        <Form.Item v-if="form.type === 'git' || form.type === 'url'" label="来源">
+          <Input v-model:value="form.location" :placeholder="form.type === 'git' ? 'https://github.com/ColinIanKing/stress-ng.git' : 'https://example.com/tool.tar.gz'" />
+          <div v-if="form.type === 'url' && urlFilename" class="mt-1 flex items-center gap-1 text-xs text-gray-500">
+            <svg class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
+            <span class="break-all">{{ urlFilename }}</span>
+          </div>
+          <div v-if="form.type === 'url' && urlError" class="mt-1 text-xs text-red-500">{{ urlError }}</div>
+          <div v-if="form.type === 'url' && validatingUrl" class="mt-1 text-xs text-gray-400">正在校验 URL...</div>
+        </Form.Item>
+        <Form.Item v-else-if="form.type === 'files'" label="本地文件 / 压缩包">
+          <Button @click="fileInput?.click()">选择文件</Button><input ref="fileInput" style="display: none" type="file" multiple @change="selectFiles(($event.target as HTMLInputElement).files, 'files')" />
+          <div class="mt-2 text-xs text-gray-500">已选择 {{ files.length }} 个文件</div>
+          <div v-for="file in files" :key="`${file.name}-${file.size}`" class="max-h-40 overflow-y-auto font-mono text-xs text-gray-600">{{ file.name }}</div>
+        </Form.Item>
+        <Form.Item v-else-if="form.type === 'folder'" label="本地文件夹">
+          <Button @click="folderInput?.click()">选择文件夹</Button><input ref="folderInput" style="display: none" type="file" webkitdirectory multiple @change="selectFiles(($event.target as HTMLInputElement).files, 'folder')" />
+          <div class="mt-2 text-xs text-gray-500">已选择 {{ folderFiles.length }} 个文件</div>
+          <div v-for="file in folderFiles" :key="`${file.name}-${file.size}`" class="max-h-40 overflow-y-auto font-mono text-xs text-gray-600">{{ (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name }}</div>
         </Form.Item>
         <Form.Item label="测试类型">
-          <Select v-model:value="form.kinds" mode="multiple" :options="kindOptions.map((item) => ({ ...item }))" placeholder="选择源码支持的测试类型" />
+          <Select v-model:value="form.kinds" mode="multiple" :options="kindOptions.map((item) => ({ ...item }))" placeholder="选择测试工具支持的测试类型" />
         </Form.Item>
       </Form>
     </Modal>
 
-    <Modal v-model:open="editOpen" title="编辑源代码测试类型" :confirm-loading="savingTypes" width="640px" @ok="saveTypes">
+    <Modal v-model:open="editOpen" title="编辑测试工具类型" :confirm-loading="savingTypes" width="640px" @ok="saveTypes">
       <Form layout="vertical">
-        <Form.Item label="源代码名称"><Input :value="editingSource?.name" disabled /></Form.Item>
-        <Form.Item label="来源"><Input :value="editingSource ? formatLocation(editingSource) : ''" disabled /></Form.Item>
-        <Form.Item label="测试类型">
-          <Select v-model:value="editKinds" mode="multiple" :options="kindOptions.map((item) => ({ ...item }))" />
-        </Form.Item>
+        <Form.Item label="工具名称"><Input :value="editingSource?.name" disabled /></Form.Item>
+        <Form.Item label="来源"><Input :value="editingSource ? sourceLabel(editingSource) : ''" disabled /></Form.Item>
+        <Form.Item label="测试类型"><Select v-model:value="editKinds" mode="multiple" :options="kindOptions.map((item) => ({ ...item }))" /></Form.Item>
       </Form>
     </Modal>
   </Card>

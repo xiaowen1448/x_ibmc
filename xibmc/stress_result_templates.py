@@ -81,6 +81,8 @@ def get_template(template_id: str) -> dict[str, Any] | None:
 def default_for_kind(kind: str) -> dict[str, Any] | None:
     if kind in {"cpu", "x86cpu", "armcpu"}:
         kind = "cpu"
+    elif kind in {"nvidia_gpu", "ascend_gpu"}:
+        kind = "gpu"
     return next((item for item in list_templates() if item.get("enabled") and kind in (item.get("kinds") or [item.get("kind")])), None)
 
 
@@ -271,7 +273,7 @@ def _performance_summary(run: Any) -> dict[str, Any]:
                 "max_memory_percent": round(max(memory_values), 2) if memory_values else None,
                 "exit_code": item.get("exit_code"),
             }
-        elif kind == "gpu":
+        elif kind in {"gpu", "nvidia_gpu", "ascend_gpu"}:
             gpu_metrics = [gpu for metric in metrics for gpu in (metric.get("gpus") or [])]
             gpu_report = item.get("gpu_report") or (run.result or {}).get("gpu_report") or {}
             gpu_results = gpu_report.get("results") or {}

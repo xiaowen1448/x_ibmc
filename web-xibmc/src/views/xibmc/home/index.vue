@@ -49,6 +49,14 @@ const MODULES: ModuleEntry[] = [
     accent: 'cyan',
   },
   {
+    title: 'GPU驱动管理',
+    desc: 'GPU 驱动 / CUDA 组合配置、安装任务与执行日志统一管理',
+    icon: 'lucide:cpu',
+    path: '/xibmc/gpu',
+    category: 'assets',
+    accent: 'violet',
+  },
+  {
     title: 'tftpd 服务',
     desc: 'tftpd64 风格多协议控制台：TFTP、DNS、SNTP、Syslog 与 TFTP 客户端',
     icon: 'lucide:folder-sync',

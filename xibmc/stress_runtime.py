@@ -22,7 +22,11 @@ from .stress import StressParams, _run_local_cpu, _run_local_gpu, _run_local_mem
 from .stress_workers import GPU_WORKER, METRICS_WORKER, STRESS_WORKER
 
 CPU_KINDS = ("cpu", "x86cpu", "armcpu")
-VALID_KINDS = (*CPU_KINDS, "memory", "disk", "gpu")
+VALID_KINDS = (*CPU_KINDS, "memory", "disk", "gpu", "nvidia_gpu", "ascend_gpu")
+
+
+def is_gpu_kind(kind: str) -> bool:
+    return kind in {"gpu", "nvidia_gpu", "ascend_gpu"}
 TOOL_LABELS = {"auto": "自动选择", "stress-ng": "stress-ng", "memory-stress-ng": "stress-ng（内存）", "memory-stress-ng-floor": "stress-ng（内存保留 6GB）", "gpu_burn": "gpu_burn", "cuda-driver": "CUDA Driver API", "musa-stress": "MUSA / MTT S3000"}
 _LAST_DISK_IO: tuple[float, int, int] | None = None
 
@@ -138,7 +142,7 @@ def selected_kinds(params: StressParams, payload: dict[str, Any] | None = None) 
     if isinstance(kinds, str):
         kinds = [kinds]
     selected = [kind for kind in kinds if kind in VALID_KINDS]
-    return selected or (["x86cpu", "armcpu", "memory", "gpu"] if params.kind == "all" else [params.kind])
+    return selected or (["x86cpu", "armcpu", "memory", "nvidia_gpu"] if params.kind == "all" else [params.kind])
 
 
 def parameter_summary(params: StressParams, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -156,6 +160,8 @@ def parameter_summary(params: StressParams, payload: dict[str, Any] | None = Non
         "memory": {"percent": params.mem_percent, "size_mb": params.mem_mb or "auto", "tool": "stress-ng"},
         "disk": {**(params.disk_options or (payload or {}).get("disk_options") or {}), "tool": (payload or {}).get("tool") or "stress-ng"},
         "gpu": {"memory_percent": params.mem_percent, "index": params.gpu_index or "all", "tool": tool, "exe_path": params.exe_path or "auto"},
+        "nvidia_gpu": {"memory_percent": params.mem_percent, "index": params.gpu_index or "all", "tool": tool, "exe_path": params.exe_path or "auto"},
+        "ascend_gpu": {"memory_percent": params.mem_percent, "index": params.gpu_index or "all", "tool": tool, "exe_path": params.exe_path or "auto"},
     }
     return {key: value for key, value in summary.items() if key in kinds or key in ("duration_sec", "kinds")}
 
@@ -686,7 +692,7 @@ class RuntimeManager:
 
     def start(self, payload: dict[str, Any]) -> str:
         params = normalize_request(payload)
-        if "gpu" in selected_kinds(params, payload) and payload.get("tool") == "stress-ng":
+        if any(is_gpu_kind(kind) for kind in selected_kinds(params, payload)) and payload.get("tool") == "stress-ng":
             raise ValueError("stress-ng 不支持 GPU 压测，请选择 auto、cuda-driver 或 gpu_burn")
         host_id = str(payload.get("host_id") or "")
         hostname = "客户端（本机）"
@@ -1429,7 +1435,7 @@ class RuntimeManager:
             gpu_report = None
             for kind in kinds:
                 rc = poll_remote(f"cat {base}/{kind}.rc 2>/dev/null").stdout.strip()
-                log_command = f"cat {base}/{kind}.log 2>/dev/null" if kind in {"disk", "gpu"} else f"tail -n 80 {base}/{kind}.log 2>/dev/null"
+                log_command = f"cat {base}/{kind}.log 2>/dev/null" if kind == "disk" or is_gpu_kind(kind) else f"tail -n 80 {base}/{kind}.log 2>/dev/null"
                 log = transport.read_text(f"{base}/{kind}.log") if kind == "disk" else poll_remote(log_command).stdout
                 if kind == "disk":
                     if not rc:

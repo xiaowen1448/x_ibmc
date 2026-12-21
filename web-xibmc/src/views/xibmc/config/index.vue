@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
@@ -8,15 +8,13 @@ import {
   Alert,
   Card,
   Checkbox,
-  Col,
   Descriptions,
   DescriptionsItem,
   Empty,
   Input,
-  Modal,
-  Row,
   Select,
   Space,
+  Tabs,
   Tag,
   message,
 } from 'ant-design-vue';
@@ -47,7 +45,6 @@ defineOptions({ name: 'XibmcConfig' });
 type ConfigSection = 'brand' | 'credentials' | 'models' | 'ipmi-client' | 'dism-client';
 
 const activeSection = ref<ConfigSection>('brand');
-const sectionOpen = ref(false);
 
 interface BrandForm {
   name: string;
@@ -251,80 +248,16 @@ async function importDismSource() {
   }
 }
 
-const configItems = computed(() => [
-  {
-    key: 'brand' as const,
-    title: '界面品牌',
-    description: '左上角名称、浏览器标题和 Logo。',
-    summary: brand.value.name || brand.value.default_name,
-    action: '配置界面',
-  },
-  {
-    key: 'credentials' as const,
-    title: '默认密码',
-    description: '系统用户密码与厂商带外密码统一管理。',
-    summary: credSummary.value
-      ? `${credSummary.value.total} 个厂商 · ${credSummary.value.customized} 个已自定义`
-      : '密码与凭据管理',
-    action: '管理密码',
-  },
-  {
-    key: 'models' as const,
-    title: '机型库',
-    description: '查看机型 CPU、内存、RAID 与支持系统。',
-    summary: `${models.value.length} 个机型`,
-    action: '查看机型',
-  },
-  {
-    key: 'ipmi-client' as const,
-    title: '通用 IPMI 客户端',
-    description: '配置 ipmitool 源码、分支、本地二进制和构建命令。',
-    summary: ipmiStatus.value?.available ? `已检测 · ${ipmiStatus.value.version || 'ipmitool'}` : 'ipmitool · 待配置 / 检测',
-    action: '配置客户端',
-  },
-  {
-    key: 'dism-client' as const,
-    title: 'DISM 工具',
-    description: '配置 Dism-Multi-language 源码、本地程序、架构和验证命令。',
-    summary: dismStatus.value?.available ? `已检测 · ${dismStatus.value.version || 'DISM'}` : 'DISM · 待配置 / 检测',
-    action: '配置工具',
-  },
-]);
-
-const activeSectionTitle = computed(
-  () => configItems.value.find((item) => item.key === activeSection.value)?.title ?? '配置',
-);
-
-function openSection(section: ConfigSection) {
-  activeSection.value = section;
-  sectionOpen.value = true;
-}
-
 onMounted(async () => {
   await Promise.all([loadBrand(), loadModels(), loadCredSummary(), loadIpmiClient(), loadDismClient()]);
 });
 </script>
 
 <template>
-  <Page description="配置项按行展示，点击后在子窗体中管理详情。" title="配置">
-    <Card size="small">
-      <div
-        v-for="item in configItems"
-        :key="item.key"
-        class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 py-3 last:border-b-0 dark:border-gray-800"
-      >
-        <div class="min-w-0 flex-1">
-          <div class="font-medium">{{ item.title }}</div>
-          <div class="mt-1 text-xs text-gray-500">{{ item.description }}</div>
-          <div class="mt-1 truncate text-xs text-gray-400">{{ item.summary }}</div>
-        </div>
-        <Button type="link" @click="openSection(item.key)">{{ item.action }}</Button>
-      </div>
-    </Card>
-
-    <Modal v-model:open="sectionOpen" :title="activeSectionTitle" width="900px" :footer="null">
-      <Row :gutter="[12, 12]">
-        <Col v-show="activeSection === 'brand'" :xs="24" :lg="24">
+  <Page description="配置功能按横向页签切换，与压力测试页面布局保持一致。" title="配置">
+    <Tabs v-model:active-key="activeSection">
+      <Tabs.TabPane key="brand" tab="界面品牌">
+        <div>
           <Card size="small" title="界面品牌（左上角 logo 与文字）">
             <div class="flex flex-col gap-3">
               <div class="flex flex-col gap-1">
@@ -351,13 +284,17 @@ onMounted(async () => {
               </div>
             </div>
           </Card>
-        </Col>
+        </div>
+      </Tabs.TabPane>
 
-        <Col v-show="activeSection === 'credentials'" :xs="24" :lg="24">
+      <Tabs.TabPane key="credentials" tab="默认密码">
+        <div>
           <CredPanel embedded />
-        </Col>
+        </div>
+      </Tabs.TabPane>
 
-        <Col v-show="activeSection === 'models'" :xs="24" :lg="24">
+      <Tabs.TabPane key="models" tab="机型库">
+        <div>
           <Card size="small" title="机型配置获取">
             <Select
               v-model:value="modelKey"
@@ -381,9 +318,11 @@ onMounted(async () => {
             </div>
             <Empty v-else description="选择机型查看规格" />
           </Card>
-        </Col>
+        </div>
+      </Tabs.TabPane>
 
-        <Col v-show="activeSection === 'ipmi-client'" :xs="24" :lg="24">
+      <Tabs.TabPane key="ipmi-client" tab="通用 IPMI 客户端">
+        <div>
           <Card v-if="ipmiSettings" size="small" title="通用 IPMI 客户端（ipmitool）">
             <Alert class="mb-3" type="info" show-icon message="源码来源：https://github.com/ipmitool/ipmitool" />
             <Space class="mb-3" wrap>
@@ -412,9 +351,11 @@ onMounted(async () => {
               <Button @click="loadIpmiClient">刷新状态</Button>
             </div>
           </Card>
-        </Col>
+        </div>
+      </Tabs.TabPane>
 
-        <Col v-show="activeSection === 'dism-client'" :xs="24" :lg="24">
+      <Tabs.TabPane key="dism-client" tab="DISM 工具">
+        <div>
           <Card v-if="dismSettings" size="small" title="DISM 工具（Dism-Multi-language）">
             <Alert class="mb-3" type="info" show-icon message="源码来源：https://github.com/Chuyu-Team/Dism-Multi-language" />
             <Space class="mb-3" wrap>
@@ -441,8 +382,8 @@ onMounted(async () => {
               <Button @click="loadDismClient">刷新状态</Button>
             </div>
           </Card>
-        </Col>
-      </Row>
-    </Modal>
+        </div>
+      </Tabs.TabPane>
+    </Tabs>
   </Page>
 </template>

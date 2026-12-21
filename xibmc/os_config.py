@@ -50,6 +50,22 @@ def _public_record(record: dict[str, Any] | None) -> dict[str, Any] | None:
     result.setdefault("connection_status", "connected" if result.get("status") in {"connected", "collected"} else "disconnected")
     result.setdefault("connection_message", "")
     result.setdefault("connection_checked_at", 0)
+    gpu_info = result.get("gpu_info")
+    if isinstance(gpu_info, dict) and gpu_info.get("profile_id"):
+        try:
+            profile = _get_gpu_profile(str(gpu_info["profile_id"]))
+            vendor = profile.get("vendor") or ""
+            gpu_info.setdefault("vendor", vendor)
+            if vendor == "nvidia":
+                gpu_info.setdefault("nvidia_driver_version", profile.get("driver_version") or "")
+                gpu_info.setdefault("nvidia_cuda_version", profile.get("cuda_version") or "")
+            elif vendor == "ascend":
+                gpu_info.setdefault("ascend_driver_version", profile.get("driver_version") or "")
+                gpu_info.setdefault("ascend_cann_version", profile.get("cann_version") or "")
+                firmware_url = profile.get("firmware_url") or ""
+                gpu_info.setdefault("ascend_firmware_version", firmware_url.split("npu-firmware_")[-1].split(".run")[0] if "npu-firmware_" in firmware_url else "")
+        except ValueError:
+            pass
     result.pop("password_enc", None)
     return result
 
@@ -807,6 +823,8 @@ def _ensure_gpu_host(record: dict[str, Any]) -> dict[str, Any]:
         "kinds": ["gpu"],
         "gpu_install_enabled": True,
         "gpu_profile_id": str(gpu_info.get("profile_id") or ""),
+        "ascend_profile_id": str(gpu_info.get("profile_id") or "") if gpu_info.get("vendor") == "ascend" else "",
+        "gpu_vendor": str(gpu_info.get("vendor") or ""),
         "note": f"操作系统配置记录 {record['id']}",
     }
     saved = stress_hosts.save_host(payload, host_id, preserve_status=True)
@@ -822,11 +840,11 @@ def _match_gpu_profile(models: list[str]) -> dict[str, Any] | None:
 
 
 def _matching_gpu_profiles(models: list[str]) -> list[dict[str, Any]]:
-    from . import gpu_profiles
+    from . import domestic_gpu_profiles, gpu_profiles
 
     normalized_models = [re.sub(r"\s+", " ", model).strip().upper() for model in models if model.strip()]
     matches: list[tuple[int, dict[str, Any]]] = []
-    for profile in gpu_profiles.list_profiles():
+    for profile in gpu_profiles.list_profiles() + domestic_gpu_profiles.list_profiles():
         score = 0
         for configured in profile.get("gpu_models") or []:
             candidate = re.sub(r"\s+", " ", str(configured)).strip().upper()
@@ -863,16 +881,34 @@ def _host_system_id(record: dict[str, Any]) -> str:
 
 
 def compatible_gpu_profiles(record: dict[str, Any], models: list[str] | None = None) -> list[dict[str, Any]]:
-    from . import gpu_profiles
+    from . import domestic_gpu_profiles, gpu_profiles
 
-    system_id = _host_system_id(record)
-    arch = str((record.get("system") or {}).get("arch") or "").lower()
-    candidates = _matching_gpu_profiles(models) if models else gpu_profiles.list_profiles()
+    system = record.get("system") or {}
+    arch = str(system.get("arch") or "").lower()
+    if not arch:
+        kernel = str(system.get("kernel") or "").lower()
+        arch = "aarch64" if "aarch64" in kernel or "arm64" in kernel else "x86_64" if "x86_64" in kernel else ""
+    arch = "aarch64" if "arm" in arch or "aarch" in arch else "x86_64" if "x86" in arch or "amd" in arch else arch
+    candidates = _matching_gpu_profiles(models) if models else []
+    known_ids = {item.get("id") for item in candidates}
+    candidates.extend(item for item in gpu_profiles.list_profiles() + domestic_gpu_profiles.list_profiles() if item.get("id") not in known_ids)
     return [
         profile for profile in candidates
-        if system_id in (profile.get("systems") or [])
-        and (not arch or not profile.get("arch") or str(profile.get("arch")).lower() == arch)
+        if not arch or not profile.get("arch") or (
+            "aarch64" if "arm" in str(profile.get("arch")).lower() or "aarch" in str(profile.get("arch")).lower()
+            else "x86_64" if "x86" in str(profile.get("arch")).lower() or "amd" in str(profile.get("arch")).lower()
+            else str(profile.get("arch")).lower()
+        ) == arch
     ]
+
+
+def _get_gpu_profile(profile_id: str) -> dict[str, Any]:
+    from . import domestic_gpu_profiles, gpu_profiles
+
+    try:
+        return gpu_profiles.get_profile(profile_id)
+    except ValueError:
+        return domestic_gpu_profiles.get_profile(profile_id)
 
 
 def _save_gpu_info(record_id: str, gpu_info: dict[str, Any]) -> dict[str, Any]:
@@ -908,6 +944,13 @@ def detect_gpu(record_id: str) -> dict[str, Any]:
         result = transport.run("nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null", timeout=30)
         if result.exit_code == 0 and result.stdout.strip():
             models = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        ascend_result = transport.run("npu-smi info 2>/dev/null || true", timeout=30)
+        for line in (ascend_result.stdout or "").splitlines():
+            if re.search(r"Ascend|Atlas|310P|310B|910B|A2|A3", line, re.IGNORECASE):
+                models.append(re.sub(r"^[^:]+:\s*", "", line).strip())
+        if not any(re.search(r"Ascend|Atlas|310P|310B|910B", model, re.IGNORECASE) for model in models):
+            ascend_pci = transport.run("lspci -nn 2>/dev/null | grep -i 'Ascend' || true", timeout=30)
+            models.extend(line.split(":", 2)[-1].strip() for line in (ascend_pci.stdout or "").splitlines() if line.strip())
         if not models:
             result = transport.run("lspci -nn 2>/dev/null | grep -i 'NVIDIA' || true", timeout=30)
             for line in (result.stdout or "").splitlines():
@@ -937,10 +980,21 @@ def detect_gpu(record_id: str) -> dict[str, Any]:
         "profile_name": (profile or {}).get("name") or "",
         "driver_version": (profile or {}).get("driver_version") or "",
         "cuda_version": (profile or {}).get("cuda_version") or "",
+        "cann_version": (profile or {}).get("cann_version") or "",
+        "firmware_version": ((profile or {}).get("firmware_url") or "").split("npu-firmware_")[-1].split(".run")[0] if "npu-firmware_" in ((profile or {}).get("firmware_url") or "") else "",
         "profiles": matching_profiles,
         "profile_mismatch": bool(gpu_info.get("profile_id") and not any(item.get("id") == gpu_info.get("profile_id") for item in matching_profiles)),
         "driver_installed": bool((checks.get("NVIDIA 驱动") or {}).get("ok")),
         "cuda_installed": bool((checks.get("CUDA Toolkit") or {}).get("ok")),
+        "firmware_installed": bool((checks.get("Ascend 驱动 / 固件") or {}).get("ok")),
+        "ascend_driver_installed": bool((checks.get("Ascend 驱动 / 固件") or {}).get("ok")),
+        "ascend_cann_installed": bool((checks.get("Ascend CANN") or {}).get("ok")),
+        "vendor": (profile or {}).get("vendor") or ("ascend" if any("Ascend" in model or "Atlas" in model for model in models) else "nvidia"),
+        "nvidia_driver_version": (profile or {}).get("driver_version") or "" if (profile or {}).get("vendor") == "nvidia" else "",
+        "nvidia_cuda_version": (profile or {}).get("cuda_version") or "" if (profile or {}).get("vendor") == "nvidia" else "",
+        "ascend_driver_version": (profile or {}).get("driver_version") or "" if (profile or {}).get("vendor") == "ascend" else "",
+        "ascend_cann_version": (profile or {}).get("cann_version") or "" if (profile or {}).get("vendor") == "ascend" else "",
+        "ascend_firmware_version": ((profile or {}).get("firmware_url") or "").split("npu-firmware_")[-1].split(".run")[0] if (profile or {}).get("vendor") == "ascend" and "npu-firmware_" in ((profile or {}).get("firmware_url") or "") else "",
         "checked_at": time.time(),
         "stress_host_id": host["id"],
         "environment_error": environment_error,
@@ -950,8 +1004,8 @@ def detect_gpu(record_id: str) -> dict[str, Any]:
     return {"ok": True, "record": updated, "gpu_info": gpu_info}
 
 
-def install_gpu(record_id: str, profile_id: str = "", components: list[str] | None = None) -> dict[str, Any]:
-    from . import gpu_profiles
+def install_gpu(record_id: str, profile_id: str = "", components: list[str] | None = None, vendor: str = "") -> dict[str, Any]:
+    from . import domestic_gpu_profiles, gpu_profiles
 
     record = _internal_record(record_id)
     if not record:
@@ -960,19 +1014,29 @@ def install_gpu(record_id: str, profile_id: str = "", components: list[str] | No
     profile_id = str(profile_id or gpu_info.get("profile_id") or "")
     if not profile_id:
         raise ValueError("未匹配到 NVIDIA GPU 驱动与 CUDA 组合，请检查 GPU 型号")
-    profile = gpu_profiles.get_profile(profile_id)
+    profile = _get_gpu_profile(profile_id)
+    if vendor and profile.get("vendor") and profile["vendor"] != vendor:
+        raise ValueError("所选驱动组合与组件厂商不匹配")
     if not any(item.get("id") == profile_id for item in compatible_gpu_profiles(record, gpu_info.get("models"))):
         raise ValueError("压力测试参数不匹配：驱动 / CUDA 配置与主机系统类型或架构不兼容")
     components = components or ["driver", "cuda"]
-    if any(component not in ("driver", "cuda") for component in components):
+    allowed_components = ("driver", "cuda") if profile.get("vendor") == "nvidia" else ("firmware", "driver", "cann")
+    if any(component not in allowed_components for component in components):
         raise ValueError("GPU 安装组件不正确")
     gpu_info.update({
         "profile_id": profile["id"], "profile_name": profile["name"],
         "driver_version": profile["driver_version"], "cuda_version": profile["cuda_version"],
+        "cann_version": profile.get("cann_version") or "",
+        "vendor": profile.get("vendor") or "nvidia",
+        "nvidia_driver_version": profile.get("driver_version") or "" if profile.get("vendor") == "nvidia" else "",
+        "nvidia_cuda_version": profile.get("cuda_version") or "" if profile.get("vendor") == "nvidia" else "",
+        "ascend_driver_version": profile.get("driver_version") or "" if profile.get("vendor") == "ascend" else "",
+        "ascend_cann_version": profile.get("cann_version") or "" if profile.get("vendor") == "ascend" else "",
+        "ascend_firmware_version": (profile.get("firmware_url") or "").split("npu-firmware_")[-1].split(".run")[0] if profile.get("vendor") == "ascend" and "npu-firmware_" in (profile.get("firmware_url") or "") else "",
     })
     record["gpu_info"] = gpu_info
     host = _ensure_gpu_host(record)
-    job_id = gpu_profiles.manager.start_auto(host["id"], components, profile_id=profile_id)
+    job_id = gpu_profiles.manager.start_auto(host["id"], components, profile_id=profile_id) if profile.get("vendor") == "nvidia" else gpu_profiles.manager.start_ascend(host["id"], profile_id, components)
     gpu_info["last_job_id"] = job_id
     _save_gpu_info(record_id, gpu_info)
     operation_logs.record("GPU_INSTALL", f"os-config:{record_id}", 200, 0, f"开始安装 {gpu_info.get('profile_name') or profile_id}")
@@ -980,34 +1044,42 @@ def install_gpu(record_id: str, profile_id: str = "", components: list[str] | No
 
 
 def select_gpu_profile(record_id: str, profile_id: str) -> dict[str, Any]:
-    from . import gpu_profiles
+    from . import domestic_gpu_profiles, gpu_profiles
 
     record = _internal_record(record_id)
     if not record:
         raise ValueError("系统配置记录不存在")
-    profile = gpu_profiles.get_profile(profile_id)
+    profile = _get_gpu_profile(profile_id)
     gpu_info = dict(record.get("gpu_info") or {})
     if not any(item.get("id") == profile_id for item in compatible_gpu_profiles(record, gpu_info.get("models"))):
         raise ValueError("压力测试参数不匹配：驱动 / CUDA 配置与主机系统类型或架构不兼容")
     gpu_info.update({
         "profile_id": profile["id"], "profile_name": profile["name"],
         "driver_version": profile["driver_version"], "cuda_version": profile["cuda_version"],
+        "cann_version": profile.get("cann_version") or "",
+        "vendor": profile.get("vendor") or "nvidia",
+        "nvidia_driver_version": profile.get("driver_version") or "" if profile.get("vendor") == "nvidia" else "",
+        "nvidia_cuda_version": profile.get("cuda_version") or "" if profile.get("vendor") == "nvidia" else "",
+        "ascend_driver_version": profile.get("driver_version") or "" if profile.get("vendor") == "ascend" else "",
+        "ascend_cann_version": profile.get("cann_version") or "" if profile.get("vendor") == "ascend" else "",
+        "ascend_firmware_version": (profile.get("firmware_url") or "").split("npu-firmware_")[-1].split(".run")[0] if profile.get("vendor") == "ascend" and "npu-firmware_" in (profile.get("firmware_url") or "") else "",
         "profile_mismatch": False,
     })
     updated = _save_gpu_info(record_id, gpu_info)
     return {"ok": True, "record": updated, "gpu_info": gpu_info}
 
 
-def uninstall_gpu(record_id: str, components: list[str] | None = None) -> dict[str, Any]:
+def uninstall_gpu(record_id: str, components: list[str] | None = None, vendor: str = "") -> dict[str, Any]:
     from . import gpu_profiles
 
     record = _internal_record(record_id)
     if not record:
         raise ValueError("系统配置记录不存在")
     host = _ensure_gpu_host(record)
-    components = components or ["driver", "cuda"]
-    job_id = gpu_profiles.manager.start_uninstall(host["id"], components)
     gpu_info = dict(record.get("gpu_info") or {})
+    vendor = vendor or str(gpu_info.get("vendor") or "")
+    components = components or (["firmware", "driver", "cann"] if vendor == "ascend" else ["driver", "cuda"])
+    job_id = gpu_profiles.manager.start_uninstall_ascend(host["id"], components) if vendor == "ascend" else gpu_profiles.manager.start_uninstall(host["id"], components)
     gpu_info["last_job_id"] = job_id
     _save_gpu_info(record_id, gpu_info)
     operation_logs.record("GPU_UNINSTALL", f"os-config:{record_id}", 200, 0, "开始卸载 NVIDIA 驱动与 CUDA")

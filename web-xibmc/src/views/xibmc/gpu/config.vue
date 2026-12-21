@@ -316,7 +316,7 @@ onMounted(async () => {
     <div class="mb-3 flex flex-wrap gap-2">
       <Button size="small" @click="probeOpen = true">探测结果</Button>
       <Button size="small" @click="logsOpen = true">执行日志</Button>
-      <Button size="small" @click="router.push({ path: '/xibmc/gpu', query: { tab: 'list' } })">配置列表</Button>
+      <Button size="small" @click="router.push({ path: '/xibmc/gpu', query: { tab: 'domestic', view: 'list' } })">配置列表</Button>
     </div>
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1.2fr]">
       <div class="flex flex-col gap-4">

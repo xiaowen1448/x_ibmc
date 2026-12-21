@@ -11,6 +11,7 @@ defineOptions({ name: 'XibmcDomesticGpuEnvironment' });
 
 const profiles = ref<DomesticGpuProfile[]>([]);
 const packages = ref<GpuPackage[]>([]);
+const packageDirectories = ref<string[]>([]);
 const packageJobs = ref<DomesticGpuPackageJob[]>([]);
 const downloading = ref('');
 let packageTimer: ReturnType<typeof setInterval> | undefined;
@@ -48,21 +49,17 @@ const components = ['driver', 'firmware', 'cann'] as const;
 const columns = [
   { title: '驱动 / CANN 组合', dataIndex: 'name', key: 'name', width: 250 },
   { title: '适配 GPU 种类和型号', dataIndex: 'gpu_models', key: 'gpu_models', width: 300 },
-  { title: '系统版本', dataIndex: 'supported', key: 'supported', width: 220 },
+  { title: '系统架构', dataIndex: 'arch', key: 'arch', width: 140 },
   { title: '本地环境', dataIndex: 'localValid', key: 'localValid', width: 300 },
-  { title: '操作', dataIndex: 'action', key: 'action', width: 280 },
+  { title: '操作', dataIndex: 'action', key: 'action', width: 160 },
 ];
 
 function packageName(url: string) {
   return decodeURIComponent(url.split('/').pop() || '');
 }
 
-function localPackagePath(profile: DomesticGpuProfileRow) {
-  const pkg = profile.driverPackage || profile.firmwarePackage || profile.cannPackage;
-  const jobPath = latestPackageJob(profile.id, 'driver')?.path || latestPackageJob(profile.id, 'firmware')?.path || latestPackageJob(profile.id, 'cann')?.path || '';
-  const fullPath = pkg?.directory || jobPath;
-  if (!fullPath) return '本地缺失';
-  return pkg?.directory || fullPath.replace(/[\\/][^\\/]+$/, '');
+function localPackagePath() {
+  return packageDirectories.value[0] || 'data/gpu_packages';
 }
 
 const rows = computed<DomesticGpuProfileRow[]>(() => profiles.value.map((item) => {
@@ -93,17 +90,14 @@ function syncGeneratedName() {
   const hardwareName = hardwareOptions.value.find((item) => item.value === hardwareId.value)?.label || form.value.hardware_id || hardwareId.value;
   form.value.name = `${hardwareName} + CANN ${form.value.cann_version}`;
 }
-function systemLabel(value: string) {
-  const known: Record<string, string> = { ubuntu2204: 'Ubuntu 22.04', ubuntu2404: 'Ubuntu 24.04', 'kylin-v10': 'Kylin V10', 'kylin-v11': 'Kylin V11', openeuler2203sp3: 'openEuler 22.03 SP3', openeuler2203sp4: 'openEuler 22.03 SP4', openeuler2403: 'openEuler 24.03 LTS', rhel9: 'RHEL 9' };
-  return known[value] || value;
-}
-
-function profileSystemVersions(profile: DomesticGpuProfile) {
-  return `${profile.systems.map(systemLabel).join('、')}${profile.arch ? ` · ${profile.arch}` : ''}`;
-}
-
 function componentPackage(profile: DomesticGpuProfileRow, component: typeof components[number]) {
   return component === 'driver' ? profile.driverPackage : component === 'firmware' ? profile.firmwarePackage : profile.cannPackage;
+}
+
+function componentVersion(profile: DomesticGpuProfileRow, component: typeof components[number]) {
+  if (component === 'driver') return profile.driver_version;
+  if (component === 'cann') return profile.cann_version;
+  return profile.firmware_url?.match(/npu-firmware[_-]([0-9][0-9._-]+?)\.run/i)?.[1] || '固件';
 }
 
 function latestPackageJob(profileId: string, component: typeof components[number]) {
@@ -156,6 +150,7 @@ async function toggleDownload(profile: DomesticGpuProfileRow, component: typeof 
 async function loadPackages() {
   const [packageResult, jobResult] = await Promise.all([listGpuPackagesApi(), listDomesticGpuPackageJobsApi()]);
   packages.value = packageResult.packages ?? [];
+  packageDirectories.value = packageResult.directories ?? [];
   packageJobs.value = jobResult.jobs ?? [];
 }
 
@@ -165,6 +160,7 @@ async function load() {
     const [profileResult, packageResult, jobResult] = await Promise.all([listDomesticGpuProfilesApi(), listGpuPackagesApi(), listDomesticGpuPackageJobsApi()]);
     profiles.value = profileResult.profiles ?? [];
     packages.value = packageResult.packages ?? [];
+    packageDirectories.value = packageResult.directories ?? [];
     packageJobs.value = jobResult.jobs ?? [];
   } finally {
     loading.value = false;
@@ -428,36 +424,42 @@ onUnmounted(() => {
           <div class="mt-1 text-xs text-gray-500">驱动 {{ record.driver_version }} · CANN {{ record.cann_version }}</div>
         </template>
         <template v-else-if="column.dataIndex === 'gpu_models'"><Tag v-for="model in record.gpu_models" :key="model" color="blue">{{ model }}</Tag></template>
-        <template v-else-if="column.dataIndex === 'supported'">
-          <span class="text-xs">{{ profileSystemVersions(record as DomesticGpuProfile) }}</span>
+        <template v-else-if="column.dataIndex === 'arch'">
+          <Tag color="purple">{{ record.arch }}</Tag>
         </template>
         <template v-else-if="column.dataIndex === 'localValid'">
-          <span class="block max-w-80 truncate font-mono text-xs text-gray-500" :title="localPackagePath(record as DomesticGpuProfileRow)">{{ localPackagePath(record as DomesticGpuProfileRow) }}</span>
+          <div class="space-y-1">
+            <div v-for="component in components" :key="component" class="flex items-center gap-1">
+              <button
+                type="button"
+                class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-gray-500 hover:bg-gray-100 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+                :disabled="downloading === `${record.id}:${component}`"
+                :title="downloadActionText(record as DomesticGpuProfileRow, component)"
+                :aria-label="downloadActionText(record as DomesticGpuProfileRow, component)"
+                @click="toggleDownload(record as DomesticGpuProfileRow, component)"
+              >
+                <svg v-if="downloadIconState(record as DomesticGpuProfileRow, component) === 'done'" class="h-4 w-4 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" />
+                </svg>
+                <svg v-else-if="downloadIconState(record as DomesticGpuProfileRow, component) === 'pause'" class="h-4 w-4 text-blue-600" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" />
+                </svg>
+                <svg v-else-if="downloadIconState(record as DomesticGpuProfileRow, component) === 'retry'" class="h-4 w-4 text-red-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M20 4v6h-6" /><path d="M20 10a8 8 0 1 0-2.3 5.7" />
+                </svg>
+                <svg v-else class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" />
+                </svg>
+              </button>
+              <span class="mr-1 text-xs font-medium">{{ component === 'driver' ? '驱动' : component === 'firmware' ? '固件' : 'CANN' }} {{ componentVersion(record as DomesticGpuProfileRow, component) }}</span>
+              <span v-if="['running', 'pausing'].includes(latestPackageJob(record.id, component)?.status || '')" class="text-xs text-blue-600">下载中 {{ latestPackageJob(record.id, component)?.progress || 0 }}%</span>
+              <span v-else-if="latestPackageJob(record.id, component)?.status === 'paused'" class="text-xs text-orange-500">已暂停 {{ latestPackageJob(record.id, component)?.progress || 0 }}%</span>
+              <span v-else class="text-xs" :class="downloadIconState(record as DomesticGpuProfileRow, component) === 'done' ? 'text-green-600' : downloadIconState(record as DomesticGpuProfileRow, component) === 'retry' ? 'text-red-600' : 'text-gray-400'">{{ downloadIconState(record as DomesticGpuProfileRow, component) === 'done' ? '已下载' : downloadIconState(record as DomesticGpuProfileRow, component) === 'retry' ? '下载失败' : '本地缺失' }}</span>
+            </div>
+            <div class="max-w-80 truncate font-mono text-xs text-gray-400" :title="localPackagePath()">{{ localPackagePath() }}</div>
+          </div>
         </template>
         <template v-else-if="column.dataIndex === 'action'">
-          <button
-            v-for="component in components"
-            :key="component"
-            type="button"
-            class="inline-flex h-6 w-6 items-center justify-center rounded text-gray-500 hover:bg-gray-100 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="downloading === `${record.id}:${component}`"
-            :title="`${component === 'driver' ? '驱动' : component === 'firmware' ? '固件' : 'CANN'}：${downloadActionText(record as DomesticGpuProfileRow, component)}`"
-            :aria-label="`${component === 'driver' ? '驱动' : component === 'firmware' ? '固件' : 'CANN'}：${downloadActionText(record as DomesticGpuProfileRow, component)}`"
-            @click="toggleDownload(record as DomesticGpuProfileRow, component)"
-          >
-            <svg v-if="downloadIconState(record as DomesticGpuProfileRow, component) === 'done'" class="h-4 w-4 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" />
-            </svg>
-            <svg v-else-if="downloadIconState(record as DomesticGpuProfileRow, component) === 'pause'" class="h-4 w-4 text-blue-600" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" />
-            </svg>
-            <svg v-else-if="downloadIconState(record as DomesticGpuProfileRow, component) === 'retry'" class="h-4 w-4 text-red-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M20 4v6h-6" /><path d="M20 10a8 8 0 1 0-2.3 5.7" />
-            </svg>
-            <svg v-else class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" />
-            </svg>
-          </button>
           <Button size="small" type="link" @click="openEdit(record as DomesticGpuProfile)">编辑</Button>
           <Popconfirm title="确认删除该配置？" @confirm="remove(record as DomesticGpuProfile)"><Button danger size="small" type="link">删除</Button></Popconfirm>
         </template>

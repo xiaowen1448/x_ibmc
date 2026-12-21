@@ -149,13 +149,28 @@ TOOL_PRESETS = [
     },
 ]
 
+for _preset in TOOL_PRESETS:
+    _preset["kinds"] = stress_sources.normalize_kinds(_preset.get("kinds") or [], _preset.get("name") or "")
+
 
 def _load() -> list[dict[str, Any]]:
     try:
         items = json.loads(storage.get_setting(_KEY, "[]"))
     except (TypeError, ValueError):
         return []
-    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    if not isinstance(items, list):
+        return []
+    migrated = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item["kinds"] = stress_sources.normalize_kinds(item.get("kinds") or [], item.get("name") or "")
+        commands = item.get("kind_commands") or {}
+        if "gpu" in commands and "nvidia_gpu" not in commands:
+            commands["nvidia_gpu"] = commands.pop("gpu")
+            item["kind_commands"] = commands
+        migrated.append(item)
+    return migrated
 
 
 def _save(items: list[dict[str, Any]]) -> None:
@@ -294,6 +309,7 @@ def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any
         kinds = [kinds]
     if not kinds:
         raise ValueError("请至少选择一种测试类型")
+    kinds = stress_sources.normalize_kinds(kinds, name)
     source_ids = payload.get("source_ids") or ([payload.get("source_id")] if payload.get("source_id") else [])
     if isinstance(source_ids, str):
         source_ids = [item.strip() for item in source_ids.split(",") if item.strip()]
@@ -306,7 +322,7 @@ def save_tool(payload: dict[str, Any], source_file: Any = None, binary_file: Any
     if not result_template_ids:
         from .stress_result_templates import list_templates
 
-        template_kinds = {"cpu" if kind in {"cpu", "x86cpu", "armcpu"} else kind for kind in kinds}
+        template_kinds = {"cpu" if kind in {"cpu", "x86cpu", "armcpu"} else "gpu" if kind in {"nvidia_gpu", "ascend_gpu"} else kind for kind in kinds}
         result_template_ids = [item["id"] for item in list_templates() if item.get("enabled") and item.get("kind") in template_kinds]
     result_template_id = result_template_ids[0] if result_template_ids else result_template_id
     if not payload.get("builtin_tool") and "{tool}" not in command:
