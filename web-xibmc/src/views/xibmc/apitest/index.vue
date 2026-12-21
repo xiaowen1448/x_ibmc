@@ -233,7 +233,6 @@ onMounted(load);
 
 <template>
   <Page
-    description="直连目标设备做只读/一次性操作验证，不写入任务队列、不影响「任务」页。密码一律不下发，由后端按厂商默认凭据解析。"
     title="接口配置"
   >
     <Card class="mb-4" size="small" title="测试目标">

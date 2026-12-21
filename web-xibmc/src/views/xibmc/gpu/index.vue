@@ -24,7 +24,7 @@ onMounted(syncTab);
 </script>
 
 <template>
-  <Page description="GPU 驱动主机配置、安装任务与执行日志统一管理。" title="GPU驱动管理">
+  <Page title="GPU驱动管理">
     <Tabs v-model:active-key="activeTab">
       <Tabs.TabPane key="nvidia" tab="NVIDIA GPU驱动管理">
         <NvidiaGpuEnvironment />

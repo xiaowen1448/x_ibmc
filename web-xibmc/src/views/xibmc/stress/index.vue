@@ -1383,7 +1383,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Page description="新建测试主机，配置 CPU、内存、GPU、存储参数，并通过主机列表直接编辑、启动或停止任务。" title="压力测试">
+  <Page title="压力测试">
     <template #extra>
       <Button type="primary" @click="bulkHostOpen = true">添加主机</Button>
     </template>
@@ -1433,22 +1433,22 @@ onMounted(async () => {
               <div class="divide-y divide-gray-100 dark:divide-gray-800">
                 <div v-for="tool in hostParameterTools(record as StressHost)" :key="tool.key" class="py-1.5">
                   <div class="min-w-0 text-xs">
-                    <div class="flex min-w-0 items-center gap-1">
+                    <div class="flex w-full min-w-0 items-center justify-start gap-1">
                     <ToolAction v-if="!tool.installed && !installJobForTool(record as StressHost, tool)" icon="install" label="安装工具" icon-only :disabled="record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'install_gpu_burn'" @click="handleToolInstall(record as StressHost, tool)" />
                     <ToolAction v-if="!tool.installed && installJobForTool(record as StressHost, tool)?.host_id === record.id" icon="stop" label="停止安装" icon-only @click="stopInstallForHost(record as StressHost)" />
                     <ToolAction v-if="!tool.installed && installJobForTool(record as StressHost, tool) && installJobForTool(record as StressHost, tool)?.host_id !== record.id" icon="install" label="已有安装进程" disabled />
                     <svg v-if="tool.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="已安装" title="已安装">
                       <circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" />
                     </svg>
-                    <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">{{ tool.label }}</span>
+                    <ToolAction v-if="tool.installed" icon="uninstall" label="删除工具" icon-only danger :disabled="record.task_status === '运行中'" :loading="uninstallingHostTool === `${record.id}:${tool.sourceId}:${tool.toolIds.join(',')}` || (runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'uninstall_gpu_burn')" @click="handleToolUninstall(record as StressHost, tool)" />
+                    <ToolAction icon="refresh" label="重新检测" icon-only :disabled="record.task_status === '运行中'" :loading="checkingTools.has(`${record.id}:${tool.sourceId}:${tool.toolIds.join(',')}`)" @click="checkInstalledTools(record as StressHost, tool)" />
+                    <span class="max-w-32 min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">{{ tool.label }}</span>
                     <span v-if="tool.installed" class="shrink-0 text-green-600">已安装</span>
                     <span v-else class="shrink-0 text-orange-500">未安装</span>
                     <span v-if="tool.installed" class="max-w-32 shrink-0 truncate font-mono text-gray-400" :title="tool.version || '点击重新检测获取版本'">{{ shortToolVersion(tool.version) }}</span>
                     <div v-if="uninstallingHostTool === `${record.id}:${tool.sourceId}:${tool.toolIds.join(',')}`" class="h-1 w-16 shrink-0 overflow-hidden rounded bg-gray-100 dark:bg-gray-800">
                       <div class="h-full w-1/3 animate-pulse rounded bg-orange-400" />
                     </div>
-                    <ToolAction v-if="tool.installed" icon="uninstall" label="删除工具" icon-only danger :disabled="record.task_status === '运行中'" :loading="uninstallingHostTool === `${record.id}:${tool.sourceId}:${tool.toolIds.join(',')}` || (runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'uninstall_gpu_burn')" @click="handleToolUninstall(record as StressHost, tool)" />
-                    <ToolAction icon="refresh" label="重新检测" icon-only :disabled="record.task_status === '运行中'" :loading="checkingTools.has(`${record.id}:${tool.sourceId}:${tool.toolIds.join(',')}`)" @click="checkInstalledTools(record as StressHost, tool)" />
                     </div>
                     <div v-if="installJobForTool(record as StressHost, tool)" class="mt-1 flex items-center gap-2 pl-5">
                       <div class="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
@@ -1460,18 +1460,18 @@ onMounted(async () => {
                 </div>
               </div>
               <div v-if="hostNeedsGpuEnvironment(record as StressHost)" class="mt-1 space-y-1">
-                  <div v-for="component in hostGpuEnvironment(record as StressHost)" :key="component.key" class="flex items-center gap-1 text-xs">
+                  <div v-for="component in hostGpuEnvironment(record as StressHost)" :key="component.key" class="flex w-full items-center justify-start gap-1 text-xs">
                     <ToolAction v-if="!component.installed" icon="install" :label="`安装${component.label}`" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === (component.vendor === 'ascend' ? 'install_ascend' : 'install_nvidia')" @click="runGpuToolAction(record as StressHost, component.vendor === 'ascend' ? 'install_ascend' : 'install_nvidia', component.key as 'driver' | 'cuda' | 'firmware' | 'cann')" />
                     <svg v-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                       <circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" />
                     </svg>
+                    <ToolAction icon="refresh" label="重新检测" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="checkingTools.has(record.id)" @click="checkInstalledTools(record as StressHost)" />
+                    <ToolAction v-if="component.vendor === 'ascend'" icon="detect" label="检测昇腾环境" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'check_ascend'" @click="runGpuToolAction(record as StressHost, 'check_ascend')" />
                     <span class="shrink-0 font-medium text-gray-600 dark:text-gray-300">{{ component.label }}</span>
-                    <span class="ml-1 min-w-0 truncate" :class="component.installed ? 'text-green-600' : 'text-orange-500'">
+                    <span class="ml-1 max-w-32 min-w-0 truncate" :class="component.installed ? 'text-green-600' : 'text-orange-500'">
                       <span v-if="component.installed">{{ component.version || '已安装' }}</span>
                       <span v-else>{{ component.version || '版本未关联' }} · 远端缺失</span>
                     </span>
-                    <ToolAction icon="refresh" label="重新检测" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="checkingTools.has(record.id)" @click="checkInstalledTools(record as StressHost)" />
-                    <ToolAction v-if="component.vendor === 'ascend'" icon="detect" label="检测昇腾环境" icon-only :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'check_ascend'" @click="runGpuToolAction(record as StressHost, 'check_ascend')" />
                   </div>
                   <ToolAction v-if="hostGpuEnvironment(record as StressHost).some((component) => component.installed)" icon="uninstall" :label="hostGpuEnvironment(record as StressHost)[0]?.vendor === 'ascend' ? '卸载昇腾固件 / 驱动 / CANN' : '卸载 NVIDIA 驱动 / CUDA'" danger :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && (runningButtonAction?.action === 'uninstall_nvidia' || runningButtonAction?.action === 'uninstall_ascend')" @click="runGpuToolAction(record as StressHost, hostGpuEnvironment(record as StressHost)[0]?.vendor === 'ascend' ? 'uninstall_ascend' : 'uninstall_nvidia')" />
               </div>

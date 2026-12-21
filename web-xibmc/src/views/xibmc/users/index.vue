@@ -143,7 +143,7 @@ onMounted(load);
 </script>
 
 <template>
-  <Page description="平台用户、角色、状态和密码统一管理。" title="用户管理">
+  <Page title="用户管理">
     <template #extra>
       <Space wrap>
         <Input v-model:value="keyword" allow-clear placeholder="搜索用户名、姓名、邮箱或手机号" class="!w-72" />

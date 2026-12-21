@@ -310,7 +310,6 @@ onMounted(async () => {
 <template>
   <component
     :is="props.embedded ? 'div' : Page"
-    description="通过 SSH 在 Linux 主机上探测系统与 GPU，并分步/一键安装 NVIDIA 驱动。破坏性步骤会明确标注。"
     title="GPU 驱动"
   >
     <div class="mb-3 flex flex-wrap gap-2">

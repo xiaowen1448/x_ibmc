@@ -90,7 +90,7 @@ class Collector:
             max_bytes=int(limits.get("max_bytes") or config.LOG_PULL_MAX_BYTES),
             max_files=int(limits.get("max_files") or config.LOG_PULL_MAX_FILES),
         )
-        self.root = config.LOG_PULL_DIR / str(job["id"])
+        self.root = job_root(job)
         self.workdir = self.root / "files"
         self.report = CollectReport()
         self._used: set[str] = set()
@@ -256,7 +256,20 @@ def make_archive(workdir: Path, archive: Path) -> int:
 
 def cleanup(job_id: str) -> None:
     """删除任务落地的目录与 zip。"""
-    shutil.rmtree(config.LOG_PULL_DIR / str(job_id), ignore_errors=True)
+    job = storage.get_log_pull_job(job_id) or {}
+    shutil.rmtree(job_root(job), ignore_errors=True)
+
+
+def job_root(job: dict[str, Any]) -> Path:
+    """关联采集记录时，日志落到该主机的采集目录。"""
+    record_id = str(job.get("record_id") or "")
+    if record_id:
+        from .. import os_config
+
+        record = os_config.get_record(record_id)
+        if record:
+            return os_config.collection_json_path(record).parent / "logs" / str(job["id"])
+    return config.LOG_PULL_DIR / str(job["id"])
 
 
 def run_job(job_id: str, progress: Progress = None,
@@ -306,6 +319,10 @@ def run_job(job_id: str, progress: Progress = None,
             job_id, status="ok", files=report.files, total_bytes=report.total_bytes,
             file_count=len(report.files), archive=str(archive),
             message=report.as_message(), finished_at=_now())
+        if job.get("record_id"):
+            from .. import os_config
+
+            os_config.attach_log_job(str(job["record_id"]), job_id, report.files)
         return storage.get_log_pull_job(job_id) or {}
     except Exception as exc:  # noqa: BLE001 - 任何失败都要落库，前端才看得见
         log.warning("日志拉取任务 %s 失败：%s", job_id, exc)

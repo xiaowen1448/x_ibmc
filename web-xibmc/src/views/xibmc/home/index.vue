@@ -73,14 +73,6 @@ const MODULES: ModuleEntry[] = [
     accent: 'violet',
   },
   {
-    title: '数据库安装',
-    desc: '通过 SSH 在 openEuler 主机上自动安装 openGauss，支持版本选择、系统探测与实时日志',
-    icon: 'lucide:database',
-    path: '/xibmc/database',
-    category: 'operations',
-    accent: 'cyan',
-  },
-  {
     title: '实施信息表',
     desc: '硬件配置导入、Word / Excel 附件预览、硬件配置信息记录编辑保存与导出',
     icon: 'lucide:table-2',

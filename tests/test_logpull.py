@@ -363,6 +363,28 @@ def test_run_job_end_to_end(tmp_path, monkeypatch, temp_db, linux_tree):
     assert result2["status"] == "ok"
 
 
+def test_run_job_saves_logs_into_collection_record_folder(tmp_path, monkeypatch, temp_db, linux_tree):
+    from xibmc import config, crypto, os_config
+
+    monkeypatch.setattr(config, "LOG_PULL_DIR", tmp_path / "lp")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    os_config._save(os_config._RECORDS_KEY, [{
+        "id": "record-logs", "name": "node-logs", "host": "10.0.0.2",
+        "port": 22, "username": "root", "password_enc": crypto.encrypt("secret"),
+        "system": {}, "ipmi": {"sections": {}}, "status": "collected",
+    }])
+    job = storage.add_log_pull_job({
+        "name": "node-logs", "host": "10.0.0.2", "username": "root", "password": "secret",
+        "record_id": "record-logs", "os_family": "linux", "transport": "auto",
+        "sources": ["linux-var-log"], "limits": {"max_bytes": 10 ** 7, "max_files": 100},
+    })
+    _patch_transport(monkeypatch, FakeTransport(linux_tree, "linux"))
+    result = runner.run_job(job["id"])
+    record_folder = os_config.collection_json_path(os_config.get_record("record-logs")).parent
+    assert Path(result["archive"]).is_relative_to(record_folder / "logs")
+    assert os_config.get_record("record-logs")["log_files"]
+
+
 def test_run_job_marks_failure_when_no_channel(tmp_path, monkeypatch, temp_db, linux_tree):
     from xibmc import config
     config.LOG_PULL_DIR = tmp_path / "lp"

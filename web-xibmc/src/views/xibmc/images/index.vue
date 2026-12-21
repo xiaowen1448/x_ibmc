@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
-import { uploadIsoResumable } from '#/api/upload';
+import { pauseIsoUpload, resumeIsoUpload, uploadIsoResumable } from '#/api/upload';
 
 import {
   Button,
@@ -25,7 +25,9 @@ import {
   deleteImageEntryApi,
   deleteIsoApi,
   listImageEntriesApi,
+  pauseImageDownloadApi,
   registerIsosApi,
+  resumeImageDownloadApi,
   startImageDownloadApi,
   updateImageEntryApi,
   updateIsoApi,
@@ -48,6 +50,7 @@ const importType = ref<ImportType>('files');
 const selectedFiles = ref<File[]>([]);
 const selectedFolderFiles = ref<File[]>([]);
 const importUrl = ref('');
+const urlError = ref('');
 const importForm = ref({
   name: '',
   os_family: 'generic',
@@ -55,6 +58,7 @@ const importForm = ref({
   arch: 'x86_64',
   note: '',
 });
+const activeFiles = new Map<number, File>();
 const fileInput = ref<HTMLInputElement>();
 const folderInput = ref<HTMLInputElement>();
 const form = ref({
@@ -64,6 +68,7 @@ const form = ref({
   version: '',
   arch: 'x86_64',
   filename: '',
+  source_url: '',
 });
 
 const systemOptions = [
@@ -146,7 +151,7 @@ let statusTimer: number | undefined;
 function startStatusPolling() {
   stopStatusPolling();
   statusTimer = window.setInterval(() => {
-    if (entries.value.some((item) => item.status === 'uploading' || item.upload?.status === 'uploading' || item.upload?.status === 'error' || item.validation === 'pending')) {
+    if (entries.value.some((item) => item.upload?.status === 'uploading' || item.upload?.status === 'error' || item.validation === 'pending')) {
       void load();
     }
   }, 2000);
@@ -164,6 +169,7 @@ function openNew() {
   selectedFiles.value = [];
   selectedFolderFiles.value = [];
   importUrl.value = '';
+  urlError.value = '';
   importForm.value = { name: '', os_family: 'generic', version: '', arch: 'x86_64', note: '' };
   modalOpen.value = true;
 }
@@ -245,10 +251,25 @@ async function resetFileInput() {
 
 function urlFilename(url: string) {
   try {
-    const name = decodeURIComponent(new URL(url).pathname.split('/').pop() || '');
-    return /\.(iso|img)$/i.test(name) ? name : `${name || 'remote-image'}.iso`;
+    return decodeURIComponent(new URL(url).pathname.split('/').pop() || '');
   } catch {
-    return 'remote-image.iso';
+    return '';
+  }
+}
+
+function validateImportUrl() {
+  urlError.value = '';
+  const url = importUrl.value.trim();
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol) || !/\.(iso|img)$/i.test(parsed.pathname)) {
+      throw new Error();
+    }
+    return true;
+  } catch {
+    urlError.value = 'URL无效：请输入 .iso 或 .img 直链';
+    return false;
   }
 }
 
@@ -256,6 +277,10 @@ function startImport() {
   if (importType.value === 'url') {
     if (!importUrl.value.trim()) {
       message.warning('请输入 ISO URL 地址');
+      return;
+    }
+    if (!validateImportUrl()) {
+      message.error(urlError.value);
       return;
     }
     const url = importUrl.value.trim();
@@ -293,6 +318,25 @@ async function createPendingRecord(file: File, metadata?: typeof importForm.valu
   return record;
 }
 
+async function uploadAndAnalyze(file: File, isoId: number, manual?: typeof importForm.value) {
+  const uploaded = await uploadIsoResumable(file, undefined, isoId);
+  if (uploaded.status === 'paused') return false;
+  const result = await analyzeIsosApi({ paths: [uploaded.path || ''] });
+  const metadata = result.items[0];
+  if (!metadata) throw new Error('上传完成但未读取到 ISO 元数据');
+  const version = manual?.version || metadata.version || '';
+  const arch = manual?.arch || metadata.arch || 'x86_64';
+  const osFamily = familyValue(manual?.os_family || metadata.os_family);
+  await updateIsoApi(String(isoId), {
+    os_family: osFamily,
+    version,
+    arch,
+    display_name: manual?.name || buildName(osFamily, version, arch),
+  });
+  if (manual?.note) await updateIsoApi(String(isoId), { note: manual.note });
+  return true;
+}
+
 async function importFiles(files: File[], sharedForm: typeof importForm.value) {
   const pending: Array<{ file: File; record: Awaited<ReturnType<typeof createPendingRecord>>; manual?: typeof importForm.value }> = [];
   const usedNames = new Set<string>();
@@ -316,26 +360,87 @@ async function importFiles(files: File[], sharedForm: typeof importForm.value) {
   await load();
   for (const item of pending) {
     const { file, record, manual } = item;
+    activeFiles.set(record.id, file);
     try {
-      const uploaded = await uploadIsoResumable(file, undefined, record.id);
-      const result = await analyzeIsosApi({ paths: [uploaded.path || ''] });
-      const metadata = result.items[0];
-      if (!metadata) throw new Error('上传完成但未读取到 ISO 元数据');
-      const version = manual?.version || metadata.version || '';
-      const arch = manual?.arch || metadata.arch || 'x86_64';
-      const osFamily = familyValue(manual?.os_family || metadata.os_family);
-      await updateIsoApi(String(record.id), {
-        os_family: osFamily,
-        version,
-        arch,
-        display_name: manual?.name || buildName(osFamily, version, arch),
-      });
-      if (manual?.note) await updateIsoApi(String(record.id), { note: manual.note });
+      const completed = await uploadAndAnalyze(file, record.id, manual);
+      if (completed) activeFiles.delete(record.id);
     } catch (error: any) {
       message.error(`${file.name}：${error?.message || '导入失败，可重新选择同一文件续传'}`);
     } finally {
       await load();
     }
+  }
+}
+
+async function pauseUpload(record: ImageListEntry) {
+  if (!record.upload?.id) return;
+  if (record.upload.id === 'download') await pauseImageDownloadApi();
+  else await pauseIsoUpload(record.upload.id);
+  message.success('导入已暂停');
+  await load();
+}
+
+async function continueUpload(record: ImageListEntry) {
+  if (!record.iso_id || !record.upload?.id) return;
+  if (record.upload.id === 'download') {
+    try {
+      await resumeImageDownloadApi();
+    } catch {
+      if (!record.source_url) {
+        message.error('下载任务已失效，请重新选择原 URL');
+        return;
+      }
+      await startQueuedUpload(record);
+      return;
+    }
+    await load();
+    return;
+  }
+  const file = activeFiles.get(record.iso_id);
+  if (!file) {
+    message.warning('请重新选择原 ISO 文件以继续上传');
+    return;
+  }
+  await resumeIsoUpload(record.upload.id);
+  try {
+    await uploadAndAnalyze(file, record.iso_id);
+    activeFiles.delete(record.iso_id);
+  } catch (error: any) {
+    message.error(error?.message || '继续导入失败');
+  } finally {
+    await load();
+  }
+}
+
+async function startQueuedUpload(record: ImageListEntry) {
+  if (!record.iso_id) return;
+  if (record.source_url) {
+    try {
+      await startImageDownloadApi({
+        url: record.source_url,
+        filename: record.filename,
+        iso_id: record.iso_id,
+      });
+      message.success('已从原始 URL 继续导入');
+    } catch (error: any) {
+      message.error(error?.message || '继续导入失败');
+    } finally {
+      await load();
+    }
+    return;
+  }
+  const file = activeFiles.get(record.iso_id);
+  if (!file) {
+    message.warning('请重新选择原 ISO 文件以开始上传');
+    return;
+  }
+  try {
+    const completed = await uploadAndAnalyze(file, record.iso_id);
+    if (completed) activeFiles.delete(record.iso_id);
+  } catch (error: any) {
+    message.error(error?.message || '上传失败');
+  } finally {
+    await load();
   }
 }
 
@@ -353,6 +458,7 @@ async function importFromUrl(url: string, metadata: typeof importForm.value) {
       storage_mode: 'copy',
       pending_upload: true,
       note: metadata.note || '',
+      source_url: url,
     }]);
     const record = result.items[0];
     if (!record) throw new Error(result.errors[0]?.error || '创建下载记录失败');
@@ -421,6 +527,7 @@ function edit(record: ImageListEntry) {
   form.value = {
     name: !record.name || record.name === record.filename ? generated : record.name,
     filename: record.source === 'file' ? record.filename || record.name : '',
+    source_url: record.source_url || '',
     os_family: osFamily,
     version,
     arch,
@@ -509,11 +616,36 @@ onUnmounted(stopStatusPolling);
               <div class="mt-1 text-xs text-red-500">{{ record.upload.error || record.validation_message || '请重试' }}</div>
             </template>
             <template v-else-if="record.status === 'uploading' && !record.upload">
-              <Tag color="default">等待上传</Tag>
+              <div class="flex items-center gap-1 text-gray-500">
+                <Tag color="default">等待上传</Tag>
+                <Button size="small" type="link" title="继续上传" @click="startQueuedUpload(record as ImageListEntry)">
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 11 7-11 7V5Z" /></svg>
+                </Button>
+              </div>
               <div class="mt-1 text-xs text-gray-500">已加入导入队列</div>
             </template>
-            <template v-else-if="record.upload?.status === 'uploading' || record.status === 'uploading'">
-              <Tag color="processing">导入中 {{ record.upload?.percent ?? 0 }}%</Tag>
+            <template v-else-if="record.upload?.status === 'paused'">
+              <div class="flex items-center gap-1 text-orange-600">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                </svg>
+                <span class="text-xs">已暂停</span>
+                <Button size="small" type="link" title="继续导入" @click="continueUpload(record as ImageListEntry)">
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 11 7-11 7V5Z" /></svg>
+                </Button>
+              </div>
+              <Progress :percent="record.upload?.percent ?? 0" size="small" class="mt-1 !w-1/2" />
+            </template>
+            <template v-else-if="record.upload?.status === 'uploading'">
+              <div class="flex items-center gap-1 text-blue-600">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                </svg>
+                <span class="text-xs">导入中</span>
+                <Button size="small" type="link" title="暂停导入" @click="pauseUpload(record as ImageListEntry)">
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6V5Zm8 0h4v14h-4V5Z" /></svg>
+                </Button>
+              </div>
               <Progress :percent="record.upload?.percent ?? 0" size="small" class="mt-1 !w-1/2" />
             </template>
             <template v-else>
@@ -552,8 +684,11 @@ onUnmounted(stopStatusPolling);
           <Input v-model:value="form.name" :placeholder="generatedName" />
           <div class="text-xs text-gray-400">留空自动生成：{{ generatedName }}</div>
         </Form.Item>
-        <Form.Item v-if="editingSource === 'file'" label="本地文件名" required>
+        <Form.Item v-if="editingSource === 'file' && !form.source_url" label="本地文件名" required>
           <Input v-model:value="form.filename" placeholder="仅修改文件名，不包含路径" />
+        </Form.Item>
+        <Form.Item v-if="form.source_url" label="原始 URL 地址">
+          <Input :value="form.source_url" disabled />
         </Form.Item>
         <Form.Item label="系统类型" required>
           <Select v-model:value="form.os_family" :options="systemOptions" @change="form.name = ''" />
@@ -599,9 +734,10 @@ onUnmounted(stopStatusPolling);
           <Input
             v-model:value="importUrl"
             placeholder="https://example.com/ubuntu-24.04-live-server-amd64.iso"
-            @change="applyInferredFilename(urlFilename(importUrl))"
+            @change="validateImportUrl(); validateImportUrl() && applyInferredFilename(urlFilename(importUrl))"
           />
           <div v-if="importUrl" class="mt-1 text-xs text-gray-500">文件名：{{ urlFilename(importUrl) }}</div>
+          <div v-if="urlError" class="mt-1 text-xs text-red-500">{{ urlError }}</div>
         </Form.Item>
         <Form.Item label="镜像名称">
           <Input v-model:value="importForm.name" :placeholder="importGeneratedName" :disabled="isMultiImport" />

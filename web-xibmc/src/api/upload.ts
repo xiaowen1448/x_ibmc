@@ -77,6 +77,22 @@ export interface ResumableUploadState {
   item?: any;
 }
 
+export async function pauseIsoUpload(uploadId: string): Promise<ResumableUploadState> {
+  return mediaRequest<ResumableUploadState>({
+    method: 'POST',
+    url: `/media/iso/uploads/${uploadId}/pause`,
+    data: {},
+  });
+}
+
+export async function resumeIsoUpload(uploadId: string): Promise<ResumableUploadState> {
+  return mediaRequest<ResumableUploadState>({
+    method: 'POST',
+    url: `/media/iso/uploads/${uploadId}/resume`,
+    data: {},
+  });
+}
+
 export async function uploadIsoResumable(
   file: File,
   onProgress?: (percent: number) => void,
@@ -95,7 +111,7 @@ export async function uploadIsoResumable(
       localStorage.removeItem(key);
     }
   }
-  if (!upload || upload.status !== 'uploading') {
+  if (!upload) {
     upload = await mediaRequest<ResumableUploadState>({
       method: 'POST',
       url: '/media/iso/uploads',
@@ -105,6 +121,9 @@ export async function uploadIsoResumable(
         iso_id: isoId || 0,
       },
     });
+  }
+  if (upload.status === 'paused') {
+    upload = await resumeIsoUpload(upload.id);
   }
   if (!upload?.id) throw new Error('创建上传任务失败');
   const uploadId = upload.id;
@@ -145,11 +164,17 @@ export async function uploadIsoResumable(
         });
         upload = state;
         offset = state.offset;
+        if (state.status === 'paused') return state;
         if (attempt === 2) throw error;
       }
     }
     if (lastError) throw lastError;
   }
+  const latest = await mediaRequest<ResumableUploadState>({
+    method: 'GET',
+    url: `/media/iso/uploads/${uploadId}`,
+  });
+  if (latest.status === 'paused') return latest;
   const completed = await mediaRequest<ResumableUploadState>({
     method: 'POST',
     url: `/media/iso/uploads/${uploadId}/complete`,

@@ -242,7 +242,7 @@ onMounted(load);
 </script>
 
 <template>
-  <component :is="props.embedded ? 'div' : Page" :description="props.embedded ? undefined : '系统用户密码与厂商带外用户密码统一管理，可通过上方页签切换。'" :title="props.embedded ? undefined : '默认密码'">
+  <component :is="props.embedded ? 'div' : Page" :title="props.embedded ? undefined : '默认密码'">
     <template v-if="!props.embedded" #extra>
       <Space>
         <Button :loading="loading" @click="load">刷新</Button>

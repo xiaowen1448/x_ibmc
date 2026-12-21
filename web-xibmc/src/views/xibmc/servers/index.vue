@@ -559,7 +559,6 @@ loadRecentInstalls();
 
 <template>
   <Page
-    description="服务器带外（BMC）资产台账：批量电源、启动项、虚拟媒体、RAID、BIOS 与固件操作；执行结果在「任务」页跟踪。"
     title="IBMC配置"
   >
     <template #extra>

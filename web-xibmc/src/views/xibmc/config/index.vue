@@ -92,7 +92,7 @@ onMounted(() => Promise.all([loadBrand(), loadCredSummary(), loadToolSources()])
 </script>
 
 <template>
-  <Page description="配置功能按横向页签切换，与压力测试页面布局保持一致。" title="配置">
+  <Page title="配置">
     <Tabs v-model:active-key="activeSection">
       <Tabs.TabPane key="brand" tab="界面品牌">
         <Card size="small" title="界面品牌（左上角 logo 与文字）">

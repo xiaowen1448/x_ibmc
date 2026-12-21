@@ -205,6 +205,17 @@ def test_resumable_iso_upload(client, image_dir):
         headers={"Upload-Offset": "512", "Content-Type": "application/octet-stream"},
     )
     assert second.status_code == 200, second.text
+    paused = client.post(f"/media/iso/uploads/{task['id']}/pause", json={})
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["status"] == "paused"
+    blocked = client.put(
+        f"/media/iso/uploads/{task['id']}", content=b"x",
+        headers={"Upload-Offset": str(len(payload)), "Content-Type": "application/octet-stream"},
+    )
+    assert blocked.status_code == 400
+    resumed = client.post(f"/media/iso/uploads/{task['id']}/resume", json={})
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["status"] == "uploading"
     completed = client.post(f"/media/iso/uploads/{task['id']}/complete", json={})
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "done"
@@ -322,6 +333,18 @@ def _serve(body: bytes = b"X" * 4096, chunk_delay: float = 0.0) -> tuple[str, ob
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
+            range_header = self.headers.get("Range")
+            if range_header:
+                start_text, end_text = range_header.removeprefix("bytes=").split("-", 1)
+                start = int(start_text or 0)
+                end = int(end_text) if end_text else len(body) - 1
+                payload = body[start:end + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(body)}")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -373,9 +396,45 @@ def test_download_completes_and_leaves_no_part(image_dir):
 
 
 def test_download_rejects_bad_scheme(image_dir):
-    for bad in ("file:///etc/passwd", "ftp://host/x.iso", "", "not-a-url"):
+    for bad in ("file:///etc/passwd", "ftp://host/x.iso", "https://example.com/install.exe", "https://example.com/download?id=1", "", "not-a-url"):
         with pytest.raises(ValueError):
             imagelib.start_download(bad)
+
+
+def test_download_pause_and_resume(image_dir):
+    url, server = _serve(b"x" * 2_000_000, chunk_delay=0.05)
+    try:
+        imagelib.start_download(url)
+        deadline = time.time() + 10
+        while imagelib.download_state()["received"] == 0 and time.time() < deadline:
+            time.sleep(0.02)
+        paused = imagelib.pause_download()
+        assert paused["status"] == "paused"
+        time.sleep(0.15)
+        received = imagelib.download_state()["received"]
+        time.sleep(0.15)
+        assert imagelib.download_state()["received"] == received
+        resumed = imagelib.resume_download()
+        assert resumed["status"] == "downloading"
+        done = _wait_idle()
+        assert done["status"] == "done"
+    finally:
+        server.shutdown()
+
+
+def test_download_resumes_from_local_part(image_dir):
+    url, server = _serve(b"x" * 4096)
+    try:
+        (image_dir / "x.iso.part").write_bytes(b"x" * 1024)
+        state = imagelib.start_download(url)
+        assert state["received"] == 1024
+        done = _wait_idle()
+        assert done["status"] == "done"
+        assert done["received"] == 4096
+        assert (image_dir / "x.iso").read_bytes() == b"x" * 4096
+        assert not (image_dir / "x.iso.part").exists()
+    finally:
+        server.shutdown()
 
 
 def test_download_sanitizes_filename(image_dir):

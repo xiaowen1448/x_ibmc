@@ -20,6 +20,7 @@ COLLECTION_FIELDS = [
     {"key": "memory", "label": "内存信息", "description": "内存总量、DIMM 数量、单条容量、频率与厂商", "default": True},
     {"key": "network", "label": "网卡信息", "description": "网卡型号、MAC、速率、驱动与 IP 地址", "default": True},
     {"key": "gpu", "label": "GPU 信息", "description": "GPU 型号、数量、显存、驱动、CUDA、PCIe 与 NVLink", "default": True},
+    {"key": "log_collect", "label": "日志收集", "description": "采集完成后自动收集主流 Linux 系统日志并保存到主机目录", "default": False},
     {"key": "users", "label": "系统级用户密码", "description": "系统用户、登录凭据来源与密码是否已配置，不保存明文密码", "default": True},
     {"key": "ipmi_version", "label": "IPMI 版本", "description": "ipmitool 客户端版本与可执行文件路径", "default": True},
     {"key": "ipmi_fru", "label": "IPMI 产品 / 主板信息", "description": "采集厂商、型号、序列号、部件号与主板信息", "default": True},
@@ -193,6 +194,22 @@ def build_preview(config: dict[str, bool] | None = None, name: str = "", include
                 }
                 for index in range(8)
             ],
+            "nvlink_detail": {
+                "available": True,
+                "active_links": 144,
+                "topology": "GPU0 GPU1 GPU2 GPU3 GPU4 GPU5 GPU6 GPU7\nGPU0 NV18 NV18 NV18 NV18 NV18 NV18 NV18\nGPU1 NV18 NV18 NV18 NV18 NV18 NV18 NV18",
+                "status": "GPU 0: Link 0: Active\nGPU 0: Link 1: Active",
+                "counters": "GPU 0: Link 0: 0 errors",
+                "kernel_modules": "nvidia 580.167.08\nnvidia_uvm 580.167.08",
+                "nvswitch_devices": "/dev/nvidia-nvswitch0",
+                "fabric_manager": "Active: active (running)",
+            },
+        }
+    if config["log_collect"]:
+        sections["log_collect"] = {
+            "enabled": True,
+            "categories": ["系统日志", "事件日志", "安装/装机日志", "应用与性能"],
+            "types": ["系统日志", "内核日志", "审计日志", "服务日志", "应用日志"],
         }
     if config["users"]:
         sections["users"] = [

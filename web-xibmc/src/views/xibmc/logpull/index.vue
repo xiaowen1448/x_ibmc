@@ -30,11 +30,13 @@ import {
   listGpuCredentialsApi,
   listLogPullJobsApi,
   listLogSourcesApi,
+  listOsConfigRecordsApi,
   previewLogFileApi,
   probeLogPullApi,
   retryLogPullJobApi,
   type LogPullJob,
   type LogSourceGroup,
+  type OsConfigRecord,
 } from '#/api';
 import { downloadFile, openDownload } from '#/api/download';
 
@@ -42,6 +44,8 @@ import { confirmDialog } from '../shared/confirm';
 import StatusTag from '../shared/StatusTag.vue';
 
 defineOptions({ name: 'XibmcLogpull' });
+
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 
 const PRESETS = [
   { label: '全部日志', value: 'all' },
@@ -52,6 +56,7 @@ const PRESETS = [
 const groups = ref<LogSourceGroup[]>([]);
 const credentials = ref<any[]>([]);
 const jobs = ref<LogPullJob[]>([]);
+const records = ref<OsConfigRecord[]>([]);
 const loading = ref(false);
 const submitting = ref(false);
 const probing = ref(false);
@@ -64,16 +69,18 @@ const previewText = ref('');
 const pushInfo = ref<Record<string, any> | null>(null);
 
 const form = ref({
+  name: '',
   host: '',
   port: 22,
   username: 'root',
   password: '',
   credentialId: '',
-  os: 'auto' as 'auto' | 'linux' | 'windows',
+  os: 'linux' as 'auto' | 'linux' | 'windows',
   transport: 'auto' as 'auto' | 'ssh' | 'winrm',
   preset: 'system',
   maxBytes: 512,
   maxFiles: 2000,
+  recordId: '',
 });
 
 const allKeys = computed(() =>
@@ -102,6 +109,10 @@ const credentialOptions = computed(() => [
     label: `${item.name}（${item.username}@${item.host}:${item.port}）`,
     value: item.id,
   })),
+]);
+const recordOptions = computed(() => [
+  { label: '不关联采集记录', value: '' },
+  ...records.value.map((item) => ({ label: `${item.name}（${item.host}）`, value: item.id })),
 ]);
 
 const statusOptions = [
@@ -142,12 +153,23 @@ function humanSize(bytes?: number): string {
 }
 
 async function loadMeta() {
-  const [sourceRes, credentialRes] = await Promise.all([
+  const [sourceRes, credentialRes, recordRes] = await Promise.all([
     listLogSourcesApi(),
     listGpuCredentialsApi(),
+    listOsConfigRecordsApi(),
   ]);
   groups.value = sourceRes.items ?? [];
   credentials.value = credentialRes.credentials ?? credentialRes.items ?? [];
+  records.value = recordRes.records ?? [];
+}
+
+function applyRecord(id: string) {
+  const record = records.value.find((item) => item.id === id);
+  if (!record) return;
+  form.value.host = record.host;
+  form.value.name = record.name;
+  form.value.username = record.username || 'root';
+  form.value.os = 'linux';
 }
 
 async function loadJobs() {
@@ -207,8 +229,9 @@ async function submit() {
   submitting.value = true;
   try {
     await createLogPullJobApi({
-      name: form.value.host,
+      name: form.value.name || form.value.host,
       host: form.value.host,
+      record_id: form.value.recordId || undefined,
       port: form.value.port,
       os_family: form.value.os,
       transport: form.value.transport,
@@ -278,14 +301,18 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Page
-    description="选择日志类型即可拉取，系统自动打包为 ZIP。支持全部日志、系统日志、系统服务日志，可按任务预览和下载。"
-    title="日志拉取"
+  <component
+    :is="props.embedded ? 'div' : Page"
+    title="日志功能"
   >
     <Card class="mb-4" size="small" title="新建拉取任务">
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-[1.2fr_1fr]">
         <div class="flex flex-col gap-3">
           <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div class="flex flex-col gap-1">
+              <span class="text-xs text-gray-500">关联主机采集记录</span>
+              <Select v-model:value="form.recordId" :options="recordOptions" @change="(value: any) => applyRecord(String(value || ''))" />
+            </div>
             <div class="flex flex-col gap-1">
               <span class="text-xs text-gray-500">SSH 凭据</span>
               <Select v-model:value="form.credentialId" :options="credentialOptions" @change="(value: any) => applyCredential(String(value || ''))" />
@@ -300,7 +327,7 @@ onMounted(async () => {
             </div>
             <div class="flex flex-col gap-1">
               <span class="text-xs text-gray-500">系统</span>
-              <Select v-model:value="form.os" :options="[{ label: '自动识别', value: 'auto' }, { label: 'Linux', value: 'linux' }, { label: 'Windows', value: 'windows' }]" />
+              <Select v-model:value="form.os" :options="[{ label: '自动识别', value: 'auto' }, { label: 'Linux', value: 'linux' }]" />
             </div>
             <div class="flex flex-col gap-1">
               <span class="text-xs text-gray-500">用户名</span>
@@ -424,5 +451,5 @@ onMounted(async () => {
         </div>
       </template>
     </Drawer>
-  </Page>
+  </component>
 </template>

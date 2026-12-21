@@ -20,7 +20,7 @@ def test_all_host_buttons_have_default_function_scripts(client):
     response = client.get("/api/stress/button-scripts")
     assert response.status_code == 200
     configs = response.json()["configs"]
-    assert [item["action"] for item in configs] == ["install", "uninstall", "check", "stop_install", "start", "stop", "install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia"]
+    assert [item["action"] for item in configs] == ["install", "uninstall", "check", "stop_install", "start", "stop", "install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia", "install_ascend", "uninstall_ascend", "check_ascend", "check_nvidia_driver", "check_nvidia_cuda", "check_ascend_driver", "check_ascend_cann"]
     assert all(not item["enabled"] for item in configs[:6])
     assert all(item["enabled"] for item in configs[6:])
     assert all(item["script"].startswith("set -euo pipefail") for item in configs)
@@ -29,6 +29,17 @@ def test_all_host_buttons_have_default_function_scripts(client):
     assert "apt-get" in install["script"] and "dnf" in install["script"]
     assert "gpu_burn" in install["script"] and "nvcc" in install["script"]
     assert "remove_package" in uninstall["script"] and "/usr/local/bin" in uninstall["script"]
+    checks = {item["action"]: item for item in configs if item["action"].startswith("check_")}
+    assert "nvidia-smi" in checks["check_nvidia_driver"]["script"]
+    assert "nvidia-smi topo -m" in checks["check_nvidia_driver"]["script"]
+    assert "nvidia-smi nvlink -s" in checks["check_nvidia_driver"]["script"]
+    assert "nvidia-smi nvlink -c" in checks["check_nvidia_driver"]["script"]
+    assert "lsmod" in checks["check_nvidia_driver"]["script"]
+    assert "nvcc" in checks["check_nvidia_cuda"]["script"]
+    assert "npu-smi" in checks["check_ascend_driver"]["script"]
+    assert "ccec" in checks["check_ascend_cann"]["script"]
+    assert checks["check_nvidia_driver"]["target"] == "远端 Linux NVIDIA GPU 主机"
+    assert checks["check_ascend_cann"]["target"] == "远端 Linux 昇腾 GPU 主机"
 
 
 def test_button_script_crud_and_reset(client):

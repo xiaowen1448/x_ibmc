@@ -125,6 +125,7 @@ async def create_job(payload: dict[str, Any]) -> dict[str, Any]:
             "username": str(body.get("username") or ""),
             "password": str(body.get("password") or ""),
             "transport": transport,
+            "record_id": str(body.get("record_id") or ""),
             "sources": keys,
             "limits": limits,
             "status": "pending",
@@ -148,7 +149,7 @@ async def get_job(job_id: str) -> dict[str, Any]:
     job = storage.get_log_pull_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="任务不存在")
-    workdir = config.LOG_PULL_DIR / job_id / "files"
+    workdir = logpull.job_root(job) / "files"
     archive = Path(str(job.get("archive") or ""))
     previewable = 0
     for item in job.get("files", []):
@@ -225,7 +226,7 @@ async def preview_file(job_id: str, path: str = Query(...)) -> Any:
             or re.match(r"^[A-Za-z]:", rel)):
         raise HTTPException(status_code=400, detail="路径必须是任务目录内的相对路径")
     rel = rel.lstrip("/")
-    workdir = (config.LOG_PULL_DIR / job_id / "files").resolve()
+    workdir = (logpull.job_root(job) / "files").resolve()
     target = (workdir / rel).resolve()
     try:
         target.relative_to(workdir)

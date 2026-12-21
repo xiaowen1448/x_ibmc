@@ -10,8 +10,7 @@ export type TaskKind =
   | 'boot'
   | 'media'
   | 'bios'
-  | 'firmware'
-  | 'opengauss_install';
+  | 'firmware';
 
 export interface TaskItem {
   id: string;

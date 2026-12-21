@@ -87,7 +87,6 @@ loadRecords();
 
 <template>
   <Page
-    description="历史任务记录，按类型筛选；点击行查看执行日志与逐台结果。"
     title="记录"
   >
     <template #extra>

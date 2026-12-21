@@ -270,7 +270,10 @@ def test_gpu_detection_checks_device_driver_and_cuda(client, monkeypatch):
     monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
     result = gpu_profiles.detect_host_gpu(host["id"])
     assert result["available"] is True
-    assert [item["name"] for item in result["checks"]] == ["GPU 设备", "NVIDIA 驱动", "CUDA Toolkit", "CUDA 运行库"]
+    assert [item["name"] for item in result["checks"]] == [
+        "GPU 设备", "NVIDIA 驱动", "CUDA Toolkit", "CUDA 运行库",
+        "Ascend 驱动 / 固件", "Ascend CANN",
+    ]
 
 
 def test_custom_profile_validation(client, monkeypatch):

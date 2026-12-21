@@ -187,6 +187,7 @@ CREATE TABLE IF NOT EXISTS log_pull_jobs (
     password_enc   TEXT DEFAULT '',           -- crypto 加密，出参脱敏
     transport      TEXT DEFAULT 'auto',       -- auto | ssh | winrm | push
     transport_used TEXT DEFAULT '',           -- 实际生效通道
+    record_id      TEXT DEFAULT '',           -- 关联操作系统采集记录
     sources_json   TEXT DEFAULT '[]',         -- 采集的日志源 key 列表
     limits_json    TEXT DEFAULT '{}',         -- {max_bytes, max_files}
     status         TEXT DEFAULT 'pending',    -- pending/running/ok/failed
@@ -273,6 +274,9 @@ def init_db() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(implementation_records)").fetchall()}
         if "hardware_json" not in cols:
             conn.execute("ALTER TABLE implementation_records ADD COLUMN hardware_json TEXT DEFAULT '{}'")
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(log_pull_jobs)").fetchall()}
+        if "record_id" not in cols:
+            conn.execute("ALTER TABLE log_pull_jobs ADD COLUMN record_id TEXT DEFAULT ''")
 
 
 def save_stress_run(run: dict[str, Any]) -> None:
@@ -1206,6 +1210,7 @@ def _to_log_pull_job(row: sqlite3.Row, with_secret: bool = False) -> dict[str, A
         "username": row["username"],
         "transport": row["transport"],
         "transport_used": row["transport_used"],
+        "record_id": row["record_id"],
         "sources": json.loads(row["sources_json"] or "[]"),
         "limits": json.loads(row["limits_json"] or "{}"),
         "status": row["status"],
@@ -1234,9 +1239,9 @@ def add_log_pull_job(data: dict[str, Any]) -> dict[str, Any]:
     now = _now()
     with _db() as conn:
         conn.execute(
-            "INSERT INTO log_pull_jobs(id, name, host, port, os_family, username, "
+            "INSERT INTO log_pull_jobs(id, name, host, port, os_family, username, record_id, "
             "password_enc, transport, sources_json, limits_json, status, message, "
-            "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 job_id,
                 str(data.get("name") or ""),
@@ -1244,6 +1249,7 @@ def add_log_pull_job(data: dict[str, Any]) -> dict[str, Any]:
                 int(data.get("port") or 22),
                 str(data.get("os_family") or "auto"),
                 str(data.get("username") or ""),
+                str(data.get("record_id") or ""),
                 crypto.encrypt(str(data.get("password") or "")),
                 str(data.get("transport") or "auto"),
                 json.dumps(data.get("sources") or [], ensure_ascii=False),
@@ -1295,7 +1301,7 @@ def update_log_pull_job(job_id: str, **fields: Any) -> None:
     if "files" in fields:
         fields["files_json"] = json.dumps(fields.pop("files") or [], ensure_ascii=False)
     allowed = {"name", "host", "port", "os_family", "username", "password_enc", "transport",
-               "transport_used", "sources_json", "limits_json", "status", "message",
+               "transport_used", "record_id", "sources_json", "limits_json", "status", "message",
                "files_json", "total_bytes", "file_count", "archive", "finished_at"}
     cols = [c for c in fields if c in allowed]
     if not cols:

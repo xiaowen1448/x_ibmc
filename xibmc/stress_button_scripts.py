@@ -399,6 +399,57 @@ else
 fi
 """
 
+CHECK_NVIDIA_DRIVER_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-nvidia-driver-check] %s\n' "$*"; }
+command -v nvidia-smi >/dev/null 2>&1 || { log "nvidia-smi missing"; exit 1; }
+nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+version="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader,nounits 2>/dev/null | head -1)"
+[ -n "$version" ] || { log "NVIDIA driver version not found"; exit 2; }
+log "NVIDIA_DRIVER_VERSION=$version"
+log "=== NVIDIA kernel modules ==="
+lsmod 2>/dev/null | grep -E '^(nvidia|nvidia_uvm|nvidia_nvlink|nvidia_nvswitch)' || true
+log "=== NVLink topology ==="
+nvidia-smi topo -m 2>&1 || true
+log "=== NVLink status ==="
+nvidia-smi nvlink -s 2>&1 || true
+active_links="$(nvidia-smi nvlink -s 2>/dev/null | grep -c 'Active' || true)"
+log "NVLINK_ACTIVE_LINKS=${active_links:-0}"
+log "=== NVLink counters ==="
+nvidia-smi nvlink -c 2>&1 || true
+if compgen -G '/dev/nvidia-nvswitch*' >/dev/null 2>&1; then
+  log "NVSwitch modules detected"
+  ls -l /dev/nvidia-nvswitch* 2>/dev/null || true
+else
+  log "No NVSwitch modules; direct NVLink mesh or NVLink unavailable"
+fi
+"""
+
+CHECK_CUDA_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-cuda-check] %s\n' "$*"; }
+NVCC="$(command -v nvcc 2>/dev/null || true)"
+[ -x /usr/local/cuda/bin/nvcc ] && NVCC=/usr/local/cuda/bin/nvcc
+[ -n "$NVCC" ] || { log "nvcc missing"; exit 1; }
+"$NVCC" --version
+version="$("$NVCC" --version | sed -n 's/.*release \([0-9.]*\).*/\1/p' | tail -1)"
+[ -n "$version" ] || { log "CUDA version not found"; exit 2; }
+log "CUDA_VERSION=$version"
+"""
+
+CHECK_ASCEND_DRIVER_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-ascend-driver-check] %s\n' "$*"; }
+command -v npu-smi >/dev/null 2>&1 || { log "npu-smi missing"; exit 1; }
+npu-smi info
+"""
+
+CHECK_ASCEND_CANN_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-ascend-cann-check] %s\n' "$*"; }
+[ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ] && . /usr/local/Ascend/ascend-toolkit/set_env.sh 2>/dev/null || true
+CECC="$(command -v ccec 2>/dev/null || true)"
+[ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ] && CECC=/usr/local/Ascend/ascend-toolkit/latest/bin/ccec
+[ -n "$CECC" ] || { log "ccec missing"; exit 1; }
+"$CECC" --version
+"""
+
 LEGACY_SCRIPTS = {
     "install": "set -euo pipefail\n# 示例：验证工具已由自定义脚本安装\ncommand -v {tool}\n",
     "uninstall": "set -euo pipefail\n# 示例：删除已安装路径\nrm -f {paths}\n",
@@ -496,9 +547,37 @@ ACTIONS = {
         "placeholders": "{host} {port} {username}",
         "default_script": CHECK_ASCEND_SCRIPT,
     },
+    "check_nvidia_driver": {
+        "label": "检测 NVIDIA 驱动", "target": "远端 Linux NVIDIA GPU 主机",
+        "mode": "检测 NVIDIA 驱动、NVLink 与版本",
+        "description": "调用 nvidia-smi 检测驱动、GPU 型号、驱动版本、NVLink 拓扑/状态/计数器及 NVIDIA 内核模组。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": CHECK_NVIDIA_DRIVER_SCRIPT,
+    },
+    "check_nvidia_cuda": {
+        "label": "检测 CUDA Toolkit", "target": "远端 Linux NVIDIA GPU 主机",
+        "mode": "检测 CUDA Toolkit 与版本",
+        "description": "调用 nvcc 检测 CUDA Toolkit 可用性和版本。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": CHECK_CUDA_SCRIPT,
+    },
+    "check_ascend_driver": {
+        "label": "检测昇腾驱动 / 固件", "target": "远端 Linux 昇腾 GPU 主机",
+        "mode": "检测昇腾驱动与固件",
+        "description": "调用 npu-smi info 检测昇腾驱动、固件和设备信息。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": CHECK_ASCEND_DRIVER_SCRIPT,
+    },
+    "check_ascend_cann": {
+        "label": "检测昇腾 CANN", "target": "远端 Linux 昇腾 GPU 主机",
+        "mode": "检测昇腾 CANN 编译器",
+        "description": "加载昇腾环境并调用 ccec 检测 CANN Toolkit 可用性。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": CHECK_ASCEND_CANN_SCRIPT,
+    },
 }
 
-_DEFAULT_ENABLED_ACTIONS = {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia", "install_ascend", "uninstall_ascend", "check_ascend"}
+_DEFAULT_ENABLED_ACTIONS = {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia", "install_ascend", "uninstall_ascend", "check_ascend", "check_nvidia_driver", "check_nvidia_cuda", "check_ascend_driver", "check_ascend_cann"}
 
 
 def _load() -> dict[str, Any]:
@@ -534,6 +613,8 @@ def definition_timeout(action: str) -> int:
         "install_gpu_burn": 1800, "uninstall_gpu_burn": 300,
         "install_nvidia": 7200, "uninstall_nvidia": 1800,
         "install_ascend": 7200, "uninstall_ascend": 1800, "check_ascend": 120,
+        "check_nvidia_driver": 120, "check_nvidia_cuda": 120,
+        "check_ascend_driver": 120, "check_ascend_cann": 120,
     }[action]
 
 
@@ -642,10 +723,10 @@ def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> di
     return {key: str(value) for key, value in values.items()}
 
 
-def render_script(action: str, host: dict[str, Any], extra: dict[str, Any] | None = None) -> tuple[str, int]:
+def render_script(action: str, host: dict[str, Any], extra: dict[str, Any] | None = None, use_default: bool = False) -> tuple[str, int]:
     config = get_config(action)
     values = context_for(host, extra)
-    script = config["script"]
+    script = config["default_script"] if use_default else config["script"]
     for key, value in values.items():
         script = script.replace("{" + key + "}", shlex.quote(value))
     return script, config["timeout"]
@@ -690,11 +771,11 @@ def _upload_local_ascend_packages(transport: Any, host: dict[str, Any], extra: d
     return uploaded
 
 
-def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = None) -> dict[str, Any]:
+def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = None, use_default: bool = False) -> dict[str, Any]:
     from .logpull.transports import SshTransport
 
     config = get_config(action)
-    if not config["enabled"]:
+    if not config["enabled"] and not use_default:
         raise ValueError(f"按钮功能“{config['label']}”的自定义脚本未启用")
     if host.get("transport") != "ssh" or host.get("system_type") == "windows":
         raise ValueError("按钮功能脚本仅支持 Linux SSH 测试主机")
@@ -709,7 +790,7 @@ def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = No
         if action == "install_ascend":
             script_extra.update(_upload_local_ascend_packages(transport, host, script_extra))
             script_extra.setdefault("components", "driver,firmware,cann")
-        script, timeout = render_script(action, host, script_extra)
+        script, timeout = render_script(action, host, script_extra, use_default=use_default)
         remote = f"/tmp/xibmc-button-{action}-{uuid.uuid4().hex[:8]}.sh"
         transport.put_text(remote, script)
         result = transport.run_privileged(f"bash {shlex.quote(remote)}", timeout=timeout)

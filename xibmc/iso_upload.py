@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -13,6 +14,7 @@ from . import storage
 
 _TASK_KEY = "imagelib.upload_tasks"
 _CHUNK_SIZE = 4 * 1024 * 1024
+_LOCK = threading.RLock()
 
 
 def _tasks() -> dict[str, dict[str, Any]]:
@@ -57,7 +59,8 @@ def create_upload(filename: str, size: int, iso_id: int = 0) -> dict[str, Any]:
     })
     tasks = _tasks()
     for task in tasks.values():
-        if task.get("iso_id") == record.id and task.get("status") == "uploading":
+        if task.get("iso_id") == record.id and task.get("status") in {"uploading", "paused"}:
+            task["status"] = "uploading"
             task["filename"] = record.filename
             imagelib.set_iso_metadata(record.id, {
                 "validation": "pending", "message": "正在上传",
@@ -95,26 +98,53 @@ def get_upload(upload_id: str) -> dict[str, Any]:
 
 
 def append_chunk(upload_id: str, offset: int, data: bytes) -> dict[str, Any]:
-    tasks = _tasks()
-    task = tasks.get(upload_id)
-    if task is None:
-        raise FileNotFoundError("上传任务不存在")
-    if task.get("status") != "uploading":
-        raise ValueError("上传任务已结束")
-    current = int(task.get("offset") or 0)
-    if int(offset) != current:
-        raise ValueError(f"上传偏移量不匹配，当前应为 {current}")
-    if current + len(data) > int(task["size"]):
-        raise ValueError("上传数据超过文件声明大小")
-    part = _part_path(upload_id)
-    with part.open("r+b") as handle:
-        handle.seek(current)
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    task["offset"] = current + len(data)
-    _save(tasks)
-    return _public(task)
+    with _LOCK:
+        tasks = _tasks()
+        task = tasks.get(upload_id)
+        if task is None:
+            raise FileNotFoundError("上传任务不存在")
+        if task.get("status") != "uploading":
+            raise ValueError("上传任务已暂停或结束")
+        current = int(task.get("offset") or 0)
+        if int(offset) != current:
+            raise ValueError(f"上传偏移量不匹配，当前应为 {current}")
+        if current + len(data) > int(task["size"]):
+            raise ValueError("上传数据超过文件声明大小")
+        part = _part_path(upload_id)
+        with part.open("r+b") as handle:
+            handle.seek(current)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        task["offset"] = current + len(data)
+        _save(tasks)
+        return _public(task)
+
+
+def pause_upload(upload_id: str) -> dict[str, Any]:
+    with _LOCK:
+        tasks = _tasks()
+        task = tasks.get(upload_id)
+        if task is None:
+            raise FileNotFoundError("上传任务不存在")
+        if task.get("status") != "uploading":
+            raise ValueError("当前任务无法暂停")
+        task["status"] = "paused"
+        _save(tasks)
+        return _public(task)
+
+
+def resume_upload(upload_id: str) -> dict[str, Any]:
+    with _LOCK:
+        tasks = _tasks()
+        task = tasks.get(upload_id)
+        if task is None:
+            raise FileNotFoundError("上传任务不存在")
+        if task.get("status") != "paused":
+            raise ValueError("当前任务无法继续")
+        task["status"] = "uploading"
+        _save(tasks)
+        return _public(task)
 
 
 def complete_upload(upload_id: str) -> dict[str, Any]:

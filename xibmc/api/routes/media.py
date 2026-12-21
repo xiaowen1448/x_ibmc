@@ -89,6 +89,26 @@ async def complete_iso_upload(upload_id: str, background_tasks: BackgroundTasks)
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.post("/media/iso/uploads/{upload_id}/pause")
+async def pause_iso_upload(upload_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, **iso_upload.pause_upload(upload_id)}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/media/iso/uploads/{upload_id}/resume")
+async def resume_iso_upload(upload_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, **iso_upload.resume_upload(upload_id)}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.delete("/media/iso/uploads/{upload_id}")
 async def cancel_iso_upload(upload_id: str) -> dict[str, Any]:
     try:

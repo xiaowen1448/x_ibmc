@@ -948,10 +948,12 @@ class GpuJobManager:
             for key in ("firmware", "driver", "cann"):
                 if key in job.get("components", []):
                     self.step(job, key, "running")
+            self._wait_if_paused(job)
             result = stress_button_scripts.execute(action, host, {
                 "ascend_profile_id": (job.get("profile") or {}).get("id", ""),
                 "components": ",".join(job.get("components") or []),
             })
+            self._wait_if_paused(job)
             self.log(job, result.get("output") or "昇腾脚本执行完成", 90)
             if not result.get("ok"):
                 raise RuntimeError(f"昇腾脚本执行失败（退出码 {result.get('exit_code')}）")
@@ -1025,6 +1027,25 @@ class GpuJobManager:
         self._persist(job)
         return True
 
+    def pause_install(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.get("kind") != "install" or job.get("status") != "running":
+            return False
+        job["pause_requested"] = True
+        self._persist(job)
+        return True
+
+    def resume_install(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.get("kind") != "install" or job.get("status") not in ("paused", "running"):
+            return False
+        restart = job.get("status") == "paused" and job.get("paused_phase") == "download"
+        job.update(status="running", pause_requested=False, stop_requested=False, error="", finished_at=0)
+        self._persist(job)
+        if restart:
+            threading.Thread(target=self._install, args=(job,), daemon=True).start()
+        return True
+
     def stop_download(self, job_id: str) -> bool:
         job = self._jobs.get(job_id)
         if not job or job.get("kind") != "download" or job.get("status") not in ("running", "paused"):
@@ -1077,6 +1098,15 @@ class GpuJobManager:
         item.setdefault("started_at", now if status == "running" else 0)
         item["finished_at"] = now if status in ("done", "failed", "skipped") else 0
         self._persist(job)
+
+    def _wait_if_paused(self, job: dict[str, Any]) -> None:
+        while job.get("pause_requested") and not job.get("stop_requested"):
+            job.update(status="paused", paused_phase="waiting", error="")
+            self._persist(job)
+            time.sleep(0.2)
+        if job.get("status") == "paused":
+            job.update(status="running", paused_phase="")
+            self._persist(job)
 
     def _download(self, job: dict[str, Any]) -> None:
         try:
@@ -1215,6 +1245,7 @@ class GpuJobManager:
             host = stress_hosts.get_host(job["host_id"])
             if not host:
                 raise ValueError("测试主机不存在")
+            self._wait_if_paused(job)
             self.step(job, "connect", "running")
             transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=60)
             transport.connect()
@@ -1230,12 +1261,14 @@ class GpuJobManager:
             self.step(job, "connect", "done")
             self.log(job, f"开始安装 {job['profile']['name']}，安装期间请勿关闭页面", 20)
             for component in job["components"]:
+                self._wait_if_paused(job)
                 self._job_package(job, component)
             remote_root = "/tmp/xibmc-gpu-install"
             upload_root = f"/tmp/xibmc-gpu-upload-{job['id']}"
             transport.run(f"mkdir -p {shlex.quote(upload_root)}", timeout=30)
             transport.run_privileged(f"mkdir -p {shlex.quote(remote_root)}", timeout=30)
             if "driver" in job["components"]:
+                self._wait_if_paused(job)
                 self.step(job, "driver", "running")
                 package = self._job_package(job, "driver")
                 uploaded = f"{upload_root}/{Path(package['path']).name}"
@@ -1253,6 +1286,7 @@ class GpuJobManager:
             else:
                 self.step(job, "driver", "skipped")
             if "cuda" in job["components"]:
+                self._wait_if_paused(job)
                 self.step(job, "cuda", "running")
                 package = self._job_package(job, "cuda")
                 uploaded = f"{upload_root}/{Path(package['path']).name}"
@@ -1269,6 +1303,7 @@ class GpuJobManager:
                 self.step(job, "cuda", "done")
             else:
                 self.step(job, "cuda", "skipped")
+            self._wait_if_paused(job)
             self.step(job, "verify", "running")
             if "driver" in job["components"]:
                 verification = transport.run("nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", timeout=60)
@@ -1300,6 +1335,9 @@ class GpuJobManager:
             job.update(status="done", progress=100, tools=tools.get("gpu_environment"), finished_at=time.time())
             self.log(job, f"NVIDIA GPU 环境安装完成（耗时 {int(time.time() - started)} 秒）", 100)
             operation_logs.record("GPU_INSTALL", job["host_id"], 200, int((time.time() - started) * 1000), job["profile"]["name"])
+        except DownloadPaused:
+            job.update(status="paused", paused_phase="download", error="下载已暂停，可继续安装", finished_at=0)
+            self._persist(job)
         except Exception as exc:
             failed_step = next((step for step in reversed(job["steps"]) if step["status"] == "running"), None)
             if failed_step:
@@ -1310,7 +1348,10 @@ class GpuJobManager:
         finally:
             if transport:
                 transport.close()
-            stress_hosts.update_task_status(job["host_id"], "已就绪" if job.get("status") == "done" else "安装失败")
+            stress_hosts.update_task_status(
+                job["host_id"],
+                "已就绪" if job.get("status") == "done" else "安装已暂停" if job.get("status") == "paused" else "安装失败",
+            )
             self._persist(job)
 
     def _job_package(self, job: dict[str, Any], component: str) -> dict[str, Any]:

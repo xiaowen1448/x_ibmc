@@ -30,6 +30,7 @@ export interface LogPullJob {
   file_count: number;
   total_bytes: number;
   archive: string;
+  record_id?: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -67,6 +68,7 @@ export async function createLogPullJobApi(data: {
   transport?: LogPullTransport;
   sources: string[];
   limits?: { max_bytes: number; max_files: number };
+  record_id?: string;
 }): Promise<any> {
   return requestClient.post('/log-pull/jobs', data);
 }

@@ -12,7 +12,6 @@
   log_pull.py  远端 Linux/Windows 日志拉取与推送上传
   support.py   售后技术支持案例查询与录入（日志/机型/系统版本/故障原因/解决）
   stress.py    压力测试：CPU / 内存 / GPU，客户端（本机）与远程（SSH / WinRM）两种方式
-  opengauss.py  openGauss 数据库安装：SSH 探测、参数化安装、实时日志与任务记录
 """
 
 from __future__ import annotations
@@ -20,13 +19,13 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from . import (assets, auth, bmcs, discovery, dism_client, gpu, imagelib, implementation, ipmi_client, os_config,
-               install_plans, log_pull, media, opengauss, reports,
+               install_plans, log_pull, media, reports,
                stress, support, system, tasks, test, tftp, tftpd64, users)
 
 router = APIRouter()
 for _sub in (system, auth, discovery, bmcs, tasks, assets, test, gpu, reports, install_plans,
              imagelib, log_pull, stress, support,
-             opengauss, implementation, ipmi_client, dism_client, os_config, tftp, tftpd64, users):
+             implementation, ipmi_client, dism_client, os_config, tftp, tftpd64, users):
     router.include_router(_sub.router)
 
 # 需要挂在根路径（无 /api 前缀）的服务：

@@ -83,17 +83,6 @@ const xibmcRoutes: RouteRecordRaw[] = [
   },
   {
     meta: {
-      icon: 'lucide:database',
-      order: 972,
-      title: $t('page.xibmc.database'),
-    },
-    name: 'XibmcDatabase',
-    path: '/xibmc/database',
-    alias: ['/xibmc/database/config', '/xibmc/database/list'],
-    component: () => import('#/views/xibmc/database/index.vue'),
-  },
-  {
-    meta: {
       icon: 'lucide:gauge',
       order: 951,
       title: $t('page.xibmc.stress'),

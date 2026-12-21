@@ -97,14 +97,6 @@ async def get_task(task_id: str) -> TaskOut:
 @router.post("/tasks/{task_id}/start", response_model=TaskOut)
 async def start_task(task_id: str) -> TaskOut:
     task = storage.get_task(task_id)
-    if task and task.get("kind") == "opengauss_install":
-        from . import opengauss
-        try:
-            return TaskOut(**opengauss.start_task(task_id))
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="任务不存在") from exc
-        except (RuntimeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         return TaskOut(**orchestrator.start(task_id))
     except KeyError as exc:
@@ -116,14 +108,6 @@ async def start_task(task_id: str) -> TaskOut:
 @router.post("/tasks/{task_id}/stop", response_model=TaskOut)
 async def stop_task(task_id: str) -> TaskOut:
     task = storage.get_task(task_id)
-    if task and task.get("kind") == "opengauss_install":
-        from . import opengauss
-        try:
-            return TaskOut(**opengauss.stop_task(task_id))
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="任务不存在") from exc
-        except (RuntimeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         return TaskOut(**orchestrator.stop(task_id))
     except KeyError as exc:

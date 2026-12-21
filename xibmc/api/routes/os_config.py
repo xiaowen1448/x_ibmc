@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ... import operation_logs, os_config, os_template
@@ -130,9 +131,10 @@ def get_record(record_id: str) -> dict[str, Any]:
 
 
 @router.post("/records/{record_id}/gpu/detect")
-def detect_gpu(record_id: str) -> dict[str, Any]:
+def detect_gpu(record_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
-        return os_config.detect_gpu(record_id)
+        body = body or {}
+        return os_config.detect_gpu(record_id, str(body.get("vendor") or ""), str(body.get("component") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -210,10 +212,25 @@ def save_template_config(payload: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "config": os_template.save_config(payload)}
 
 
+@router.get("/log-collection")
+def get_log_collection_config() -> dict[str, Any]:
+    return {"ok": True, **os_config.get_log_collection_config()}
+
+
+@router.put("/log-collection")
+def save_log_collection_config(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, **os_config.save_log_collection_config(payload)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/template-preview")
 def preview_template(payload: dict[str, Any]) -> dict[str, Any]:
     config = os_template.normalize_config(payload.get("config"))
-    return {"ok": True, "preview": os_template.build_preview(config, str(payload.get("name") or ""), include_disabled=True)}
+    preview = os_template.build_preview(config, str(payload.get("name") or ""), include_disabled=True)
+    preview["log_collection"] = os_config.get_log_collection_config()
+    return {"ok": True, "preview": preview}
 
 
 @router.post("/records/{record_id}/template")
@@ -229,6 +246,14 @@ def save_default_template(body: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "template": os_config.save_default_template(body)}
 
 
+@router.post("/templates/{template_id}/default")
+def set_default_template(template_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "template": os_config.set_default_template(template_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.put("/templates/{template_id}")
 def update_template(template_id: str, body: dict[str, Any]) -> dict[str, Any]:
     try:
@@ -239,13 +264,23 @@ def update_template(template_id: str, body: dict[str, Any]) -> dict[str, Any]:
 
 @router.delete("/templates/{template_id}")
 def delete_template(template_id: str) -> dict[str, Any]:
-    if not os_config.delete_template(template_id):
+    try:
+        deleted = os_config.delete_template(template_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail="系统模板不存在")
     return {"ok": True}
 
 
 @router.get("/records/{record_id}/export")
 def export_record(record_id: str, format: str = "json") -> Response:
+    if format == "zip":
+        try:
+            archive = os_config.export_record_zip(record_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return FileResponse(archive, filename=archive.name, media_type="application/zip")
     try:
         media_type, filename, content = os_config.export_record(record_id, format)
     except ValueError as exc:

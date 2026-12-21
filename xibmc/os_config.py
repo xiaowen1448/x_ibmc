@@ -17,6 +17,7 @@ from . import config, crypto, ipmi_client, operation_logs, os_template, storage
 
 _RECORDS_KEY = "os.config.records"
 _TEMPLATES_KEY = "os.config.templates"
+_LOG_COLLECTION_KEY = "os.config.log_collection"
 _IPMI_JOBS: dict[str, dict[str, Any]] = {}
 _IPMI_JOBS_LOCK = threading.RLock()
 
@@ -118,7 +119,6 @@ def update_record(record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         record["template_id"] = template_id
         record["template_name"] = template.get("name") or ""
         record["collection_config"] = os_template.normalize_config(template.get("collection_config"))
-        record["ipmi_enabled"] = bool(record["collection_config"].get("ipmi_version"))
     if "collection_config" in payload:
         record["collection_config"] = os_template.normalize_config(payload.get("collection_config"))
     if "ipmi_enabled" in payload:
@@ -171,7 +171,7 @@ def connect_record(payload: dict[str, Any]) -> dict[str, Any]:
             "host": host, "port": port, "username": username,
             "status": "connected", "system": system, "ipmi": {"sections": {}},
             "connection_status": "connected", "connection_message": "SSH 连接成功", "connection_checked_at": time.time(),
-            "ipmi_enabled": bool(payload.get("ipmi_enabled", default_template["collection_config"].get("ipmi_version", False))),
+            "ipmi_enabled": bool(payload.get("ipmi_enabled", False)),
             "password_enc": crypto.encrypt(str(payload.get("password") or "")),
             "template_id": default_template["id"], "template_name": default_template["name"],
             "collection_config": dict(default_template["collection_config"]),
@@ -233,8 +233,16 @@ def set_record_connection(record_id: str, action: str) -> dict[str, Any]:
 
 def list_templates() -> list[dict[str, Any]]:
     items = _load(_TEMPLATES_KEY)
-    if not any(item.get("id") == "default" for item in items):
-        items.insert(0, _default_template())
+    if not items:
+        items = [_default_template()]
+        _save(_TEMPLATES_KEY, items)
+    defaults = [item for item in items if item.get("is_default")]
+    if len(defaults) != 1:
+        keep = next((item for item in defaults if item.get("id") != "default"), defaults[0] if defaults else None)
+        if keep is None:
+            keep = items[0]
+        for item in items:
+            item["is_default"] = item is keep
         _save(_TEMPLATES_KEY, items)
     return sorted(items, key=lambda item: (not item.get("is_default"), -float(item.get("created_at", 0))))
 
@@ -248,17 +256,68 @@ def _default_template() -> dict[str, Any]:
 
 
 def get_default_template() -> dict[str, Any]:
-    return next((item for item in list_templates() if item.get("id") == "default"), _default_template())
+    templates = list_templates()
+    return next((item for item in templates if item.get("is_default")), _default_template())
 
 
 def save_default_template(payload: dict[str, Any]) -> dict[str, Any]:
     items = list_templates()
-    template = next((item for item in items if item.get("id") == "default"), _default_template())
+    template = next((item for item in items if item.get("is_default")), None)
+    if template is None:
+        template = next((item for item in items if item.get("id") == "default"), _default_template())
     template["name"] = str(payload.get("name") or "默认模板").strip() or "默认模板"
     template["collection_config"] = os_template.normalize_config(payload.get("collection_config"))
     template["updated_at"] = time.time()
-    _save(_TEMPLATES_KEY, [item for item in items if item.get("id") != "default"] + [template])
+    for item in items:
+        item["is_default"] = item.get("id") == template.get("id")
+    _save(_TEMPLATES_KEY, items)
     return template
+
+
+def set_default_template(template_id: str) -> dict[str, Any]:
+    items = list_templates()
+    template = next((item for item in items if item.get("id") == template_id), None)
+    if not template:
+        raise ValueError("系统模板不存在")
+    for item in items:
+        item["is_default"] = item.get("id") == template_id
+    template["updated_at"] = time.time()
+    _save(_TEMPLATES_KEY, items)
+    return template
+
+
+def get_log_collection_config() -> dict[str, Any]:
+    from . import logpull
+
+    try:
+        saved = json.loads(storage.get_setting(_LOG_COLLECTION_KEY, "{}"))
+    except (TypeError, ValueError):
+        saved = {}
+    categories = saved.get("categories") if isinstance(saved, dict) else {}
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in logpull.source_catalog("linux"):
+        groups.setdefault(str(item.get("group") or "其它"), []).append(item)
+    default_enabled = {"系统日志", "事件日志"}
+    result = []
+    selected_sources = []
+    for name, items in groups.items():
+        enabled = bool(categories.get(name, name in default_enabled)) if isinstance(categories, dict) else name in default_enabled
+        result.append({"key": name, "label": name, "enabled": enabled, "items": items})
+        if enabled:
+            selected_sources.extend(item["key"] for item in items)
+    return {"categories": result, "sources": selected_sources}
+
+
+def save_log_collection_config(payload: dict[str, Any]) -> dict[str, Any]:
+    categories = (payload or {}).get("categories") or {}
+    if not isinstance(categories, dict):
+        raise ValueError("日志分类配置格式不正确")
+    storage.set_setting(_LOG_COLLECTION_KEY, json.dumps({"categories": categories}, ensure_ascii=False))
+    return get_log_collection_config()
+
+
+def log_collection_sources() -> list[str]:
+    return list(get_log_collection_config().get("sources") or [])
 
 
 def save_template(record_id: str, name: str = "") -> dict[str, Any]:
@@ -295,8 +354,28 @@ def save_collection_json(record: dict[str, Any]) -> str:
     path = collection_json_path(record)
     directory = path.parent
     directory.mkdir(parents=True, exist_ok=True)
+    log_path = directory / "collection.log"
+    log_path.write_text("\n".join(str(line) for line in record.get("logs") or []) + "\n", encoding="utf-8")
+    record["log_files"] = sorted(set(record.get("log_files") or []) | {"collection.log"})
     path.write_text(json.dumps(_public_record(record), ensure_ascii=False, indent=2), encoding="utf-8")
     return str(path)
+
+
+def attach_log_job(record_id: str, job_id: str, files: list[dict[str, Any]]) -> None:
+    items = _load(_RECORDS_KEY)
+    record = next((item for item in items if item.get("id") == record_id), None)
+    if not record:
+        return
+    jobs = [item for item in (record.get("log_jobs") or []) if item.get("id") != job_id]
+    jobs.insert(0, {
+        "id": job_id,
+        "files": [Path(str(item.get("path") or "file")).name for item in files],
+        "created_at": time.time(),
+    })
+    record["log_jobs"] = jobs[:50]
+    record["log_files"] = sorted(set(record.get("log_files") or []) | {"collection.log"} | {name for job in jobs for name in job.get("files") or []})
+    record["updated_at"] = time.time()
+    _save(_RECORDS_KEY, items)
 
 
 def save_auto_template(record: dict[str, Any]) -> dict[str, Any]:
@@ -337,6 +416,8 @@ def update_template(template_id: str, name: str = "", collection_config: dict[st
 
 def delete_template(template_id: str) -> bool:
     items = _load(_TEMPLATES_KEY)
+    if any(item.get("id") == template_id and item.get("is_default") for item in items):
+        raise ValueError("默认模板不能删除，请先设置其他模板为默认")
     remaining = [item for item in items if item.get("id") != template_id]
     if len(remaining) == len(items):
         return False
@@ -502,6 +583,23 @@ def collect_system(transport: Any, config: dict[str, bool] | None = None, userna
             ),
         ]))
     if config["gpu"]:
+        nvlink_topology = _run_hardware(transport, "nvidia-smi topo -m 2>/dev/null || true", timeout=60)
+        nvlink_status = _run_hardware(transport, "nvidia-smi nvlink -s 2>/dev/null || true", timeout=60)
+        nvlink_counters = _run_hardware(transport, "nvidia-smi nvlink -c 2>/dev/null || true", timeout=60)
+        nvlink_modules = _run_hardware(transport, "lsmod 2>/dev/null | grep -iE '^(nvidia|nvidia_uvm|nvidia_nvlink|nvidia_nvswitch)' || true", timeout=30)
+        nvswitch_devices = _run_hardware(transport, "ls -l /dev/nvidia-nvswitch* 2>/dev/null || true", timeout=30)
+        fabric_manager = _run_hardware(transport, "systemctl status nvidia-fabricmanager --no-pager -l 2>&1 | head -40 || true", timeout=30)
+        result["gpu_nvlink"] = {
+            "collected_at": time.time(),
+            "available": bool(re.search(r"\bNV\d+\b", nvlink_topology) or "Link " in nvlink_status),
+            "active_links": len(re.findall(r"\bActive\b", nvlink_status)),
+            "topology": nvlink_topology,
+            "status": nvlink_status,
+            "counters": nvlink_counters,
+            "kernel_modules": nvlink_modules,
+            "nvswitch_devices": nvswitch_devices,
+            "fabric_manager": fabric_manager,
+        }
         result["gpu"] = "\n".join(filter(None, [
             "===== NVIDIA GPU 型号、序列号、UUID 与 VBIOS =====",
             _run_hardware(
@@ -510,6 +608,18 @@ def collect_system(transport: Any, config: dict[str, bool] | None = None, userna
             ),
             "===== NVIDIA GPU 完整状态 =====",
             _run_hardware(transport, "nvidia-smi -q 2>/dev/null || true", timeout=120),
+            "===== NVLink 拓扑 =====",
+            nvlink_topology,
+            "===== NVLink 链路状态 =====",
+            nvlink_status,
+            "===== NVLink 计数器 =====",
+            nvlink_counters,
+            "===== NVIDIA / NVLink 内核模组 =====",
+            nvlink_modules,
+            "===== NVSwitch 设备 =====",
+            nvswitch_devices,
+            "===== NVIDIA Fabric Manager =====",
+            fabric_manager,
             "===== 显示与加速设备 PCI 信息 =====",
             _run_hardware(transport, "lspci -nn -vv 2>/dev/null | grep -i -A 45 -E 'VGA compatible controller|3D controller|Display controller|Processing accelerators' || true"),
         ]))
@@ -863,8 +973,36 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
             items = [record if item.get("id") == record["id"] else item for item in items]
         else:
             items.insert(0, record)
-        _save(_RECORDS_KEY, items[:500])
         save_collection_json(record)
+        _save(_RECORDS_KEY, items[:500])
+        if collection_config.get("log_collect"):
+            try:
+                from . import logpull
+                job = storage.add_log_pull_job({
+                    "name": record.get("name") or host,
+                    "host": host,
+                    "port": port,
+                    "os_family": "linux",
+                    "username": username,
+                    "password": password,
+                    "transport": "ssh",
+                    "record_id": record["id"],
+                    "sources": log_collection_sources(),
+                    "limits": {
+                        "max_bytes": config.LOG_PULL_MAX_BYTES,
+                        "max_files": config.LOG_PULL_MAX_FILES,
+                    },
+                    "status": "pending",
+                    "message": "系统采集完成，等待日志收集",
+                })
+                record["last_log_job_id"] = job["id"]
+                items = [record if item.get("id") == record["id"] else item for item in items]
+                save_collection_json(record)
+                _save(_RECORDS_KEY, items[:500])
+                logpull.enqueue(job["id"])
+                logs.append(f"已创建日志收集任务 {job['id']}")
+            except Exception as exc:  # noqa: BLE001 - 日志采集失败不影响系统配置结果
+                logs.append(f"日志收集任务创建失败：{exc}")
         if previous_json_path and previous_json_path != record["json_path"]:
             try:
                 Path(previous_json_path).unlink(missing_ok=True)
@@ -1019,7 +1157,45 @@ def _save_gpu_info(record_id: str, gpu_info: dict[str, Any]) -> dict[str, Any]:
     return _public_record(record)
 
 
-def detect_gpu(record_id: str) -> dict[str, Any]:
+def _detect_gpu_component(host: dict[str, Any], vendor: str, component: str) -> dict[str, Any]:
+    from . import stress_button_scripts
+
+    action = {
+        ("nvidia", "driver"): "check_nvidia_driver",
+        ("nvidia", "cuda"): "check_nvidia_cuda",
+        ("ascend", "driver"): "check_ascend_driver",
+        ("ascend", "firmware"): "check_ascend_driver",
+        ("ascend", "cann"): "check_ascend_cann",
+    }.get((vendor, component))
+    if not action:
+        raise ValueError(f"不支持的 GPU 检测类型：{vendor}/{component}")
+    config = stress_button_scripts.get_config(action)
+    result = stress_button_scripts.execute(action, host, use_default=not config["enabled"])
+    output = str(result.get("output") or "").strip()
+    version = ""
+    patterns = {
+        "check_nvidia_driver": r"NVIDIA_DRIVER_VERSION=([^\s]+)",
+        "check_nvidia_cuda": r"CUDA_VERSION=([^\s]+)",
+        "check_ascend_driver": r"(?:Version|version)\s*[:=]\s*([0-9][0-9A-Za-z._-]*)",
+        "check_ascend_cann": r"(?:Version|version)\s*[:=]\s*([0-9][0-9A-Za-z._-]*)",
+    }
+    match = re.search(patterns[action], output)
+    if match:
+        version = match.group(1)
+    check_name = {
+        "check_nvidia_driver": "NVIDIA 驱动",
+        "check_nvidia_cuda": "CUDA Toolkit",
+        "check_ascend_driver": "Ascend 驱动 / 固件",
+        "check_ascend_cann": "Ascend CANN",
+    }[action]
+    return {
+        "action": action, "vendor": vendor, "component": component,
+        "check_name": check_name, "ok": bool(result.get("ok")),
+        "version": version, "detail": output[-4000:], "error": "",
+    }
+
+
+def detect_gpu(record_id: str, vendor: str = "", component: str = "") -> dict[str, Any]:
     from . import gpu_profiles
     from .logpull.transports import SshTransport
 
@@ -1060,13 +1236,23 @@ def detect_gpu(record_id: str) -> dict[str, Any]:
         transport.close()
     models = list(dict.fromkeys(models))
     profile = _match_gpu_profile(models)
-    try:
-        environment = gpu_profiles.detect_host_gpu(host["id"])
-        checks = {item["name"]: item for item in environment.get("checks") or []}
-        environment_error = ""
-    except Exception as exc:
-        checks = {}
-        environment_error = str(exc)
+    detection = None
+    if vendor and component:
+        try:
+            detection = _detect_gpu_component(host, vendor, component)
+            checks = {detection["check_name"]: {"ok": detection["ok"], "detail": detection["detail"]}}
+            environment_error = ""
+        except Exception as exc:
+            checks = {}
+            environment_error = str(exc)
+    else:
+        try:
+            environment = gpu_profiles.detect_host_gpu(host["id"])
+            checks = {item["name"]: item for item in environment.get("checks") or []}
+            environment_error = ""
+        except Exception as exc:
+            checks = {}
+            environment_error = str(exc)
     gpu_info = dict(record.get("gpu_info") or {})
     matching_profiles = compatible_gpu_profiles(record, models)
     selected_profile = next((item for item in matching_profiles if item.get("id") == gpu_info.get("profile_id")), None)
@@ -1096,9 +1282,25 @@ def detect_gpu(record_id: str) -> dict[str, Any]:
         "stress_host_id": host["id"],
         "environment_error": environment_error,
     })
+    if detection:
+        field_map = {
+            "NVIDIA 驱动": ("driver_installed", "nvidia_driver_version"),
+            "CUDA Toolkit": ("cuda_installed", "nvidia_cuda_version"),
+            "Ascend 驱动 / 固件": ("firmware_installed", "ascend_firmware_version"),
+            "Ascend CANN": ("ascend_cann_installed", "ascend_cann_version"),
+        }
+        installed_field, version_field = field_map[detection["check_name"]]
+        gpu_info[installed_field] = detection["ok"]
+        if detection["version"]:
+            gpu_info[version_field] = detection["version"]
+        if detection["check_name"] == "Ascend 驱动 / 固件":
+            gpu_info["ascend_driver_installed"] = detection["ok"]
+            if detection["version"]:
+                gpu_info["ascend_driver_version"] = detection["version"]
+        gpu_info["last_detection"] = detection
     updated = _save_gpu_info(record_id, gpu_info)
     operation_logs.record("GPU_DETECT", f"os-config:{record_id}", 200, 0, f"检测到 GPU：{', '.join(models) or '无'}")
-    return {"ok": True, "record": updated, "gpu_info": gpu_info}
+    return {"ok": True, "record": updated, "gpu_info": gpu_info, "detection": detection}
 
 
 def install_gpu(record_id: str, profile_id: str = "", components: list[str] | None = None, vendor: str = "") -> dict[str, Any]:
@@ -1232,6 +1434,26 @@ def export_record(record_id: str, export_format: str = "json") -> tuple[str, str
             lines += [f"IPMI 错误：{record['ipmi']['error']}", ""]
         return "text/markdown; charset=utf-8", f"os-config-{record_id}.md", "\n".join(lines)
     return "application/json; charset=utf-8", f"os-config-{record_id}.json", json.dumps(record, ensure_ascii=False, indent=2)
+
+
+def export_record_zip(record_id: str) -> Path:
+    import uuid
+    import zipfile
+
+    record = get_record(record_id)
+    if not record:
+        raise ValueError("系统配置记录不存在")
+    save_collection_json(record)
+    source_dir = collection_json_path(record).parent
+    root_name = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", str(record.get("name") or record.get("host") or "host")).strip("._") or "host"
+    export_dir = config.DATA_DIR / "os_config_records" / "exports"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    archive = export_dir / f"{root_name}_{uuid.uuid4().hex[:8]}.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for path in sorted(source_dir.rglob("*")):
+            if path.is_file():
+                bundle.write(path, arcname=str(Path(root_name) / path.relative_to(source_dir)).replace("\\", "/"))
+    return archive
 
 
 def export_template(template_id: str, export_format: str = "json") -> tuple[str, str, str]:

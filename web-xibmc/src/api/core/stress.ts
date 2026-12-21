@@ -431,7 +431,7 @@ export interface StressInstallJob {
 }
 
 export interface ButtonScriptConfig {
-  action: 'install' | 'uninstall' | 'check' | 'stop_install' | 'start' | 'stop';
+  action: 'install' | 'uninstall' | 'check' | 'stop_install' | 'start' | 'stop' | 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend' | 'check_nvidia_driver' | 'check_nvidia_cuda' | 'check_ascend_driver' | 'check_ascend_cann';
   label: string;
   target: string;
   mode: string;
@@ -576,7 +576,7 @@ export async function resetButtonScriptApi(action: string): Promise<any> {
   return requestClient.post(`/stress/button-scripts/${encodeURIComponent(action)}/reset`);
 }
 
-export async function runHostButtonScriptApi(hostId: string, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend'): Promise<{ ok: boolean; job_id: string }> {
+export async function runHostButtonScriptApi(hostId: string, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend' | 'check_nvidia_driver' | 'check_nvidia_cuda' | 'check_ascend_driver' | 'check_ascend_cann'): Promise<{ ok: boolean; job_id: string }> {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/button-scripts/${encodeURIComponent(action)}`, undefined, { timeout: 120_000 });
 }
 
@@ -754,6 +754,14 @@ export async function detectHostGpuApi(hostId: string): Promise<any> {
 
 export async function getGpuJobApi(jobId: string): Promise<GpuJob> {
   return requestClient.get(`/stress/gpu/jobs/${encodeURIComponent(jobId)}`);
+}
+
+export async function pauseGpuJobApi(jobId: string): Promise<any> {
+  return requestClient.post(`/stress/gpu/jobs/${encodeURIComponent(jobId)}/pause`);
+}
+
+export async function resumeGpuJobApi(jobId: string): Promise<any> {
+  return requestClient.post(`/stress/gpu/jobs/${encodeURIComponent(jobId)}/resume`);
 }
 
 export async function deleteGpuJobApi(jobId: string, deleteFiles = true): Promise<any> {

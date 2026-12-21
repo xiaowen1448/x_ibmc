@@ -50,7 +50,6 @@ const KIND_LABELS: Record<string, string> = {
   media: '虚拟媒体',
   bios: 'BIOS',
   firmware: '固件',
-  opengauss_install: 'openGauss 安装',
 };
 
 const filters = [
@@ -58,7 +57,6 @@ const filters = [
   { label: '装机', value: 'provision' },
   { label: '配置 RAID', value: 'raid' },
   { label: '获取机器配置', value: 'collect' },
-  { label: 'openGauss 安装', value: 'opengauss_install' },
   { label: 'PXE安装', value: 'pxe_install' },
 ];
 
@@ -179,7 +177,6 @@ loadBmcs();
 
 <template>
   <Page
-    description="任务执行状态跟踪：可启动 / 停止 / 删除任务，点击行或「详细」查看执行日志与逐台结果。"
     title="任务"
   >
     <template #extra>

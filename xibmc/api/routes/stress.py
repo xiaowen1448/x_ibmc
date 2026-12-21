@@ -631,6 +631,20 @@ def pause_gpu_download(job_id: str) -> dict[str, Any]:
     return {"ok": True, "job_id": job_id}
 
 
+@router.post("/gpu/jobs/{job_id}/pause")
+def pause_gpu_install(job_id: str) -> dict[str, Any]:
+    if not gpu_profiles.manager.pause_install(job_id):
+        raise HTTPException(status_code=400, detail="当前没有可暂停的 GPU 安装任务")
+    return {"ok": True, "job_id": job_id}
+
+
+@router.post("/gpu/jobs/{job_id}/resume")
+def resume_gpu_install(job_id: str) -> dict[str, Any]:
+    if not gpu_profiles.manager.resume_install(job_id):
+        raise HTTPException(status_code=400, detail="当前没有可继续的 GPU 安装任务")
+    return {"ok": True, "job_id": job_id}
+
+
 @router.post("/gpu/download-jobs/{job_id}/resume")
 def resume_gpu_download(job_id: str) -> dict[str, Any]:
     if not gpu_profiles.manager.resume_download(job_id):

@@ -49,6 +49,7 @@ export interface ImageListEntry {
   note?: string;
   storage_mode?: 'copy' | 'reference';
   source_path?: string;
+  source_url?: string;
   validation?: string;
   valid?: boolean;
   bootable?: boolean;
@@ -77,6 +78,7 @@ export interface ImageDraft {
   note?: string;
   storage_mode?: 'copy' | 'reference';
   pending_upload?: boolean;
+  source_url?: string;
 }
 
 export async function createImageEntryApi(data: {
@@ -172,6 +174,14 @@ export async function getImageDownloadApi(): Promise<ImageDownloadState> {
 
 export async function cancelImageDownloadApi(): Promise<any> {
   return requestClient.post('/image-lib/download/cancel');
+}
+
+export async function pauseImageDownloadApi(): Promise<any> {
+  return requestClient.post('/image-lib/download/pause');
+}
+
+export async function resumeImageDownloadApi(): Promise<any> {
+  return requestClient.post('/image-lib/download/resume');
 }
 
 export async function scanIsosApi(): Promise<any> {

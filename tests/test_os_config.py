@@ -1,4 +1,8 @@
 import json
+import time
+import zipfile
+
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -37,6 +41,23 @@ def test_gpu_profile_matches_detected_model(monkeypatch):
     ])
     assert os_config._match_gpu_profile(["NVIDIA H20-3e"])["id"] == "gpu-h20"
     assert os_config._match_gpu_profile(["NVIDIA A100-SXM4-40GB"])["id"] == "gpu-a100"
+
+
+def test_gpu_component_detection_selects_vendor_script(monkeypatch):
+    from xibmc import stress_button_scripts
+
+    calls = []
+
+    def fake_execute(action, host, extra=None, use_default=False):
+        calls.append((action, use_default))
+        return {"ok": True, "output": "CUDA_VERSION=13.4\n", "exit_code": 0}
+
+    monkeypatch.setattr(stress_button_scripts, "execute", fake_execute)
+    result = os_config._detect_gpu_component({"id": "node"}, "nvidia", "cuda")
+    assert result["action"] == "check_nvidia_cuda"
+    assert result["version"] == "13.4"
+    assert result["ok"] is True
+    assert calls == [("check_nvidia_cuda", False)]
 
 
 def test_gpu_profiles_require_matching_system_and_architecture(monkeypatch):
@@ -256,7 +277,7 @@ def test_connect_only_logs_in_then_collect_updates_same_record(tmp_path, monkeyp
             pass
 
     monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
-    os_config.save_default_template({"name": "默认模板", "collection_config": {"ipmi_version": False}})
+    os_config.save_default_template({"name": "默认模板", "collection_config": {"ipmi_version": True}})
     connected = os_config.connect_record({"name": "node", "host": "192.0.2.30", "username": "root", "password": "pw"})
     assert connected["status"] == "connected"
     assert connected["ipmi_enabled"] is False
@@ -271,6 +292,8 @@ def test_connect_only_logs_in_then_collect_updates_same_record(tmp_path, monkeyp
     assert "pw" not in str(connected)
     assert connected["has_password"] is True
     assert os_config.get_record_credential(connected["id"])["password"] == "pw"
+    selected_template = os_config.update_record(connected["id"], {"template_id": "default"})
+    assert selected_template["ipmi_enabled"] is False
     captured_configs = []
     def fake_collect_system(transport, config, username):
         captured_configs.append(config)
@@ -423,7 +446,17 @@ def test_collect_detailed_hardware_commands():
 
         def run_privileged(self, command, timeout):
             commands.append(command)
-            return SimpleNamespace(exit_code=0, stdout="detailed output", stderr="")
+            if "nvidia-smi topo -m" in command:
+                output = "GPU0 GPU1\nGPU0 NV18\nGPU1 NV18"
+            elif "nvidia-smi nvlink -s" in command:
+                output = "GPU 0: Link 0: Active\nGPU 0: Link 1: Active"
+            elif "nvidia-smi nvlink -c" in command:
+                output = "GPU 0: Link 0: 0 errors"
+            elif "lsmod" in command:
+                output = "nvidia 580.167.08\nnvidia_nvlink 580.167.08"
+            else:
+                output = "detailed output"
+            return SimpleNamespace(exit_code=0, stdout=output, stderr="")
 
     result = os_config.collect_system(FakeTransport(), config, "root")
     assert "SMART" in result["disk"] and "NVMe" in result["disk"]
@@ -431,6 +464,11 @@ def test_collect_detailed_hardware_commands():
     assert any("dmidecode -t memory" in command for command in commands)
     assert any("ethtool -i" in command for command in commands)
     assert any("nvidia-smi -q" in command for command in commands)
+    assert any("nvidia-smi topo -m" in command for command in commands)
+    assert any("nvidia-smi nvlink -s" in command for command in commands)
+    assert result["gpu_nvlink"]["available"] is True
+    assert result["gpu_nvlink"]["active_links"] == 2
+    assert "nvidia_nvlink" in result["gpu_nvlink"]["kernel_modules"]
     assert any("smartctl -i -A" in command for command in commands)
 
 
@@ -449,9 +487,129 @@ def test_template_config_and_detailed_preview(tmp_path, monkeypatch):
         "memory", "network", "gpu", "users", "ipmi_version", "ipmi_hardware", "ibmc",
     }
     assert preview["sections"]["gpu"]["gpus"][0]["model"] == "NVIDIA H20-3e"
+    assert preview["sections"]["gpu"]["nvlink_detail"]["active_links"] == 144
     assert preview["sections"]["ibmc"]["model"] == "2288H V5"
     config["ibmc_supported"] = False
     assert "ibmc" not in os_config.os_template.build_preview(config)["sections"]
+
+
+def test_collection_export_zip_contains_json_and_log_filenames(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-export.db")
+    monkeypatch.setattr(os_config.config, "DATA_DIR", tmp_path / "data")
+    storage.init_db()
+    record = {
+        "id": "record-export", "name": "node-01", "host": "192.0.2.80",
+        "port": 22, "username": "root", "system": {"pretty_name": "Ubuntu 24.04"},
+        "ipmi": {"sections": {}}, "status": "collected",
+    }
+    os_config._save(os_config._RECORDS_KEY, [record])
+    os_config.attach_log_job("record-export", "job-1", [
+        {"path": "system/messages"}, {"path": "system/secure"},
+    ])
+    folder = os_config.collection_json_path(record).parent
+    log_file = folder / "logs" / "job-1" / "files" / "system" / "messages"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    log_file.write_text("kernel log", encoding="utf-8")
+    archive = os_config.export_record_zip("record-export")
+    assert archive.name.startswith("node-01_") and archive.suffix == ".zip"
+    with zipfile.ZipFile(archive) as bundle:
+        names = bundle.namelist()
+    assert any(name.startswith("node-01/") and name.endswith(".json") for name in names)
+    assert "node-01/collection.log" in names
+    assert "node-01/logs/job-1/files/system/messages" in names
+    listed = os_config.get_record("record-export")
+    assert listed["log_files"] == ["collection.log", "messages", "secure"]
+
+
+def test_saved_template_can_be_set_as_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-default-template.db")
+    storage.init_db()
+    os_config._save(os_config._TEMPLATES_KEY, [{
+        "id": "template-a", "name": "GPU 服务器模板", "record_id": "", "host": "",
+        "system": {}, "collection_config": {"gpu": True, "log_collect": True},
+        "hardware_summary": {}, "created_at": time.time(), "is_default": False,
+    }])
+    default = os_config.set_default_template("template-a")
+    assert default["id"] == "template-a"
+    assert default["name"] == "GPU 服务器模板"
+    assert default["is_default"] is True
+    assert default["collection_config"]["log_collect"] is True
+    templates = os_config.list_templates()
+    assert all(item["id"] != "default" for item in templates)
+    assert os_config.get_default_template()["id"] == "template-a"
+    broken = os_config._load(os_config._TEMPLATES_KEY)
+    broken.append({
+        "id": "default", "name": "默认模板", "record_id": "", "host": "默认",
+        "system": {}, "collection_config": {}, "hardware_summary": {},
+        "created_at": 0, "is_default": False,
+    })
+    next(item for item in broken if item["id"] == "default")["is_default"] = True
+    os_config._save(os_config._TEMPLATES_KEY, broken)
+    assert sum(bool(item.get("is_default")) for item in os_config.list_templates()) == 1
+    with pytest.raises(ValueError):
+        os_config.delete_template("template-a")
+    templates = os_config._load(os_config._TEMPLATES_KEY)
+    templates.append({
+        "id": "system-default-copy", "name": "系统默认", "record_id": "", "host": "",
+        "system": {}, "collection_config": {}, "hardware_summary": {},
+        "created_at": time.time(), "is_default": False,
+    })
+    os_config._save(os_config._TEMPLATES_KEY, templates)
+    assert os_config.delete_template("system-default-copy") is True
+    assert os_config.delete_template("default") is True
+    assert all(item["id"] != "default" for item in os_config.list_templates())
+
+
+def test_collection_template_can_start_log_collection(tmp_path, monkeypatch):
+    from xibmc import logpull
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-auto-log.db")
+    monkeypatch.setattr(os_config.config, "DATA_DIR", tmp_path / "data")
+    storage.init_db()
+    os_config._save(os_config._RECORDS_KEY, [{
+        "id": "record-auto-log", "name": "node", "host": "192.0.2.90", "port": 22,
+        "username": "root", "password_enc": crypto.encrypt("secret"), "status": "connected",
+        "collection_config": {"log_collect": True}, "system": {}, "ipmi": {"sections": {}},
+    }])
+    enqueued = []
+    monkeypatch.setattr(logpull, "enqueue", lambda job_id: enqueued.append(job_id))
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
+    monkeypatch.setattr(os_config, "collect_system", lambda transport, config, username: {"pretty_name": "openEuler"})
+    record = os_config.collect_record({"record_id": "record-auto-log"})
+    assert record["last_log_job_id"]
+    assert "collection.log" in record["log_files"]
+    job = storage.get_log_pull_job(record["last_log_job_id"])
+    assert job["record_id"] == "record-auto-log"
+    assert enqueued == [job["id"]]
+
+
+def test_log_collection_category_config_controls_sources(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-log-config.db")
+    storage.init_db()
+    config = os_config.get_log_collection_config()
+    assert config["categories"] and config["sources"]
+    saved = os_config.save_log_collection_config({
+        "categories": {category["key"]: category["key"] == "系统日志" for category in config["categories"]}
+    })
+    assert saved["sources"]
+    assert all(item.startswith("linux-") for item in saved["sources"])
+    disabled = os_config.save_log_collection_config({"categories": {category["key"]: False for category in config["categories"]}})
+    assert disabled["sources"] == []
+    preview = os_config.os_template.build_preview({"log_collect": True}, "日志模板")
+    assert preview["sections"]["log_collect"]["enabled"] is True
 
 
 def test_ipmi_hardware_collection_respects_selected_fields(monkeypatch):

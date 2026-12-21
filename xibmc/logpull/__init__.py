@@ -17,14 +17,14 @@ from .agent_script import push_install_hint, render_push_script, script_media_ty
 from .archives import entries as archive_entries
 from .archives import read_entry, entry_size
 from .probe import pick_transport, probe_transports
-from .runner import cleanup, run_job
+from .runner import cleanup, job_root, run_job
 from .service import cancel, enqueue, start, status
 from .sources import ALL_SOURCES, DEFAULT_SOURCES, default_keys, resolve_sources, source_catalog
 
 __all__ = [
     "agent_script", "archives", "probe", "runner", "service", "sources", "transports",
     "ALL_SOURCES", "DEFAULT_SOURCES", "archive_entries", "cancel", "cleanup",
-    "default_keys", "enqueue", "entry_size", "pick_transport", "probe_transports",
+    "default_keys", "enqueue", "entry_size", "job_root", "pick_transport", "probe_transports",
     "push_describe", "push_install_hint", "read_entry", "render_push_script",
     "resolve_sources", "run_job", "script_media_type", "script_name",
     "source_catalog", "start", "status",

@@ -99,7 +99,7 @@ onMounted(load);
 </script>
 
 <template>
-  <component :is="props.embedded ? 'div' : Page" description="GPU 驱动安装连接配置列表，密码已加密保存且不在页面回显。" title="GPU 驱动 · 配置列表">
+  <component :is="props.embedded ? 'div' : Page" title="GPU 驱动 · 配置列表">
     <div class="mb-3">
       <Button type="primary" @click="openEdit()">新建主机</Button>
     </div>

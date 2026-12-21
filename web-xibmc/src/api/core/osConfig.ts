@@ -48,9 +48,13 @@ export interface OsConfigRecord {
     last_job_id?: string;
     environment_error?: string;
     profile_mismatch?: boolean;
+    last_detection?: { action: string; vendor: string; component: string; ok: boolean; version: string; detail: string };
     profiles?: { id: string; name: string; driver_version: string; cuda_version?: string; cann_version?: string; vendor?: string; gpu_models: string[]; systems: string[]; arch: string }[];
   };
   json_path?: string;
+  log_files?: string[];
+  log_jobs?: Array<{ id: string; files: string[]; created_at: number }>;
+  last_log_job_id?: string;
   saved_at?: number;
 }
 
@@ -78,6 +82,7 @@ export interface OsTemplateConfig {
   memory: boolean;
   network: boolean;
   gpu: boolean;
+  log_collect: boolean;
   users: boolean;
   ipmi_version: boolean;
   ipmi_fru: boolean;
@@ -126,8 +131,9 @@ export async function connectOsConfigHostApi(data: { name: string; host: string;
   return silentRequestClient.post('/os-config/connect', data, { timeout: 60_000 });
 }
 
-export async function setOsConfigSshApi(recordId: string, action: 'connect' | 'disconnect'): Promise<{ ok: boolean; record: OsConfigRecord }> {
-  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/ssh/${action}`, undefined, { timeout: 60_000 });
+export async function setOsConfigSshApi(recordId: string, action: 'connect' | 'disconnect', silent = false): Promise<{ ok: boolean; record: OsConfigRecord }> {
+  const client = silent ? silentRequestClient : requestClient;
+  return client.post(`/os-config/records/${encodeURIComponent(recordId)}/ssh/${action}`, undefined, { timeout: 60_000 });
 }
 
 export async function installOsIpmiApi(data: { host: string; port: number; username: string; password: string }): Promise<{ ok: boolean; binary: string; version: string }> {
@@ -158,6 +164,10 @@ export async function saveDefaultOsConfigTemplateApi(data: { name: string; colle
   return requestClient.post('/os-config/templates/default', data);
 }
 
+export async function setDefaultOsConfigTemplateApi(templateId: string): Promise<{ template: OsConfigTemplate }> {
+  return requestClient.post(`/os-config/templates/${encodeURIComponent(templateId)}/default`);
+}
+
 export async function updateOsConfigRecordApi(recordId: string, data: Record<string, any>): Promise<{ record: OsConfigRecord }> {
   return requestClient.put(`/os-config/records/${encodeURIComponent(recordId)}`, data);
 }
@@ -166,8 +176,8 @@ export async function deleteOsConfigRecordApi(recordId: string): Promise<any> {
   return requestClient.delete(`/os-config/records/${encodeURIComponent(recordId)}`);
 }
 
-export async function detectOsConfigGpuApi(recordId: string): Promise<{ ok: boolean; record: OsConfigRecord; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
-  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/detect`, undefined, { timeout: 120_000 });
+export async function detectOsConfigGpuApi(recordId: string, vendor = '', component = ''): Promise<{ ok: boolean; record: OsConfigRecord; gpu_info: NonNullable<OsConfigRecord['gpu_info']>; detection?: { ok: boolean; version: string; detail: string } }> {
+  return requestClient.post(`/os-config/records/${encodeURIComponent(recordId)}/gpu/detect`, { vendor, component }, { timeout: 120_000 });
 }
 
 export async function installOsConfigGpuApi(recordId: string, profileId: string, components: ('driver' | 'cuda' | 'firmware' | 'cann')[] = ['driver', 'cuda'], vendor = ''): Promise<{ ok: boolean; job_id: string; gpu_info: NonNullable<OsConfigRecord['gpu_info']> }> {
@@ -204,6 +214,24 @@ export async function getOsConfigTemplateConfigApi(): Promise<{ config: OsTempla
 
 export async function saveOsConfigTemplateConfigApi(config: OsTemplateConfig): Promise<{ config: OsTemplateConfig }> {
   return requestClient.put('/os-config/template-config', config);
+}
+
+export interface LogCollectionConfig {
+  categories: Array<{
+    key: string;
+    label: string;
+    enabled: boolean;
+    items: Array<{ key: string; label: string; path?: string; command?: string; note?: string }>;
+  }>;
+  sources: string[];
+}
+
+export async function getOsConfigLogCollectionApi(): Promise<LogCollectionConfig> {
+  return requestClient.get('/os-config/log-collection');
+}
+
+export async function saveOsConfigLogCollectionApi(categories: Record<string, boolean>): Promise<LogCollectionConfig> {
+  return requestClient.put('/os-config/log-collection', { categories });
 }
 
 export async function previewOsConfigTemplateApi(config: OsTemplateConfig, name: string): Promise<{ preview: Record<string, any> }> {

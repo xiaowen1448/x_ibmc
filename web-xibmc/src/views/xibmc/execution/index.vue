@@ -28,6 +28,7 @@ import {
   type StressRuntimeRun,
   type TaskItem,
 } from '#/api';
+import LogpullPage from '../logpull/index.vue';
 
 defineOptions({ name: 'XibmcExecutionLogs' });
 
@@ -231,6 +232,7 @@ async function load() {
 }
 
 async function refreshActiveTab() {
+  if (activeTab.value === 'logs') return;
   if (activeTab.value === 'platform') {
     platformTasks.value = (await listTasksApi({ limit: 100 })) ?? [];
     return;
@@ -329,7 +331,7 @@ load();
 </script>
 
 <template>
-  <Page description="平台统一任务和日志：汇总压力测试任务、平台任务和全局操作审计。" title="任务和日志">
+  <Page title="任务和日志">
     <template #extra>
       <Button :loading="loading" @click="load">刷新</Button>
     </template>
@@ -376,6 +378,10 @@ load();
             </template>
           </Table>
         </Card>
+      </Tabs.TabPane>
+
+      <Tabs.TabPane key="logs" tab="系统采集日志">
+        <LogpullPage embedded />
       </Tabs.TabPane>
 
       <Tabs.TabPane key="operations" tab="操作日志">

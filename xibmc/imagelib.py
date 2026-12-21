@@ -168,11 +168,12 @@ def list_dir_files() -> list[dict[str, Any]]:
         }
     download = download_manager().state()
     if download.get("iso_id"):
+        download_status = str(download.get("status") or "uploading")
         upload_tasks[int(download["iso_id"])] = {
             "id": "download", "offset": int(download.get("received") or 0),
             "size": int(download.get("total") or 0),
             "percent": int(download.get("percent") or 0),
-            "status": "uploading" if download.get("busy") else download.get("status"),
+            "status": "uploading" if download_status == "downloading" else download_status,
             "error": download.get("error") or "",
         }
     names = {path.name for path in directory.iterdir() if path.is_file()} if directory.is_dir() else set()
@@ -213,6 +214,7 @@ def list_dir_files() -> list[dict[str, Any]]:
             "boot_strategy": rec.boot_strategy if rec else "",
             "storage_mode": meta.get("storage_mode") or ("reference" if rec and rec.source == "reference" else "copy"),
             "source_path": source_path,
+            "source_url": str(meta.get("source_url") or ""),
             "validation": validation,
             "valid": meta.get("valid"),
             "bootable": meta.get("bootable"),
@@ -262,6 +264,7 @@ def list_entries() -> list[dict[str, Any]]:
         "status": item.get("status") or "unregistered",
         "storage_mode": item.get("storage_mode") or "copy",
         "source_path": item.get("source_path") or "",
+        "source_url": item.get("source_url") or "",
         "validation": item.get("validation") or "unknown",
         "valid": item.get("valid"),
         "bootable": item.get("bootable"),
@@ -527,6 +530,7 @@ def register_local_isos(items: list[dict[str, Any]]) -> dict[str, Any]:
                 set_iso_metadata(record.id, {
                     "storage_mode": "copy", "validation": "pending",
                     "message": "等待上传", "source_path": "",
+                    "source_url": str(item.get("source_url") or ""),
                 })
             else:
                 record = catalog.register_iso(
@@ -539,6 +543,7 @@ def register_local_isos(items: list[dict[str, Any]]) -> dict[str, Any]:
                 )
                 set_iso_metadata(record.id, {
                     "storage_mode": "copy", "source_path": "",
+                    "source_url": str(item.get("source_url") or ""),
                     "validation": "pending", "message": "等待后台校验",
                 })
                 validate_ids.append(record.id)
@@ -568,6 +573,7 @@ class DownloadManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._cancel = threading.Event()
+        self._pause = threading.Event()
         self._thread: threading.Thread | None = None
         self._state: dict[str, Any] = self._idle()
 
@@ -594,24 +600,29 @@ class DownloadManager:
             raise ValueError(f"仅支持 http/https 下载地址，当前是 {parsed.scheme or '未指定'}")
         if not parsed.netloc:
             raise ValueError("下载地址缺少主机名")
+        if not re.search(r"\.(iso|img)$", parsed.path, re.IGNORECASE):
+            raise ValueError("URL无效：仅支持 .iso 或 .img 直链")
 
         name = self._safe_name(filename or parsed.path)
         directory = image_dir()
         target = directory / name
         if target.exists():
             raise ValueError(f"镜像已存在：{name}（如需重下请先删除）")
+        part = target.with_name(target.name + _PART_SUFFIX)
+        resume_offset = part.stat().st_size if part.is_file() else 0
 
         with self._lock:
             if self._state.get("busy"):
                 raise RuntimeError("已有下载任务在进行中")
             self._cancel.clear()
+            self._pause.clear()
             self._state = {
                 "busy": True, "status": "downloading", "url": url, "filename": name,
                 "iso_id": int(iso_id or 0),
-                "received": 0, "total": 0, "percent": 0, "speed": 0,
+                "received": resume_offset, "total": 0, "percent": 0, "speed": 0,
                 "error": "", "started_at": time.time(), "finished_at": 0,
             }
-            thread = threading.Thread(target=self._run, args=(url, target, int(iso_id or 0)),
+            thread = threading.Thread(target=self._run, args=(url, target, int(iso_id or 0), resume_offset),
                                       name=f"imagelib-{name}", daemon=True)
             self._thread = thread
         thread.start()
@@ -623,6 +634,22 @@ class DownloadManager:
                 return dict(self._state)
             self._cancel.set()
         return self.state()
+
+    def pause(self) -> dict[str, Any]:
+        with self._lock:
+            if not self._state.get("busy") or self._state.get("status") != "downloading":
+                raise RuntimeError("当前没有可暂停的下载任务")
+            self._pause.set()
+            self._state["status"] = "paused"
+            return dict(self._state)
+
+    def resume(self) -> dict[str, Any]:
+        with self._lock:
+            if not self._state.get("busy") or self._state.get("status") != "paused":
+                raise RuntimeError("当前没有可继续的下载任务")
+            self._pause.clear()
+            self._state["status"] = "downloading"
+            return dict(self._state)
 
     # ---------- 内部 ----------
 
@@ -653,31 +680,35 @@ class DownloadManager:
             })
             validate_iso_record(record.id)
 
-    def _run(self, url: str, target: Path, iso_id: int = 0) -> None:
+    def _run(self, url: str, target: Path, iso_id: int = 0, resume_offset: int = 0) -> None:
         part = target.with_name(target.name + _PART_SUFFIX)
-        received = 0
+        received = int(resume_offset or 0)
         started = time.time()
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "x_ibmc/imagelib"})
-            with urllib.request.urlopen(request, timeout=30) as resp, \
-                    open(part, "wb") as fh:
-                total = int(resp.headers.get("Content-Length") or 0)
+            headers = {"User-Agent": "x_ibmc/imagelib"}
+            if resume_offset:
+                headers["Range"] = f"bytes={resume_offset}-"
+            request = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(request, timeout=30) as resp:
+                content_range = resp.headers.get("Content-Range") or ""
+                if resume_offset and resp.status != 206:
+                    resume_offset = 0
+                    received = 0
+                    with self._lock:
+                        self._state["received"] = 0
+                if content_range:
+                    total = int(content_range.rsplit("/", 1)[-1])
+                else:
+                    total = int(resp.headers.get("Content-Length") or 0) + resume_offset
                 with self._lock:
                     self._state["total"] = total
-                while True:
-                    if self._cancel.is_set():
-                        raise RuntimeError("已取消")
-                    chunk = resp.read(_CHUNK)
-                    if not chunk:
-                        break
-                    fh.write(chunk)
-                    received += len(chunk)
-                    elapsed = max(time.time() - started, 0.001)
-                    with self._lock:
-                        self._state["received"] = received
-                        self._state["total"] = total
-                        self._state["percent"] = int(received * 100 / total) if total else 0
-                        self._state["speed"] = int(received / elapsed)
+                with open(part, "r+b" if resume_offset else "wb") as fh:
+                    if resume_offset:
+                        fh.seek(resume_offset)
+                    else:
+                        fh.truncate(0)
+                    self._read_download(resp, fh, total, started)
+                    received = int(self._state["received"])
             if self._cancel.is_set():
                 raise RuntimeError("已取消")
             if received <= 0:
@@ -692,7 +723,7 @@ class DownloadManager:
             self._finalize(target.name, iso_id)
         except Exception as exc:  # noqa: BLE001 - 状态里要能读出失败原因
             try:
-                if part.exists():
+                if str(exc) == "已取消" and part.exists():
                     part.unlink()
             except OSError:
                 pass
@@ -707,6 +738,31 @@ class DownloadManager:
                     "message": f"下载失败：{exc}",
                 })
             log.warning("镜像下载失败 %s：%s", url, exc)
+
+    def _read_download(self, response: Any, handle: Any, total: int, started: float) -> None:
+        while True:
+            if self._cancel.is_set():
+                raise RuntimeError("已取消")
+            while self._pause.is_set() and not self._cancel.is_set():
+                time.sleep(0.1)
+            if self._cancel.is_set():
+                raise RuntimeError("已取消")
+            chunk = response.read(_CHUNK)
+            if not chunk:
+                break
+            while self._pause.is_set() and not self._cancel.is_set():
+                time.sleep(0.1)
+            if self._cancel.is_set():
+                raise RuntimeError("已取消")
+            handle.write(chunk)
+            handle.flush()
+            received = int(self._state["received"]) + len(chunk)
+            elapsed = max(time.time() - started, 0.001)
+            with self._lock:
+                self._state["received"] = received
+                self._state["total"] = total
+                self._state["percent"] = int(received * 100 / total) if total else 0
+                self._state["speed"] = int(received / elapsed)
 
 
 _manager = DownloadManager()
@@ -726,3 +782,11 @@ def download_state() -> dict[str, Any]:
 
 def cancel_download() -> dict[str, Any]:
     return _manager.cancel()
+
+
+def pause_download() -> dict[str, Any]:
+    return _manager.pause()
+
+
+def resume_download() -> dict[str, Any]:
+    return _manager.resume()

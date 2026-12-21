@@ -192,7 +192,6 @@ onMounted(loadRecords);
 
 <template>
   <Page
-    description="硬件配置信息台账：支持硬件配置导入、Word/Excel 附件、在线预览、编辑保存与导出。"
     title="实施信息表"
   >
     <template #extra>
@@ -268,7 +267,7 @@ onMounted(loadRecords);
           <FormItem label="设备型号"><Input v-model:value="form.device_model" /></FormItem>
           <FormItem label="序列号"><Input v-model:value="form.serial_number" /></FormItem>
           <FormItem label="操作系统"><Input v-model:value="form.os_version" /></FormItem>
-          <FormItem label="实施类型"><Input v-model:value="form.implementation_type" placeholder="数据库安装 / 系统实施 / 巡检" /></FormItem>
+          <FormItem label="实施类型"><Input v-model:value="form.implementation_type" placeholder="系统实施 / 巡检 / 其他" /></FormItem>
           <FormItem label="状态">
             <Select v-model:value="form.status" :options="['待实施', '实施中', '已完成', '异常'].map((value) => ({ label: value, value }))" />
           </FormItem>

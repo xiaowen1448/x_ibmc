@@ -283,3 +283,19 @@ async def read_image_download() -> dict[str, Any]:
 async def cancel_image_download() -> dict[str, Any]:
     """取消进行中的下载（.part 临时文件会被清掉）。"""
     return {"ok": True, **imagelib.cancel_download()}
+
+
+@router.post("/image-lib/download/pause")
+async def pause_image_download() -> dict[str, Any]:
+    try:
+        return {"ok": True, **imagelib.pause_download()}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/image-lib/download/resume")
+async def resume_image_download() -> dict[str, Any]:
+    try:
+        return {"ok": True, **imagelib.resume_download()}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
