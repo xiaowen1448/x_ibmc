@@ -146,6 +146,18 @@ export async function mediaBmcApi(
   return requestClient.post(`/bmcs/${bmcId}/media`, payload);
 }
 
+export async function getBmcBootOrderApi(bmcId: string): Promise<{ order: string[] }> {
+  return silentRequestClient.get(`/bmcs/${bmcId}/boot-order`);
+}
+
+export async function setBmcBootOrderApi(bmcId: string, order: string[]): Promise<any> {
+  return requestClient.post(`/bmcs/${bmcId}/boot-order`, { order });
+}
+
+export async function batchSetBootOrderApi(bmcIds: string[], order: string[]): Promise<any> {
+  return requestClient.post('/boot-order', { bmc_ids: bmcIds, order });
+}
+
 export async function storageBmcApi(bmcId: string): Promise<any> {
   return requestClient.get(`/bmcs/${bmcId}/storage`);
 }

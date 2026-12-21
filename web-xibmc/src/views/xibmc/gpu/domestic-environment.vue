@@ -68,6 +68,7 @@ const rows = computed<DomesticGpuProfileRow[]>(() => profiles.value.map((item) =
   const cannPackage = packages.value.find((pkg) => pkg.name === packageName(item.cann_url));
   return { ...item, driverPackage, firmwarePackage, cannPackage, localValid: Boolean(driverPackage?.valid && firmwarePackage?.valid && cannPackage?.valid) };
 }));
+const availableArchitectures = computed(() => [...new Set(profiles.value.map((item) => item.arch).filter(Boolean))]);
 
 const filteredRows = computed(() => {
   const query = keyword.value.trim().toLowerCase();
@@ -88,7 +89,7 @@ function plainLinks(value: string) {
 function syncGeneratedName() {
   if (nameManuallyEdited.value || !form.value.driver_version || !form.value.cann_version) return;
   const hardwareName = hardwareOptions.value.find((item) => item.value === hardwareId.value)?.label || form.value.hardware_id || hardwareId.value;
-  form.value.name = `${hardwareName} + CANN ${form.value.cann_version}`;
+  form.value.name = `${hardwareName} + CANN ${form.value.cann_version} (${arch.value})`;
 }
 function componentPackage(profile: DomesticGpuProfileRow, component: typeof components[number]) {
   return component === 'driver' ? profile.driverPackage : component === 'firmware' ? profile.firmwarePackage : profile.cannPackage;
@@ -312,6 +313,7 @@ async function changeArch(value: 'x86_64' | 'aarch64') {
   form.value.driver_id = '';
   driverList.value = getRunfileDrivers(hardwareId.value, cannVersionId.value, firmwareCatalog.value).filter((item) => item.architectures.some((architecture) => architecture.name.toLowerCase() === value));
   await loadOptions();
+  syncGeneratedName();
 }
 
 function selectDriver(value: string) {
@@ -410,7 +412,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Card size="small" title="昇腾GPU驱动管理">
+  <Card size="small">
+    <template #title>
+      <div class="flex items-center gap-2">
+        <span>昇腾GPU驱动管理</span>
+        <Tag v-for="architecture in availableArchitectures" :key="architecture" color="purple">{{ architecture }}</Tag>
+      </div>
+    </template>
     <template #extra>
       <div class="ml-auto flex items-center gap-2">
         <Input v-model:value="keyword" class="w-80" allow-clear placeholder="搜索名称、驱动、CANN、系统或型号" />

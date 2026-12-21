@@ -8,11 +8,6 @@ import { resetAllStores, useAccessStore, useUserStore } from '@vben/stores';
 
 import { defineStore } from 'pinia';
 
-/**
- * x_ibmc 为内网运维工具，没有账号体系。
- * 这里用本地固定身份绕过 vben 的登录/权限流程：
- * 所有路由对“超级管理员”可见，登出只是清空本地存储。
- */
 const LOCAL_USER: UserInfo = {
   avatar: '',
   desc: '本地运维身份',
@@ -32,18 +27,47 @@ export const useAuthStore = defineStore('auth', () => {
   const loginLoading = ref(false);
 
   async function authLogin(
-    _params: Recordable<any>,
+    params: Recordable<any>,
     onSuccess?: () => Promise<void> | void,
   ) {
+    const username = String(params?.username || 'x_ibmc').trim() || 'x_ibmc';
+    const userInfo: UserInfo = {
+      ...LOCAL_USER,
+      username,
+      realName: username,
+      desc: '本地运维身份',
+    };
     accessStore.setAccessToken('local');
-    userStore.setUserInfo(LOCAL_USER);
+    userStore.setUserInfo(userInfo);
     accessStore.setAccessCodes(['*']);
     if (onSuccess) {
       await onSuccess();
     } else {
       await router.push('/xibmc/overview');
     }
-    return { userInfo: LOCAL_USER };
+    return { userInfo };
+  }
+
+  async function authSsoLogin(
+    ssoUser: { username: string; realName: string; desc?: string },
+    onSuccess?: () => Promise<void> | void,
+  ) {
+    const userInfo: UserInfo = {
+      ...LOCAL_USER,
+      username: ssoUser.username,
+      realName: ssoUser.realName || ssoUser.username,
+      desc: ssoUser.desc || '单点登录用户',
+      token: 'sso',
+    };
+    accessStore.setAccessToken('sso');
+    userStore.setUserInfo(userInfo);
+    accessStore.setAccessCodes(['*']);
+    if (onSuccess) {
+      await onSuccess();
+    } else {
+      await router.push('/xibmc/overview');
+    }
+    return { userInfo };
   }
 
   async function logout(redirect: boolean = true) {
@@ -54,8 +78,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function fetchUserInfo() {
-    userStore.setUserInfo(LOCAL_USER);
-    return LOCAL_USER;
+    const current = userStore.userInfo || LOCAL_USER;
+    userStore.setUserInfo(current);
+    return current;
   }
 
   function $reset() {
@@ -65,6 +90,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     $reset,
     authLogin,
+    authSsoLogin,
     fetchUserInfo,
     loginLoading,
     logout,

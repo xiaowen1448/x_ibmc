@@ -178,6 +178,12 @@ def _sha256_of(path: Path, chunk: int = 1 << 20) -> str:
 
 def _parse_version(name: str) -> str:
     """从文件名提取版本号，如 24.04 / 22.04.4 / 2019。"""
+    kylin = re.search(r"\bV(\d+)(?:[\s_-]*(SP\d+))?\b", name, re.IGNORECASE)
+    if kylin:
+        return f"V{kylin.group(1)}{(' ' + kylin.group(2).upper()) if kylin.group(2) else ''}"
+    windows = re.search(r"Windows\s+Server\s+(\d{4})", name, re.IGNORECASE)
+    if windows:
+        return windows.group(1)
     m = re.search(r"(\d+\.\d+(?:\.\d+)?)", name)
     return m.group(1) if m else ""
 
@@ -185,10 +191,10 @@ def _parse_version(name: str) -> str:
 def _parse_arch(name: str) -> str:
     low = name.lower()
     if "arm64" in low or "aarch64" in low:
-        return "arm64"
+        return "aarch64"
     if "i386" in low or "i686" in low or "x86" in low and "x86_64" not in low and "amd64" not in low:
         return "i386"
-    return "amd64"
+    return "x86_64"
 
 
 def _parse_variant(name: str) -> str:
@@ -211,9 +217,90 @@ def _build_display_name(os_family: str, variant: str, version: str, arch: str) -
         parts.append(variant.capitalize())
     if version:
         parts.append(version)
-    if arch and arch != "amd64":
+    if arch and arch != "x86_64":
         parts.append(arch)
     return " ".join(parts)
+
+
+def analyze_iso_metadata(path: str | Path) -> dict[str, Any]:
+    """读取 ISO 文件名和卷标，自动识别系统、版本与架构。"""
+    path = Path(path)
+    volume_label = ""
+    try:
+        import pycdlib
+
+        iso = pycdlib.PyCdlib()
+        try:
+            iso.open(str(path))
+            try:
+                volume_label = bytes(iso.pvd.volume_identifier).decode("utf-8", "ignore").strip()
+            except Exception:
+                volume_label = ""
+        finally:
+            iso.close()
+    except Exception:
+        volume_label = ""
+    text = f"{path.name} {volume_label}".strip()
+    os_family = detect_os_type(text)
+    variant = _parse_variant(text)
+    version = _parse_version(text)
+    arch = _parse_arch(text)
+    return {
+        "filename": path.name,
+        "display_name": _build_display_name(os_family, variant, version, arch),
+        "os_family": os_family,
+        "os_variant": variant,
+        "version": version,
+        "arch": arch,
+        "volume_label": volume_label,
+        "size": path.stat().st_size if path.exists() else 0,
+    }
+
+
+def validate_iso_file(path: str | Path) -> dict[str, Any]:
+    """校验 ISO 完整性与常见引导文件，不提取镜像内容。"""
+    path = Path(path)
+    result: dict[str, Any] = {
+        "validation": "invalid", "bootable": False, "valid": False,
+        "message": "", "sha256": "",
+    }
+    if not path.is_file():
+        result.update({"validation": "missing", "message": f"源文件不存在：{path}"})
+        return result
+    try:
+        result["sha256"] = _sha256_of(path)
+        import pycdlib
+
+        iso = pycdlib.PyCdlib()
+        paths: set[str] = set()
+        try:
+            iso.open(str(path))
+            try:
+                bytes(iso.pvd.volume_identifier)
+            except Exception as exc:
+                raise ValueError(f"ISO 卷标无效：{exc}") from exc
+            try:
+                has_eltorito = iso.eltorito_boot_catalog is not None
+            except Exception:
+                has_eltorito = False
+            for dirname, dirs, files in iso.walk(iso_path="/"):
+                dirs[:] = [name for name in dirs if name not in {".", ".."}]
+                for name in files:
+                    paths.add(f"{dirname.rstrip('/')}/{name}".lower())
+        finally:
+            iso.close()
+        boot_markers = (
+            "bootmgr", "boot.wim", "boot.cfg", "grub", "isolinux", "vmlinuz",
+            "linux", "bootx64.efi", "bootia32.efi", "ldlinux", "menu.c32",
+        )
+        bootable = has_eltorito or any(marker in item for item in paths for marker in boot_markers)
+        result.update({
+            "validation": "valid", "valid": True, "bootable": bootable,
+            "message": "ISO 完整，可引导" if bootable else "ISO 完整，未发现可引导文件",
+        })
+    except Exception as exc:  # noqa: BLE001 - 校验失败需要返回明细
+        result["message"] = f"ISO 校验失败：{exc}"
+    return result
 
 
 def detect_boot_strategy(os_family: str) -> str:
@@ -248,7 +335,16 @@ class ISOCatalog:
 
     # ---------- 注册 ----------
 
-    def register_iso(self, iso_path: str | Path, source: str = "import") -> ISORecord:
+    def register_iso(
+        self,
+        iso_path: str | Path,
+        source: str = "import",
+        *,
+        os_family: str = "",
+        version: str = "",
+        arch: str = "",
+        display_name: str = "",
+    ) -> ISORecord:
         """把 ISO 目录中的一个文件登记为目录条目（不提取，只算元数据）。"""
         path = Path(iso_path)
         iso_root = self._iso_dir.resolve()
@@ -270,13 +366,14 @@ class ISOCatalog:
 
         name = path.name
         existing = self.get_by_filename(name)
-        os_family = detect_os_type(name)
-        variant = _parse_variant(name)
-        version = _parse_version(name)
-        arch = _parse_arch(name)
+        metadata = analyze_iso_metadata(path)
+        os_family = str(os_family or metadata["os_family"]).strip().lower()
+        variant = metadata["os_variant"]
+        version = str(version or metadata["version"]).strip()
+        arch = str(arch or metadata["arch"]).strip().lower()
         data = {
             "filename": name,
-            "display_name": _build_display_name(os_family, variant, version, arch),
+            "display_name": str(display_name or _build_display_name(os_family, variant, version, arch)).strip(),
             "os_family": os_family,
             "os_variant": variant,
             "version": version,
@@ -300,6 +397,82 @@ class ISOCatalog:
         assert rec is not None
         return rec
 
+    def register_reference(
+        self,
+        source_path: str | Path,
+        *,
+        os_family: str = "",
+        version: str = "",
+        arch: str = "",
+        display_name: str = "",
+    ) -> ISORecord:
+        """登记 ISO 目录之外的源文件，仅保存路径引用。"""
+        source = Path(source_path).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(f"源 ISO 不存在：{source}")
+        if source.suffix.lower() not in (".iso", ".img"):
+            raise ValueError("仅支持 .iso/.img 文件")
+        metadata = analyze_iso_metadata(source)
+        filename = self._available_filename(source.name)
+        data = {
+            "filename": filename,
+            "display_name": str(display_name or _build_display_name(
+                str(os_family or metadata["os_family"]).lower(), metadata["os_variant"],
+                str(version or metadata["version"]), str(arch or metadata["arch"]).lower(),
+            )).strip(),
+            "os_family": str(os_family or metadata["os_family"]).lower(),
+            "os_variant": metadata["os_variant"],
+            "version": str(version or metadata["version"]),
+            "arch": str(arch or metadata["arch"]).lower(),
+            "size_bytes": source.stat().st_size,
+            "sha256": "", "source": "reference", "boot_strategy": "full-iso",
+            "status": "ready", "error_msg": "",
+        }
+        record = self.get(self.insert_new(data))
+        assert record is not None
+        return record
+
+    def register_pending(
+        self,
+        filename: str,
+        size: int,
+        *,
+        os_family: str = "generic",
+        version: str = "",
+        arch: str = "x86_64",
+        display_name: str = "",
+    ) -> ISORecord:
+        """为断点续传先建立占位记录。"""
+        if Path(filename).name != filename or Path(filename).suffix.lower() not in (".iso", ".img"):
+            raise ValueError("非法上传文件名")
+        existing = self.get_by_filename(filename)
+        if existing is not None and existing.status == "uploading":
+            return existing
+        data = {
+            "filename": self._available_filename(filename),
+            "display_name": display_name or filename,
+            "os_family": os_family, "os_variant": "", "version": version,
+            "arch": arch, "size_bytes": int(size or 0), "sha256": "",
+            "source": "upload", "boot_strategy": "full-iso",
+            "status": "uploading", "error_msg": "",
+        }
+        record = self.get(self.insert_new(data))
+        assert record is not None
+        return record
+
+    def insert_new(self, data: dict[str, Any]) -> int:
+        return storage.insert_pxe_iso(data)
+
+    def _available_filename(self, filename: str) -> str:
+        if self.get_by_filename(filename) is None and not (self._iso_dir / filename).exists():
+            return filename
+        stem, suffix = Path(filename).stem, Path(filename).suffix
+        counter = 1
+        while True:
+            candidate = f"{stem}_{counter}{suffix}"
+            if self.get_by_filename(candidate) is None and not (self._iso_dir / candidate).exists():
+                return candidate
+            counter += 1
     def scan_directory(self) -> list[ISORecord]:
         """扫描 ISO 目录：补录新文件，并清掉文件已不在磁盘上的幽灵记录。
 
@@ -315,6 +488,8 @@ class ISOCatalog:
         on_disk = {path.name for path in sorted(self._iso_dir.iterdir())
                    if path.is_file() and path.suffix.lower() in (".iso", ".img")}
         for rec in self.list_isos():
+            if rec.source == "reference":
+                continue
             if rec.filename in on_disk:
                 continue
             try:

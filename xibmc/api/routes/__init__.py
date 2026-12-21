@@ -19,12 +19,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from . import (assets, bmcs, discovery, dism_client, gpu, imagelib, implementation, ipmi_client, os_config,
+from . import (assets, auth, bmcs, discovery, dism_client, gpu, imagelib, implementation, ipmi_client, os_config,
                install_plans, log_pull, media, opengauss, reports,
                stress, support, system, tasks, test, tftp, tftpd64, users)
 
 router = APIRouter()
-for _sub in (system, discovery, bmcs, tasks, assets, test, gpu, reports, install_plans,
+for _sub in (system, auth, discovery, bmcs, tasks, assets, test, gpu, reports, install_plans,
              imagelib, log_pull, stress, support,
              opengauss, implementation, ipmi_client, dism_client, os_config, tftp, tftpd64, users):
     router.include_router(_sub.router)

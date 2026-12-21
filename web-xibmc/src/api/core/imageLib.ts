@@ -27,6 +27,7 @@ export interface ImageLibFile {
   /** unregistered / pending / ready / error */
   status: string;
   os_family: string;
+  display_name?: string;
   version: string;
   arch: string;
   boot_strategy: string;
@@ -35,6 +36,8 @@ export interface ImageLibFile {
 export interface ImageListEntry {
   id: string;
   name: string;
+  filename?: string;
+  url?: string;
   os_family: string;
   version: string;
   arch: string;
@@ -44,16 +47,44 @@ export interface ImageListEntry {
   iso_id: number | null;
   created_at: number;
   note?: string;
+  storage_mode?: 'copy' | 'reference';
+  source_path?: string;
+  validation?: string;
+  valid?: boolean;
+  bootable?: boolean;
+  validation_message?: string;
+  upload?: {
+    id: string;
+    offset: number;
+    size: number;
+    percent: number;
+    status: string;
+  };
 }
 
 export async function listImageEntriesApi(): Promise<{ items: ImageListEntry[] }> {
   return requestClient.get('/image-lib/entries');
 }
 
+export interface ImageDraft {
+  filename?: string;
+  source_path?: string;
+  size?: number;
+  os_family: string;
+  version: string;
+  arch: string;
+  display_name?: string;
+  note?: string;
+  storage_mode?: 'copy' | 'reference';
+  pending_upload?: boolean;
+}
+
 export async function createImageEntryApi(data: {
   os_family: string;
   version: string;
   arch: string;
+  name?: string;
+  note?: string;
 }): Promise<{ item: ImageListEntry }> {
   return requestClient.post('/image-lib/entries', data);
 }
@@ -62,15 +93,42 @@ export async function deleteImageEntryApi(entryId: string): Promise<any> {
   return requestClient.delete(`/image-lib/entries/${encodeURIComponent(entryId)}`);
 }
 
-export async function updateImageEntryApi(entryId: string, data: { name: string; note: string }): Promise<any> {
+export async function updateImageEntryApi(entryId: string, data: {
+  name?: string;
+  note?: string;
+  os_family?: string;
+  version?: string;
+  arch?: string;
+}): Promise<any> {
   return requestClient.put(`/image-lib/entries/${encodeURIComponent(entryId)}`, data);
 }
 
-export async function importIsoFolderApi(directory: string): Promise<any> {
-  return requestClient.post('/image-lib/isos/import-folder', { directory });
+export async function analyzeIsosApi(data: {
+  directory?: string;
+  paths?: string[];
+}): Promise<{ items: Array<ImageDraft & { filename: string; volume_label?: string }>; errors: string[] }> {
+  return requestClient.post('/image-lib/isos/analyze', data);
 }
 
-export async function updateIsoApi(isoId: string, data: { filename?: string; note?: string }): Promise<any> {
+export async function registerIsosApi(items: ImageDraft[]): Promise<{
+  items: IsoRecordItem[];
+  errors: Array<{ name: string; error: string }>;
+}> {
+  return requestClient.post('/image-lib/isos/register', { items });
+}
+
+export async function validateIsoApi(isoId: string): Promise<any> {
+  return requestClient.post(`/image-lib/isos/${isoId}/validate`, {});
+}
+
+export async function updateIsoApi(isoId: string, data: {
+  filename?: string;
+  note?: string;
+  os_family?: string;
+  version?: string;
+  arch?: string;
+  display_name?: string;
+}): Promise<any> {
   return requestClient.put(`/image-lib/isos/${isoId}`, data);
 }
 
@@ -103,6 +161,7 @@ export async function saveImageLibDirApi(isoDir: string): Promise<any> {
 export async function startImageDownloadApi(data: {
   url: string;
   filename?: string;
+  iso_id?: number;
 }): Promise<any> {
   return requestClient.post('/image-lib/download', data);
 }

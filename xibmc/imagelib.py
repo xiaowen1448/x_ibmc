@@ -36,6 +36,7 @@ _PART_SUFFIX = ".part"
 _MAX_NAME = 120
 _CHUNK = 1024 * 256
 _MANUAL_ENTRIES_KEY = "image.lib.entries"
+_ISO_META_KEY = "imagelib.iso_metadata"
 
 # 内置联网下载源。URL 指向各发行版官方 CDN；官方地址偶有变动，
 # 现场取不到时用「自定义 URL」下载，或去官网复制最新链接。
@@ -153,33 +154,70 @@ def set_image_dir(path: str) -> Path:
 def list_dir_files() -> list[dict[str, Any]]:
     """镜像目录里的文件（含未登记的），带 ISO 目录登记状态。"""
     from .imaging import iso_catalog
+    from . import iso_upload
 
     directory = image_dir()
-    if not directory.is_dir():
-        return []
     catalog = {r.filename: r for r in iso_catalog.ISOCatalog().list_isos()}
+    metadata_map = _iso_metadata_map()
+    upload_tasks: dict[int, dict[str, Any]] = {}
+    for task in iso_upload._tasks().values():
+        task_size = int(task.get("size") or 0)
+        upload_tasks[int(task.get("iso_id") or 0)] = {
+            **task,
+            "percent": round(int(task.get("offset") or 0) * 100 / task_size, 2) if task_size else 0,
+        }
+    download = download_manager().state()
+    if download.get("iso_id"):
+        upload_tasks[int(download["iso_id"])] = {
+            "id": "download", "offset": int(download.get("received") or 0),
+            "size": int(download.get("total") or 0),
+            "percent": int(download.get("percent") or 0),
+            "status": "uploading" if download.get("busy") else download.get("status"),
+            "error": download.get("error") or "",
+        }
+    names = {path.name for path in directory.iterdir() if path.is_file()} if directory.is_dir() else set()
+    names.update(catalog)
     out: list[dict[str, Any]] = []
-    for path in sorted(directory.iterdir()):
-        if not path.is_file() or path.name.startswith("."):
-            continue
-        if path.suffix.lower() not in (".iso", ".img") or path.name.endswith(_PART_SUFFIX):
+    for name in sorted(names):
+        path = directory / name
+        if name.startswith(".") or path.suffix.lower() not in (".iso", ".img") or name.endswith(_PART_SUFFIX):
             continue
         try:
             stat = path.stat()
         except OSError:
-            continue
+            stat = None
         rec = catalog.get(path.name)
+        meta = metadata_map.get(str(rec.id), {}) if rec else {}
+        upload = upload_tasks.get(rec.id) if rec else None
+        source_path = str(meta.get("source_path") or "")
+        source_stat = Path(source_path).stat() if source_path and Path(source_path).is_file() else None
+        validation = meta.get("validation") or "unknown"
+        validation_message = meta.get("message") or ""
+        if source_path and source_stat is None:
+            validation = "missing"
+            validation_message = f"源文件不存在：{source_path}"
+        size = stat.st_size if stat else int(source_stat.st_size if source_stat else rec.size_bytes if rec else 0)
+        if stat is None and rec is None:
+            continue
         out.append({
             "name": path.name,
-            "size": stat.st_size,
-            "modified": int(stat.st_mtime),
+            "size": size,
+            "modified": int((stat or source_stat).st_mtime) if stat or source_stat else 0,
             "registered": rec is not None,
             "iso_id": rec.id if rec else None,
             "status": rec.status if rec else "unregistered",
             "os_family": rec.os_family if rec else "",
+            "display_name": rec.display_name if rec else "",
             "version": rec.version if rec else "",
             "arch": rec.arch if rec else "",
             "boot_strategy": rec.boot_strategy if rec else "",
+            "storage_mode": meta.get("storage_mode") or ("reference" if rec and rec.source == "reference" else "copy"),
+            "source_path": source_path,
+            "validation": validation,
+            "valid": meta.get("valid"),
+            "bootable": meta.get("bootable"),
+            "validation_message": validation_message,
+            "upload": upload,
             "note": image_note(rec.id) if rec else "",
         })
     return out
@@ -214,17 +252,26 @@ def list_entries() -> list[dict[str, Any]]:
     ]
     entries.extend({
         "id": f"file:{item.get('iso_id') or item.get('name')}",
-        "name": item.get("name") or "",
+        "name": item.get("display_name") or item.get("name") or "",
+        "filename": item.get("name") or "",
+        "url": media_svc.iso_url(item.get("name")) if item.get("iso_id") else "",
         "os_family": item.get("os_family") or "",
         "version": item.get("version") or "",
         "arch": item.get("arch") or "",
         "size": item.get("size") or 0,
         "status": item.get("status") or "unregistered",
+        "storage_mode": item.get("storage_mode") or "copy",
+        "source_path": item.get("source_path") or "",
+        "validation": item.get("validation") or "unknown",
+        "valid": item.get("valid"),
+        "bootable": item.get("bootable"),
+        "validation_message": item.get("validation_message") or "",
+        "upload": item.get("upload"),
         "source": "file",
         "iso_id": item.get("iso_id"),
         "created_at": item.get("modified") or 0,
         "note": item.get("note") or "",
-    } for item in list_dir_files())
+    } for item in list_dir_files() if item.get("iso_id"))
     return sorted(entries, key=lambda item: item.get("created_at") or 0, reverse=True)
 
 
@@ -261,6 +308,65 @@ def add_image_entry(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 _NOTE_KEY = "imagelib.iso_notes"
+
+
+def _iso_metadata_map() -> dict[str, dict[str, Any]]:
+    from . import storage
+    try:
+        value = json.loads(storage.get_setting(_ISO_META_KEY, "{}"))
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def iso_metadata(iso_id: int) -> dict[str, Any]:
+    return dict(_iso_metadata_map().get(str(iso_id)) or {})
+
+
+def set_iso_metadata(iso_id: int, values: dict[str, Any]) -> None:
+    from . import storage
+    metadata = _iso_metadata_map()
+    current = metadata.get(str(iso_id)) or {}
+    current.update(values)
+    metadata[str(iso_id)] = current
+    storage.set_setting(_ISO_META_KEY, json.dumps(metadata, ensure_ascii=False))
+
+
+def resolve_iso_path(iso_id: int) -> Path:
+    from .imaging.iso_catalog import ISOCatalog
+    record = ISOCatalog().get(iso_id)
+    if record is None:
+        raise FileNotFoundError(f"ISO 记录不存在：{iso_id}")
+    source = iso_metadata(iso_id).get("source_path")
+    return Path(source).expanduser().resolve() if source else image_dir() / record.filename
+
+
+def validate_iso_record(iso_id: int) -> dict[str, Any]:
+    from .imaging.iso_catalog import ISOCatalog, validate_iso_file
+    from . import iso_upload
+    catalog = ISOCatalog()
+    record = catalog.get(iso_id)
+    if record is None:
+        return {"validation": "missing", "message": "ISO 记录不存在"}
+    if record.status == "uploading" or any(
+        int(task.get("iso_id") or 0) == iso_id and task.get("status") == "uploading"
+        for task in iso_upload._tasks().values()
+    ):
+        result = {"validation": "pending", "message": "等待上传", "valid": None, "bootable": None}
+        set_iso_metadata(iso_id, result)
+        return result
+    set_iso_metadata(iso_id, {"validation": "pending", "message": "正在后台校验"})
+    result = validate_iso_file(resolve_iso_path(iso_id))
+    result["checked_at"] = time.time()
+    set_iso_metadata(iso_id, result)
+    storage_update = {
+        "status": "ready" if result.get("valid") else "error",
+        "error_msg": "" if result.get("valid") else result.get("message", "校验失败"),
+        "sha256": result.get("sha256") or record.sha256,
+    }
+    from . import storage
+    storage.update_pxe_iso(iso_id, storage_update)
+    return result
 
 
 def image_note(iso_id: int | None) -> str:
@@ -318,6 +424,131 @@ def import_local_directory(directory: str) -> dict[str, Any]:
         except (OSError, ValueError) as exc:
             errors.append(f"{path.name}: {exc}")
     return {"imported": imported, "skipped": skipped, "errors": errors}
+
+
+def analyze_local_isos(directory: str = "", paths: list[str] | None = None) -> dict[str, Any]:
+    """逐个分析服务器本地 ISO，供新增镜像草稿使用。"""
+    from .imaging.iso_catalog import analyze_iso_metadata
+
+    candidates: list[Path] = []
+    if directory.strip():
+        source = Path(directory).expanduser().resolve()
+        if not source.is_dir():
+            raise ValueError(f"目录不存在：{source}")
+        candidates.extend(sorted(source.rglob("*")))
+    for raw_path in paths or []:
+        candidates.append(Path(raw_path).expanduser().resolve())
+
+    items: list[dict[str, Any]] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+    for path in candidates:
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not path.is_file() or path.suffix.lower() not in (".iso", ".img") or path.name.endswith(_PART_SUFFIX):
+            continue
+        try:
+            metadata = analyze_iso_metadata(path)
+            items.append({"source_path": str(path), **metadata})
+        except Exception as exc:  # noqa: BLE001 - 单个文件失败不中断整批分析
+            errors.append(f"{path.name}: {exc}")
+    if not candidates:
+        raise ValueError("请选择 ISO 文件或输入包含 ISO 的文件夹路径")
+    return {"items": items, "errors": errors}
+
+
+def build_image_name(os_family: str, version: str, arch: str) -> str:
+    labels = {
+        "ubuntu": "Ubuntu", "debian": "Debian", "centos": "CentOS",
+        "rocky": "Rocky Linux", "alma": "AlmaLinux", "fedora": "Fedora",
+        "openeuler": "openEuler", "kylin": "Kylin", "windows": "Windows",
+        "esxi": "VMware ESXi", "generic": "Linux",
+    }
+    family = str(os_family or "").strip().lower()
+    return " ".join(part for part in (
+        labels.get(family, family.title() or "Linux"), str(version or "").strip(),
+        str(arch or "").strip()) if part)
+
+def register_local_isos(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """逐条登记已确认的镜像，返回成功和失败明细。"""
+    from .imaging.iso_catalog import ISOCatalog
+
+    if not items:
+        raise ValueError("没有可登记的镜像")
+    catalog = ISOCatalog()
+    imported: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    validate_ids: list[int] = []
+    pending_names: set[str] = set()
+    for index, item in enumerate(items, start=1):
+        filename = str(item.get("filename") or "").strip()
+        source_path = str(item.get("source_path") or "").strip()
+        label = filename or Path(source_path).name or f"第 {index} 项"
+        try:
+            storage_mode = str(item.get("storage_mode") or ("copy" if not source_path else "reference")).lower()
+            if source_path:
+                source = Path(source_path).expanduser().resolve()
+                if storage_mode == "reference":
+                    record = catalog.register_reference(
+                        source,
+                        os_family=str(item.get("os_family") or ""),
+                        version=str(item.get("version") or ""),
+                        arch=str(item.get("arch") or ""),
+                        display_name=str(item.get("display_name") or ""),
+                    )
+                    set_iso_metadata(record.id, {
+                        "source_path": str(source), "storage_mode": "reference",
+                        "validation": "pending", "message": "等待后台校验",
+                    })
+                    set_image_note(record.id, str(item.get("note") or ""))
+                    imported.append(record.to_dict())
+                    validate_ids.append(record.id)
+                    continue
+                if source.is_relative_to(image_dir().resolve()):
+                    filename = source.name
+                else:
+                    copied = media_svc.copy_local_iso_to_service(source_path)
+                    filename = str(copied["name"])
+            if not filename:
+                raise ValueError("缺少已上传或已复制的文件名")
+            if item.get("pending_upload"):
+                if filename in pending_names:
+                    filename = catalog._available_filename(filename)
+                pending_names.add(filename)
+                record = catalog.register_pending(
+                    filename, int(item.get("size") or 0),
+                    os_family=str(item.get("os_family") or "generic"),
+                    version=str(item.get("version") or ""),
+                    arch=str(item.get("arch") or "x86_64"),
+                    display_name=str(item.get("display_name") or ""),
+                )
+                set_iso_metadata(record.id, {
+                    "storage_mode": "copy", "validation": "pending",
+                    "message": "等待上传", "source_path": "",
+                })
+            else:
+                record = catalog.register_iso(
+                    filename,
+                    source="local-upload" if not source_path else "local-import",
+                    os_family=str(item.get("os_family") or ""),
+                    version=str(item.get("version") or ""),
+                    arch=str(item.get("arch") or ""),
+                    display_name=str(item.get("display_name") or ""),
+                )
+                set_iso_metadata(record.id, {
+                    "storage_mode": "copy", "source_path": "",
+                    "validation": "pending", "message": "等待后台校验",
+                })
+                validate_ids.append(record.id)
+            set_image_note(record.id, str(item.get("note") or ""))
+            imported.append(record.to_dict())
+        except Exception as exc:  # noqa: BLE001 - 单条失败不中断批量登记
+            errors.append({"name": label, "error": str(exc)})
+    return {"items": imported, "errors": errors, "validate_ids": validate_ids}
+
+
 def delete_image_entry(entry_id: str) -> bool:
     from . import storage
 
@@ -344,6 +575,7 @@ class DownloadManager:
     def _idle() -> dict[str, Any]:
         return {
             "busy": False, "status": "idle", "url": "", "filename": "",
+            "iso_id": 0,
             "received": 0, "total": 0, "percent": 0, "speed": 0,
             "error": "", "started_at": 0, "finished_at": 0,
         }
@@ -352,7 +584,7 @@ class DownloadManager:
         with self._lock:
             return dict(self._state)
 
-    def start(self, url: str, filename: str = "") -> dict[str, Any]:
+    def start(self, url: str, filename: str = "", iso_id: int = 0) -> dict[str, Any]:
         """开始下载；返回当前状态。已有任务 → 抛 RuntimeError。"""
         url = str(url or "").strip()
         if not url:
@@ -375,10 +607,11 @@ class DownloadManager:
             self._cancel.clear()
             self._state = {
                 "busy": True, "status": "downloading", "url": url, "filename": name,
+                "iso_id": int(iso_id or 0),
                 "received": 0, "total": 0, "percent": 0, "speed": 0,
                 "error": "", "started_at": time.time(), "finished_at": 0,
             }
-            thread = threading.Thread(target=self._run, args=(url, target),
+            thread = threading.Thread(target=self._run, args=(url, target, int(iso_id or 0)),
                                       name=f"imagelib-{name}", daemon=True)
             self._thread = thread
         thread.start()
@@ -409,12 +642,18 @@ class DownloadManager:
         return name[:_MAX_NAME]
 
     @staticmethod
-    def _finalize(filename: str) -> None:
+    def _finalize(filename: str, iso_id: int = 0) -> None:
         """下载收尾：登记进 ISO 目录（见 ISOCatalog.register_downloaded）。"""
         from .imaging.iso_catalog import ISOCatalog
-        ISOCatalog().register_downloaded(filename)
+        record = ISOCatalog().register_iso(filename, source="download")
+        if record is not None:
+            set_iso_metadata(record.id, {
+                "storage_mode": "copy", "source_path": "",
+                "validation": "pending", "message": "等待后台校验",
+            })
+            validate_iso_record(record.id)
 
-    def _run(self, url: str, target: Path) -> None:
+    def _run(self, url: str, target: Path, iso_id: int = 0) -> None:
         part = target.with_name(target.name + _PART_SUFFIX)
         received = 0
         started = time.time()
@@ -450,7 +689,7 @@ class DownloadManager:
             log.info("镜像下载完成：%s（%d 字节）", target.name, received)
             # 下载回来的 ISO 就是完整的本地安装源：登记进目录即就绪
             # （内核/安装源由 eiso 按需读，无需解包），菜单随后自动带上它。
-            self._finalize(target.name)
+            self._finalize(target.name, iso_id)
         except Exception as exc:  # noqa: BLE001 - 状态里要能读出失败原因
             try:
                 if part.exists():
@@ -460,6 +699,13 @@ class DownloadManager:
             with self._lock:
                 self._state.update({"busy": False, "status": "error",
                                     "error": str(exc), "finished_at": time.time()})
+            if iso_id:
+                from . import storage
+                storage.update_pxe_iso(iso_id, {"status": "error", "error_msg": str(exc)})
+                set_iso_metadata(iso_id, {
+                    "validation": "invalid", "valid": False, "bootable": False,
+                    "message": f"下载失败：{exc}",
+                })
             log.warning("镜像下载失败 %s：%s", url, exc)
 
 
@@ -470,8 +716,8 @@ def download_manager() -> DownloadManager:
     return _manager
 
 
-def start_download(url: str, filename: str = "") -> dict[str, Any]:
-    return _manager.start(url, filename)
+def start_download(url: str, filename: str = "", iso_id: int = 0) -> dict[str, Any]:
+    return _manager.start(url, filename, iso_id)
 
 
 def download_state() -> dict[str, Any]:

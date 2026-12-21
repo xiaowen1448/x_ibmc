@@ -79,7 +79,6 @@ import {
 import StressTools from './tools.vue';
 import StressResultTemplates from './result-templates.vue';
 import ButtonFunctionConfig from './button-function-config.vue';
-import SourceManager from './source-manager.vue';
 import BulkHostModal from './bulk-host-modal.vue';
 import ToolAction from '../shared/ToolAction.vue';
 
@@ -1394,7 +1393,6 @@ onMounted(async () => {
       <Tabs.TabPane key="tools" tab="压力测试参数" />
       <Tabs.TabPane key="result-templates" tab="测试结果模板" />
       <Tabs.TabPane key="tool-configs" tab="功能配置" />
-      <Tabs.TabPane key="sources" tab="测试工具" />
     </Tabs>
 
     <template v-if="activeTab === 'hosts'">
@@ -1505,7 +1503,6 @@ onMounted(async () => {
     <StressTools v-else-if="activeTab === 'tools'" :host-id="selectedHostId" :host-kinds="selectedHost.kinds" @apply="applyToolPreset" />
     <StressResultTemplates v-else-if="activeTab === 'result-templates'" />
     <ButtonFunctionConfig v-else-if="activeTab === 'tool-configs'" />
-    <SourceManager v-else-if="activeTab === 'sources'" :sources="stressSources" @refresh="loadTools" />
 
 
     <Card v-else size="small" title="执行日志">

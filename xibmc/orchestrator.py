@@ -508,7 +508,14 @@ def provision(bmc_ids: list[str], params: dict[str, Any]) -> dict[str, Any]:
     if not iso_url:
         if not iso_name:
             raise ValueError("装机需要提供 iso_name（ISO 目录内文件）或 iso_url")
-        if not (media_svc.iso_dir() / iso_name).exists():
+        from . import imagelib
+        from .imaging import iso_catalog
+        record = iso_catalog.ISOCatalog().get_by_filename(iso_name)
+        try:
+            source = imagelib.resolve_iso_path(record.id) if record else media_svc.iso_dir() / iso_name
+        except FileNotFoundError:
+            source = media_svc.iso_dir() / iso_name
+        if not source.is_file():
             raise ValueError(f"ISO 镜像不存在：{iso_name}（目录 {media_svc.iso_dir()}）")
         iso_url = _iso_url(iso_name)
 

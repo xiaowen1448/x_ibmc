@@ -397,6 +397,11 @@
       "label": "openEuler",
       "versions": [
         {
+          "id": "openeuler2203",
+          "label": "22.03 LTS",
+          "available": true
+        },
+        {
           "id": "openeuler2203sp3",
           "label": "22.03 SP3",
           "available": true
@@ -438,5 +443,5 @@
     "minimum_driver": "620.0.0",
     "message": "驱动 620.85.02 满足 CUDA 13.5 的最低驱动 620.0.0"
   },
-  "updated_at": 1797587977.3559344
+  "updated_at": 1797830311.6835642
 }

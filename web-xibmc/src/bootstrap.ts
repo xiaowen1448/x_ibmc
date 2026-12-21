@@ -48,27 +48,6 @@ async function bootstrap(namespace: string) {
   // 配置 pinia-tore
   await initStores(app, { namespace });
 
-  // x_ibmc 无账号体系：预置本地访问令牌，路由守卫直接放行
-  const { useAccessStore, useUserStore } = await import('@vben/stores');
-  const accessStore = useAccessStore();
-  const userStore = useUserStore();
-  if (!accessStore.accessToken) {
-    accessStore.setAccessToken('local');
-    accessStore.setAccessCodes(['*']);
-  }
-  if (!userStore.userInfo) {
-    userStore.setUserInfo({
-      avatar: '',
-      desc: '本地运维身份',
-      homePath: '/xibmc/overview',
-      realName: 'x_ibmc',
-      roles: ['super'],
-      token: 'local',
-      userId: 'local',
-      username: 'x_ibmc',
-    });
-  }
-
   // 安装权限指令
   registerAccessDirective(app);
 

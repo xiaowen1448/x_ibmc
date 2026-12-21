@@ -9,8 +9,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Optional
+
+from .. import storage
+
+_CUSTOM_MODELS_KEY = "catalog.server_models.custom"
 
 # 统一的操作系统支持清单片段（复用，避免重复书写）
 _OS_WIN = "Windows Server 2016 / 2019 / 2022 / 2025"
@@ -198,6 +203,78 @@ SERVER_MODELS: list[dict[str, Any]] = [
 _BY_KEY = {m["key"]: m for m in SERVER_MODELS}
 
 
+def _custom_models() -> list[dict[str, Any]]:
+    try:
+        items = json.loads(storage.get_setting(_CUSTOM_MODELS_KEY, "[]"))
+    except (TypeError, ValueError):
+        return []
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def _all_models() -> list[dict[str, Any]]:
+    return [*SERVER_MODELS, *_custom_models()]
+
+
+def save_custom_model(payload: dict[str, Any]) -> dict[str, Any]:
+    key = str(payload.get("key") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    vendor = str(payload.get("vendor") or "").strip()
+    if not key or not name or not vendor:
+        raise ValueError("请填写机型标识、名称和厂商")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", key):
+        raise ValueError("机型标识只能使用小写字母、数字、点、横线和下划线")
+    if any(item.get("key") == key for item in _all_models()):
+        raise ValueError("机型标识已存在")
+    match = payload.get("match") or []
+    if isinstance(match, str):
+        match = [item.strip() for item in re.split(r"[,，\n]", match) if item.strip()]
+    model = {
+        "key": key,
+        "name": name,
+        "vendor": vendor,
+        "custom": True,
+        "match": [str(item).strip() for item in match if str(item).strip()] or [name],
+        "form_factor": str(payload.get("form_factor") or "").strip(),
+        "cpu": {
+            "sockets": int(payload.get("cpu_sockets") or 0),
+            "platform": str(payload.get("cpu_platform") or "").strip(),
+            "max_cores_per_cpu": int(payload.get("cpu_max_cores") or 0),
+        },
+        "memory": {
+            "slots": int(payload.get("memory_slots") or 0),
+            "type": str(payload.get("memory_type") or "").strip(),
+            "max_gb": int(payload.get("memory_max_gb") or 0),
+        },
+        "storage": {
+            "bays": str(payload.get("storage_bays") or "").strip(),
+            "nvme": str(payload.get("storage_nvme") or "").strip(),
+        },
+        "raid": {
+            "controllers": [str(item).strip() for item in (payload.get("raid_controllers") or []) if str(item).strip()],
+            "out_of_band": bool(payload.get("raid_out_of_band")),
+        },
+        "network": {
+            "onboard": str(payload.get("network_onboard") or "").strip(),
+            "optional": [str(item).strip() for item in (payload.get("network_optional") or []) if str(item).strip()],
+        },
+        "os_support": [str(item).strip() for item in (payload.get("os_support") or []) if str(item).strip()],
+        "notes": str(payload.get("notes") or "").strip(),
+    }
+    items = _custom_models()
+    items.append(model)
+    storage.set_setting(_CUSTOM_MODELS_KEY, json.dumps(items, ensure_ascii=False))
+    return model
+
+
+def delete_custom_model(key: str) -> bool:
+    items = _custom_models()
+    remaining = [item for item in items if item.get("key") != key]
+    if len(remaining) == len(items):
+        return False
+    storage.set_setting(_CUSTOM_MODELS_KEY, json.dumps(remaining, ensure_ascii=False))
+    return True
+
+
 def _norm(text: str | None) -> str:
     return re.sub(r"[\s\-_./]+", "", (text or "").lower())
 
@@ -210,13 +287,14 @@ def model_list() -> list[dict[str, Any]]:
             "vendor": m["vendor"],
             "name": m["name"],
             "form_factor": m["form_factor"],
+            "custom": bool(m.get("custom")),
         }
-        for m in SERVER_MODELS
+        for m in _all_models()
     ]
 
 
 def get_model(key: str) -> Optional[dict[str, Any]]:
-    return _BY_KEY.get(key)
+    return next((item for item in _all_models() if item.get("key") == key), None)
 
 
 def match_model(model_text: str | None, vendor: str | None = None) -> Optional[dict[str, Any]]:
@@ -231,7 +309,7 @@ def match_model(model_text: str | None, vendor: str | None = None) -> Optional[d
         return None
     best: Optional[dict[str, Any]] = None
     best_score = 0
-    for entry in SERVER_MODELS:
+    for entry in _all_models():
         for token in entry["match"]:
             t = _norm(token)
             if not t or t not in target:

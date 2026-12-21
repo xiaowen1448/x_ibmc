@@ -1,8 +1,10 @@
 import type { RouteRecordRaw } from 'vue-router';
 
+import { LOGIN_PATH } from '@vben/constants';
 import { preferences } from '@vben/preferences';
 
 const BasicLayout = () => import('#/layouts/basic.vue');
+const AuthPageLayout = () => import('#/layouts/auth.vue');
 /** 全局404页面 */
 const fallbackNotFoundRoute: RouteRecordRaw = {
   component: () => import('#/views/_core/fallback/not-found.vue'),
@@ -16,10 +18,6 @@ const fallbackNotFoundRoute: RouteRecordRaw = {
   path: '/:path(.*)*',
 };
 
-/**
- * 基本路由，这些路由是必须存在的。
- * x_ibmc 后端零鉴权，不注册 /auth 登录路由组；登录页仅作为框架锁屏组件被引用。
- */
 const coreRoutes: RouteRecordRaw[] = [
   {
     component: BasicLayout,
@@ -31,6 +29,26 @@ const coreRoutes: RouteRecordRaw[] = [
     path: '/',
     redirect: preferences.app.defaultHomePath,
     children: [],
+  },
+  {
+    component: AuthPageLayout,
+    meta: {
+      hideInTab: true,
+      title: 'Authentication',
+    },
+    name: 'Authentication',
+    path: '/auth',
+    redirect: LOGIN_PATH,
+    children: [
+      {
+        name: 'Login',
+        path: 'login',
+        component: () => import('#/views/_core/authentication/login.vue'),
+        meta: {
+          title: '登录',
+        },
+      },
+    ],
   },
 ];
 

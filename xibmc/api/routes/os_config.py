@@ -97,6 +97,22 @@ def manage_ipmi(action: str, payload: InstallIpmiIn) -> dict[str, Any]:
         return os_config.manage_ipmitool(payload.model_dump(), action)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ipmi/{action}/job")
+def start_ipmi_job(action: str, payload: InstallIpmiIn) -> dict[str, Any]:
+    try:
+        return os_config.start_ipmi_job(payload.model_dump(), action)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/ipmi/jobs/{job_id}")
+def get_ipmi_job(job_id: str) -> dict[str, Any]:
+    try:
+        return os_config.get_ipmi_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

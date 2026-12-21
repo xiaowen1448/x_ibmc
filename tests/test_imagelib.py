@@ -101,6 +101,158 @@ def test_import_folder_recognizes_iso_and_supports_rename_note(client, image_dir
     assert any(entry["iso_id"] == item["id"] and entry["note"] == "验收镜像" for entry in listed)
 
 
+def test_analyze_folder_and_register_confirmed_metadata(client, image_dir, tmp_path):
+    source = tmp_path / "incoming"
+    source.mkdir()
+    nested = source / "nested"
+    nested.mkdir()
+    (source / "Kylin-Server-V10-SP3-X86_64.iso").write_bytes(b"x" * 2048)
+    (nested / "Windows-Server-2022-AArch64.iso").write_bytes(b"x" * 2048)
+    (nested / "notes.txt").write_text("ignored", encoding="utf-8")
+
+    analyzed = client.post("/api/image-lib/isos/analyze", json={"directory": str(source)})
+    assert analyzed.status_code == 200, analyzed.text
+    items = analyzed.json()["items"]
+    assert len(items) == 2
+    assert analyzed.json()["errors"] == []
+    by_name = {item["filename"]: item for item in items}
+    assert by_name["Kylin-Server-V10-SP3-X86_64.iso"]["version"] == "V10 SP3"
+    assert by_name["Windows-Server-2022-AArch64.iso"]["arch"] == "aarch64"
+
+    kylin = by_name["Kylin-Server-V10-SP3-X86_64.iso"]
+    kylin["storage_mode"] = "copy"
+    kylin["version"] = "V10 SP3 2403"
+    kylin["display_name"] = "Kylin V10 SP3 2403 x86_64"
+    kylin["note"] = "手动确认"
+    registered = client.post("/api/image-lib/isos/register", json={"items": [kylin]})
+    assert registered.status_code == 200, registered.text
+    item = registered.json()["items"][0]
+    assert item["version"] == "V10 SP3 2403"
+    assert item["arch"] == "x86_64"
+    assert (image_dir / kylin["filename"]).is_file()
+
+    updated = client.put(f"/api/image-lib/isos/{item['id']}", json={
+        "os_family": "kylin", "version": "V10 SP3", "arch": "aarch64",
+        "note": "更新备注",
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["item"]["display_name"] == "Kylin V10 SP3 aarch64"
+    listed = client.get("/api/image-lib/entries").json()["items"]
+    entry = next(entry for entry in listed if entry.get("iso_id") == item["id"])
+    assert entry["name"] == "Kylin V10 SP3 aarch64"
+    assert entry["filename"] == kylin["filename"]
+    assert entry["note"] == "更新备注"
+
+
+def test_register_uploaded_isos_reports_each_failure(client, image_dir):
+    uploaded = image_dir / "ubuntu-24.04-live-server-amd64.iso"
+    uploaded.write_bytes(b"x" * 1024)
+    result = client.post("/api/image-lib/isos/register", json={"items": [
+        {
+            "filename": uploaded.name, "os_family": "ubuntu", "version": "24.04",
+            "arch": "x86_64", "display_name": "Ubuntu 24.04 x86_64", "note": "浏览器上传",
+        },
+        {"filename": "missing.iso", "os_family": "ubuntu", "version": "22.04", "arch": "x86_64"},
+    ]})
+    assert result.status_code == 200, result.text
+    assert len(result.json()["items"]) == 1
+    assert result.json()["errors"][0]["name"] == "missing.iso"
+
+
+def test_reference_iso_does_not_copy_or_delete_source(client, image_dir, tmp_path):
+    source = tmp_path / "reference.iso"
+    source.write_bytes(b"reference-data")
+    registered = client.post("/api/image-lib/isos/register", json={"items": [{
+        "filename": source.name, "source_path": str(source), "storage_mode": "reference",
+        "os_family": "generic", "version": "1", "arch": "x86_64",
+        "display_name": "Reference ISO",
+    }]})
+    assert registered.status_code == 200, registered.text
+    item = registered.json()["items"][0]
+    assert item["source"] == "reference"
+    assert not (image_dir / item["filename"]).exists()
+    listed = client.get("/api/image-lib/entries").json()["items"]
+    entry = next(entry for entry in listed if entry.get("iso_id") == item["id"])
+    assert entry["storage_mode"] == "reference"
+    assert entry["source_path"] == str(source.resolve())
+    served = client.get(f"/media/iso/{item['filename']}")
+    assert served.status_code == 200 and served.content == b"reference-data"
+    deleted = client.delete(f"/api/image-lib/isos/{item['id']}", params={"delete_file": True})
+    assert deleted.status_code == 200
+    assert source.exists()
+
+
+def test_resumable_iso_upload(client, image_dir):
+    payload = b"x" * 1024
+    created = client.post("/media/iso/uploads", json={
+        "filename": "resume.iso", "size": len(payload),
+    })
+    assert created.status_code == 200, created.text
+    task = created.json()
+    first = client.put(
+        f"/media/iso/uploads/{task['id']}", content=payload[:512],
+        headers={"Upload-Offset": "0", "Content-Type": "application/octet-stream"},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["offset"] == 512
+    wrong = client.put(
+        f"/media/iso/uploads/{task['id']}", content=payload[512:],
+        headers={"Upload-Offset": "0", "Content-Type": "application/octet-stream"},
+    )
+    assert wrong.status_code == 400
+    second = client.put(
+        f"/media/iso/uploads/{task['id']}", content=payload[512:],
+        headers={"Upload-Offset": "512", "Content-Type": "application/octet-stream"},
+    )
+    assert second.status_code == 200, second.text
+    completed = client.post(f"/media/iso/uploads/{task['id']}/complete", json={})
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "done"
+    assert (image_dir / "resume.iso").read_bytes() == payload
+
+
+def test_iso_validation_detects_bootable_image(tmp_path):
+    from iso_builder import make_iso
+    from xibmc.imaging.iso_catalog import validate_iso_file
+
+    iso = make_iso(tmp_path / "bootable.iso", {"/casper/vmlinuz": b"kernel"}, joliet=True)
+    result = validate_iso_file(iso)
+    assert result["validation"] == "valid"
+    assert result["valid"] is True
+    assert result["bootable"] is True
+    assert result["sha256"]
+
+
+def test_multiple_pending_uploads_are_listed_without_missing_validation(client, image_dir):
+    registered = client.post("/api/image-lib/isos/register", json={"items": [
+        {
+            "filename": "same.iso", "size": 1024, "os_family": "ubuntu",
+            "version": "24.04", "arch": "x86_64", "pending_upload": True,
+        },
+        {
+            "filename": "same.iso", "size": 2048, "os_family": "ubuntu",
+            "version": "22.04", "arch": "x86_64", "pending_upload": True,
+        },
+    ]})
+    assert registered.status_code == 200, registered.text
+    records = registered.json()["items"]
+    assert len(records) == 2
+    assert records[0]["filename"] != records[1]["filename"]
+    assert all(item["status"] == "uploading" for item in records)
+    listed = client.get("/api/image-lib/entries").json()["items"]
+    assert len(listed) == 2
+    assert all(item["validation"] == "pending" for item in listed)
+    assert all(item["validation_message"] == "等待上传" for item in listed)
+
+    task = client.post("/media/iso/uploads", json={
+        "filename": records[0]["filename"], "size": 1024, "iso_id": records[0]["id"],
+    }).json()
+    listed = client.get("/api/image-lib/entries").json()["items"]
+    active = next(item for item in listed if item["iso_id"] == records[0]["id"])
+    assert active["upload"]["status"] == "uploading"
+    assert active["upload"]["percent"] == 0
+
+
 # ---------------------------------------------------------- 目录配置
 
 def test_image_dir_setting_roundtrip(temp_db, tmp_path, monkeypatch):

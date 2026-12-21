@@ -6,9 +6,10 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, UploadFile, File
 
 from ... import config, media as media_svc
+from ... import imagelib, iso_upload
 
 router = APIRouter()
 
@@ -45,6 +46,57 @@ def _dedup_target(iso_root: Path, name: str) -> Path:
     return dst
 
 
+@router.post("/media/iso/uploads")
+async def create_iso_upload(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, **iso_upload.create_upload(
+            str((payload or {}).get("filename") or ""),
+            int((payload or {}).get("size") or 0),
+            int((payload or {}).get("iso_id") or 0),
+        )}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/media/iso/uploads/{upload_id}")
+async def get_iso_upload(upload_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, **iso_upload.get_upload(upload_id)}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/media/iso/uploads/{upload_id}")
+async def append_iso_upload(upload_id: str, request: Request) -> dict[str, Any]:
+    try:
+        offset = int(request.headers.get("upload-offset") or request.headers.get("Upload-Offset") or 0)
+        return {"ok": True, **iso_upload.append_chunk(upload_id, offset, await request.body())}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/media/iso/uploads/{upload_id}/complete")
+async def complete_iso_upload(upload_id: str, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    try:
+        result = iso_upload.complete_upload(upload_id)
+        background_tasks.add_task(imagelib.validate_iso_record, int(result["iso_id"]))
+        return {"ok": True, **result}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/media/iso/uploads/{upload_id}")
+async def cancel_iso_upload(upload_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, **iso_upload.cancel_upload(upload_id)}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.api_route("/media/iso/{name}", methods=["GET", "HEAD"])
 async def serve_iso(name: str, request: Request) -> Any:
     """把 ISO 目录下的文件提供给 BMC / 安装器拉取（虚拟媒体、inst.repo）。
@@ -63,11 +115,18 @@ async def serve_iso(name: str, request: Request) -> Any:
 
     safe = Path(name).name
     iso_dir = media_svc.iso_dir().resolve()
-    iso = (iso_dir / safe).resolve()
-    try:
-        iso.relative_to(iso_dir)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="镜像不存在") from exc
+    from ... import imagelib
+    from ...imaging import iso_catalog
+    record = iso_catalog.ISOCatalog().get_by_filename(safe)
+    meta = imagelib.iso_metadata(record.id) if record else {}
+    if meta.get("source_path"):
+        iso = Path(meta["source_path"]).expanduser().resolve()
+    else:
+        iso = (iso_dir / safe).resolve()
+        try:
+            iso.relative_to(iso_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="镜像不存在") from exc
     if not iso.is_file():
         raise HTTPException(status_code=404, detail="镜像不存在")
     return FileResponse(

@@ -167,6 +167,62 @@ async def batch_media(payload: BatchMedia) -> TaskOut:
 
 # ------------------------------ 存储 / RAID 明细 ------------------------------
 
+class BootOrderRequest(BaseModel):
+    order: list[str]
+
+
+class BatchBootOrder(BaseModel):
+    bmc_ids: list[str]
+    order: list[str]
+
+
+@router.get("/bmcs/{bmc_id}/boot-order")
+async def get_bmc_boot_order(bmc_id: str) -> dict[str, Any]:
+    rec = require_bmc(bmc_id)
+    try:
+        adapter = await open_adapter(rec)
+        try:
+            return {"ok": True, "order": await adapter.get_boot_order()}
+        finally:
+            await adapter.close()
+    except Exception as exc:  # noqa: BLE001
+        _raise_adapter_error(exc)
+
+
+@router.post("/bmcs/{bmc_id}/boot-order")
+async def set_bmc_boot_order(bmc_id: str, payload: BootOrderRequest) -> dict[str, Any]:
+    rec = require_bmc(bmc_id)
+    if not payload.order:
+        raise HTTPException(status_code=400, detail="引导顺序不能为空")
+    try:
+        adapter = await open_adapter(rec)
+        try:
+            await adapter.set_boot_order(payload.order)
+        finally:
+            await adapter.close()
+    except Exception as exc:  # noqa: BLE001
+        _raise_adapter_error(exc)
+    return {"ok": True, "order": payload.order}
+
+
+@router.post("/boot-order")
+async def batch_set_boot_order(payload: BatchBootOrder) -> dict[str, Any]:
+    if not payload.order:
+        raise HTTPException(status_code=400, detail="引导顺序不能为空")
+    results = []
+    for bmc_id in payload.bmc_ids:
+        try:
+            rec = require_bmc(bmc_id)
+            adapter = await open_adapter(rec)
+            try:
+                await adapter.set_boot_order(payload.order)
+            finally:
+                await adapter.close()
+            results.append({"bmc_id": bmc_id, "ok": True})
+        except Exception as exc:  # noqa: BLE001
+            results.append({"bmc_id": bmc_id, "ok": False, "error": str(exc)})
+    return {"ok": all(item["ok"] for item in results), "items": results}
+
 @router.get("/bmcs/{bmc_id}/storage")
 async def list_storage(bmc_id: str) -> dict[str, Any]:
     """列出 RAID 控制器及物理盘，供前端 RAID 配置选择。"""

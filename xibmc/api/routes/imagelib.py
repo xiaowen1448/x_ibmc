@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from ... import imagelib, media as media_svc
 from ...imaging import eiso, iso_catalog
@@ -52,7 +52,19 @@ async def update_image_entry(entry_id: str, payload: dict[str, Any]) -> dict[str
     item = next((entry for entry in items if entry.get("id") == entry_id), None)
     if item is None:
         raise HTTPException(status_code=404, detail="镜像记录不存在")
-    item.update({"name": str(payload.get("name") or item.get("name") or "").strip(), "note": str(payload.get("note") or "").strip()})
+    name = str(payload.get("name") or item.get("name") or "").strip()
+    os_family = str(payload.get("os_family") or item.get("os_family") or "").strip().lower()
+    version = str(payload.get("version") or item.get("version") or "").strip()
+    arch = str(payload.get("arch") or item.get("arch") or "").strip().lower()
+    if not name or not os_family or not version or not arch:
+        raise HTTPException(status_code=400, detail="名称、系统类型、版本和架构不能为空")
+    item.update({
+        "name": name,
+        "note": str(payload.get("note") or "").strip(),
+        "os_family": os_family,
+        "version": version,
+        "arch": arch,
+    })
     storage.set_setting("image.lib.entries", json.dumps(items, ensure_ascii=False))
     return {"ok": True, "item": item}
 
@@ -92,6 +104,46 @@ async def import_iso_folder(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/image-lib/isos/analyze")
+async def analyze_isos(payload: dict[str, Any]) -> dict[str, Any]:
+    from fastapi.concurrency import run_in_threadpool
+    body = payload or {}
+    try:
+        result = await run_in_threadpool(
+            imagelib.analyze_local_isos,
+            str(body.get("directory") or ""),
+            body.get("paths") or [],
+        )
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, **result}
+
+
+@router.post("/image-lib/isos/register")
+async def register_isos(payload: dict[str, Any], background_tasks: BackgroundTasks) -> dict[str, Any]:
+    from fastapi.concurrency import run_in_threadpool
+    items = (payload or {}).get("items") or []
+    if not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="items 必须是列表")
+    try:
+        result = await run_in_threadpool(imagelib.register_local_isos, items)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result["items"]:
+        eiso.reset_index()
+    for iso_id in result.pop("validate_ids", []):
+        background_tasks.add_task(imagelib.validate_iso_record, iso_id)
+    return {"ok": True, **result}
+
+
+@router.post("/image-lib/isos/{iso_id}/validate")
+async def validate_iso(iso_id: int, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    if iso_catalog.ISOCatalog().get(iso_id) is None:
+        raise HTTPException(status_code=404, detail="ISO 不存在")
+    background_tasks.add_task(imagelib.validate_iso_record, iso_id)
+    return {"ok": True, "status": "pending"}
+
+
 @router.put("/image-lib/isos/{iso_id}")
 async def update_iso(iso_id: int, payload: dict[str, Any]) -> dict[str, Any]:
     from ... import storage
@@ -99,6 +151,24 @@ async def update_iso(iso_id: int, payload: dict[str, Any]) -> dict[str, Any]:
     record = catalog.get(iso_id)
     if record is None:
         raise HTTPException(status_code=404, detail="ISO 不存在")
+    metadata: dict[str, Any] = {}
+    for field in ("os_family", "version", "arch"):
+        if field in payload:
+            value = str(payload.get(field) or "").strip()
+            if field != "version" and not value:
+                raise HTTPException(status_code=400, detail=f"{field} 不能为空")
+            metadata[field] = value.lower() if field != "version" else value
+    if metadata:
+        display_name = str(payload.get("display_name") or "").strip()
+        if not display_name:
+            display_name = imagelib.build_image_name(
+                metadata.get("os_family", record.os_family),
+                metadata.get("version", record.version),
+                metadata.get("arch", record.arch),
+            )
+        metadata["display_name"] = display_name
+    elif str(payload.get("display_name") or "").strip():
+        metadata["display_name"] = str(payload["display_name"]).strip()
     filename = str((payload or {}).get("filename") or "").strip()
     if filename:
         if Path(filename).name != filename or filename in {".", ".."} or Path(filename).suffix.lower() not in {".iso", ".img"}:
@@ -117,6 +187,8 @@ async def update_iso(iso_id: int, payload: dict[str, Any]) -> dict[str, Any]:
             storage.update_pxe_iso(iso_id, {"filename": filename})
     if "note" in payload:
         imagelib.set_image_note(iso_id, str(payload.get("note") or ""))
+    if metadata:
+        storage.update_pxe_iso(iso_id, metadata)
     eiso.reset_index()
     return {"ok": True, "item": catalog.get(iso_id).to_dict()}
 
@@ -145,6 +217,11 @@ async def delete_iso(iso_id: int, delete_file: bool = False) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="非法镜像路径") from exc
         target.unlink(missing_ok=True)
     catalog.delete_iso(iso_id, cleanup_files=False)
+    metadata = imagelib._iso_metadata_map()
+    metadata.pop(str(iso_id), None)
+    from ... import storage
+    import json
+    storage.set_setting(imagelib._ISO_META_KEY, json.dumps(metadata, ensure_ascii=False))
     eiso.reset_index()
     return {"ok": True, "deleted": iso_id}
 
@@ -187,7 +264,8 @@ async def start_image_download(payload: dict[str, Any]) -> dict[str, Any]:
     body = payload or {}
     try:
         state = imagelib.start_download(
-            str(body.get("url") or ""), str(body.get("filename") or ""))
+            str(body.get("url") or ""), str(body.get("filename") or ""),
+            int(body.get("iso_id") or 0))
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:

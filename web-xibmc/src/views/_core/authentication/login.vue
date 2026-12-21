@@ -1,98 +1,103 @@
 <script lang="ts" setup>
 import type { VbenFormSchema } from '@vben/common-ui';
-import type { BasicOption } from '@vben/types';
 
-import { computed, markRaw } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
-import { AuthenticationLogin, SliderCaptcha, z } from '@vben/common-ui';
+import { AuthenticationLogin, z } from '@vben/common-ui';
 import { $t } from '@vben/locales';
+import { Button, message } from 'ant-design-vue';
 
+import { exchangeSsoCodeApi, getSsoConfigApi, getSsoLoginUrlApi, type SsoConfig } from '#/api';
 import { useAuthStore } from '#/store';
 
 defineOptions({ name: 'Login' });
 
 const authStore = useAuthStore();
+const route = useRoute();
+const router = useRouter();
+const ssoConfig = ref<SsoConfig | null>(null);
+const ssoLoading = ref(false);
 
-const MOCK_USER_OPTIONS: BasicOption[] = [
+const formSchema = computed((): VbenFormSchema[] => [
   {
-    label: 'Super',
-    value: 'vben',
+    component: 'VbenInput',
+    componentProps: { placeholder: $t('authentication.usernameTip') },
+    fieldName: 'username',
+    label: $t('authentication.username'),
+    defaultValue: 'x_ibmc',
+    rules: z.string().min(1, { message: $t('authentication.usernameTip') }),
   },
   {
-    label: 'Admin',
-    value: 'admin',
+    component: 'VbenInputPassword',
+    componentProps: { placeholder: $t('authentication.passwordTip') },
+    fieldName: 'password',
+    label: $t('authentication.password'),
+    defaultValue: 'x_ibmc',
+    rules: z.string().min(1, { message: $t('authentication.passwordTip') }),
   },
-  {
-    label: 'User',
-    value: 'jack',
-  },
-];
+]);
 
-const formSchema = computed((): VbenFormSchema[] => {
-  return [
-    {
-      component: 'VbenSelect',
-      componentProps: {
-        options: MOCK_USER_OPTIONS,
-        placeholder: $t('authentication.selectAccount'),
-      },
-      fieldName: 'selectAccount',
-      label: $t('authentication.selectAccount'),
-      rules: z
-        .string()
-        .min(1, { message: $t('authentication.selectAccount') })
-        .optional()
-        .default('vben'),
-    },
-    {
-      component: 'VbenInput',
-      componentProps: {
-        placeholder: $t('authentication.usernameTip'),
-      },
-      dependencies: {
-        trigger(values, form) {
-          if (values.selectAccount) {
-            const findUser = MOCK_USER_OPTIONS.find(
-              (item) => item.value === values.selectAccount,
-            );
-            if (findUser) {
-              form.setValues({
-                password: '123456',
-                username: findUser.value,
-              });
-            }
-          }
-        },
-        triggerFields: ['selectAccount'],
-      },
-      fieldName: 'username',
-      label: $t('authentication.username'),
-      rules: z.string().min(1, { message: $t('authentication.usernameTip') }),
-    },
-    {
-      component: 'VbenInputPassword',
-      componentProps: {
-        placeholder: $t('authentication.password'),
-      },
-      fieldName: 'password',
-      label: $t('authentication.password'),
-      rules: z.string().min(1, { message: $t('authentication.passwordTip') }),
-    },
-    {
-      component: markRaw(SliderCaptcha),
-      fieldName: 'captcha',
-      rules: z.boolean().refine((value) => value, {
-        message: $t('authentication.verifyRequiredTip'),
-      }),
-    },
-  ];
+function redirectUri() {
+  return ssoConfig.value?.redirect_uri || `${window.location.origin}/#/auth/login`;
+}
+
+async function ssoLogin() {
+  ssoLoading.value = true;
+  try {
+    const result = await getSsoLoginUrlApi(redirectUri());
+    sessionStorage.setItem('XIBMC_SSO_STATE', result.state);
+    window.location.assign(result.url);
+  } catch (error: any) {
+    message.error(error?.message || '单点登录跳转失败');
+  } finally {
+    ssoLoading.value = false;
+  }
+}
+
+async function finishLogin(target = '/xibmc/overview') {
+  const redirect = typeof route.query.redirect === 'string' ? decodeURIComponent(route.query.redirect) : target;
+  await router.replace(redirect || target);
+}
+
+async function handleSsoCallback() {
+  const code = typeof route.query.code === 'string' ? route.query.code : '';
+  const state = typeof route.query.state === 'string' ? route.query.state : '';
+  if (!code || !state) return;
+  ssoLoading.value = true;
+  try {
+    const result = await exchangeSsoCodeApi({ code, state, redirect_uri: redirectUri() });
+    sessionStorage.removeItem('XIBMC_SSO_STATE');
+    await authStore.authSsoLogin(result.user);
+    await finishLogin();
+  } catch (error: any) {
+    message.error(error?.message || '单点登录失败');
+  } finally {
+    ssoLoading.value = false;
+  }
+}
+
+onMounted(async () => {
+  ssoConfig.value = await getSsoConfigApi().catch(() => null);
+  await handleSsoCallback();
 });
 </script>
 
 <template>
   <AuthenticationLogin
     :form-schema="formSchema"
-    :loading="authStore.loginLoading"
+    :loading="authStore.loginLoading || ssoLoading"
+    :show-code-login="false"
+    :show-forget-password="false"
+    :show-qrcode-login="false"
+    :show-register="false"
+    :show-third-party-login="false"
     @submit="authStore.authLogin"
-  />
+  >
+    <template #third-party-login>
+      <Button v-if="ssoConfig?.enabled" :loading="ssoLoading" block class="mt-3" @click="ssoLogin">
+        {{ ssoConfig.provider || '单点登录' }}
+      </Button>
+    </template>
+  </AuthenticationLogin>
 </template>

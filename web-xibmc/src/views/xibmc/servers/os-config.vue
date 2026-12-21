@@ -5,7 +5,7 @@ import { Page } from '@vben/common-ui';
 
 import { Alert, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Popover, Progress, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, message } from 'ant-design-vue';
 
-import { collectOsConfigApi, deleteOsConfigRecordApi, detectOsConfigGpuApi, getGpuJobApi, getOsConfigTemplateConfigApi, installOsConfigGpuApi, listAccountsApi, listLocalNicsApi, listOsConfigRecordsApi, listOsConfigTemplatesApi, previewOsConfigTemplateApi, resolveAccountApi, saveOsConfigTemplateConfigApi, scanOsConfigHostsApi, uninstallOsConfigGpuApi, updateOsConfigRecordApi, type AccountItem, type OsConfigRecord, type OsConfigTemplate, type OsTemplateConfig } from '#/api';
+import { collectOsConfigApi, deleteOsConfigRecordApi, detectOsConfigGpuApi, getGpuJobApi, getOsConfigTemplateConfigApi, getOsIpmiJobApi, installOsConfigGpuApi, listAccountsApi, listLocalNicsApi, listOsConfigRecordsApi, listOsConfigTemplatesApi, previewOsConfigTemplateApi, resolveAccountApi, saveOsConfigTemplateConfigApi, scanOsConfigHostsApi, startOsIpmiJobApi, uninstallOsConfigGpuApi, updateOsConfigRecordApi, type AccountItem, type OsConfigRecord, type OsConfigTemplate, type OsTemplateConfig } from '#/api';
 import { downloadFile } from '#/api/download';
 import { connectOsConfigHostApi } from '#/api';
 import { setOsConfigSshApi } from '#/api';
@@ -51,6 +51,7 @@ const scanning = ref(false);
 const collecting = ref(false);
 const dataViewOpen = ref(false);
 const ipmiRunning = ref('');
+const ipmiJobs = ref<Record<string, any>>({});
 const gpuRunning = ref('');
 const gpuJob = ref<any>(null);
 const gpuProfiles = ref<(GpuProfile | DomesticGpuProfile)[]>([]);
@@ -87,6 +88,7 @@ const collectionElapsed = ref(0);
 const collectionError = ref('');
 let collectionTimer: ReturnType<typeof setInterval> | undefined;
 const sessionPasswords = new Map<string, string>();
+const identifyingSystems = new Set<string>();
 const templateModalOpen = ref(false);
 const templateExportOpen = ref(false);
 const templateConfigTab = ref('config');
@@ -165,8 +167,8 @@ const collectionFields: { key: keyof OsTemplateConfig; label: string; descriptio
   { key: 'ipmi_gpu', label: 'IPMI GPU 信息', description: 'GPU 型号、数量、显存、驱动与温度' },
   { key: 'ibmc', label: 'iBMC 信息', description: '目标系统支持时采集 FRU、LAN、机箱、传感器与 SEL' },
 ];
-const visibleCollectionFields = computed(() => collectionFields.filter((field) => !String(field.key).startsWith('ipmi_') || field.key === 'ipmi_version' || templateConfig.value.ipmi_version));
-const visibleTemplateFields = computed(() => collectionFields.filter((field) => !String(field.key).startsWith('ipmi_') || field.key === 'ipmi_version' || templateFormConfig.value.ipmi_version));
+const visibleCollectionFields = computed(() => collectionFields.filter((field) => !String(field.key).startsWith('ipmi_') && field.key !== 'ibmc'));
+const visibleTemplateFields = computed(() => collectionFields.filter((field) => !String(field.key).startsWith('ipmi_') && field.key !== 'ibmc'));
 const collectionFieldPreview = computed(() => {
   if (!selectedCollectionField.value) return templatePreview.value;
   const key = selectedCollectionField.value;
@@ -193,7 +195,7 @@ const recordColumns = [
   { title: '状态', dataIndex: 'status', key: 'status', width: 160 },
   { title: '操作系统', dataIndex: 'system', key: 'system', width: 210 },
   { title: 'GPU 驱动', dataIndex: 'gpu', key: 'gpu', width: 560 },
-  { title: 'IPMI', dataIndex: 'ipmi', key: 'ipmi', width: 220 },
+  { title: 'IPMI', dataIndex: 'ipmi', key: 'ipmi', width: 320 },
   { title: '数据模板', dataIndex: 'template', key: 'template', width: 220 },
   { title: '操作', dataIndex: 'action', key: 'action', width: 360 },
 ];
@@ -217,6 +219,19 @@ const accountOptions = computed(() => [{ label: '手动输入账户密码', valu
 
 function recordStatus(record: OsConfigRecord | Record<string, any>) {
   return record.status ?? (record.system.pretty_name || record.system.os_name ? 'collected' : 'connected');
+}
+
+function recordStatusText(record: OsConfigRecord | Record<string, any>) {
+  const status = recordStatus(record);
+  if (status === 'collected') return '已采集';
+  if (status === 'identified') return '已识别';
+  if (status === 'failed') return '采集失败';
+  return '待采集';
+}
+
+function ipmiVersionText(version: string) {
+  const firstLine = String(version || '').trim().split(/\r?\n/)[0] || '';
+  return firstLine.replace(/^ipmitool\s+(?:version\s+)?/i, '') || '-';
 }
 
 async function auditHost(record: OsConfigRecord, action: string, status = 200, detail = '') {
@@ -246,9 +261,27 @@ async function load() {
     templates.value = templateResult.templates ?? [];
     gpuProfiles.value = [...(gpuResult.profiles ?? []), ...(ascendResult.profiles ?? [])];
     if (!current.value && records.value[0]) current.value = records.value[0];
+    await identifyConnectedSystems();
   } finally {
     loading.value = false;
   }
+}
+
+async function identifyConnectedSystems() {
+  const targets = records.value.filter((record) => record.connection_status === 'connected' && (!record.system?.pretty_name || !record.system?.arch));
+  await Promise.all(targets.map(async (record) => {
+    if (identifyingSystems.has(record.id)) return;
+    identifyingSystems.add(record.id);
+    try {
+      const result = await setOsConfigSshApi(record.id, 'connect');
+      updateGpuRecord(result.record);
+      if (current.value?.id === record.id) current.value = result.record;
+    } catch {
+      /* 识别失败保留原记录，用户可重新连接或采集 */
+    } finally {
+      identifyingSystems.delete(record.id);
+    }
+  }));
 }
 
 function addHostRow(host = '') {
@@ -378,7 +411,7 @@ async function connectSelected() {
         return;
       }
     }
-    message.success(`已添加 ${completed} 台主机，请点击“采集数据”开始采集`);
+    message.success(`已添加 ${completed} 台主机，系统版本和架构已自动识别，可点击“采集数据”获取完整配置`);
     modalOpen.value = false;
     await load();
   } finally {
@@ -465,25 +498,49 @@ async function saveEditRecord() {
   }
 }
 
+async function ipmiPassword(record: OsConfigRecord) {
+  let password = sessionPasswords.get(record.id) ?? '';
+  if (!password && record.has_password) password = (await getOsConfigRecordCredentialApi(record.id)).password;
+  return password;
+}
+
 async function runIpmiAction(record: OsConfigRecord, action: 'check' | 'install' | 'uninstall') {
   const key = `${record.id}:${action}`;
   ipmiRunning.value = key;
-  let password = sessionPasswords.get(record.id) ?? '';
   try {
-    if (!password && record.has_password) password = (await getOsConfigRecordCredentialApi(record.id)).password;
+    const password = await ipmiPassword(record);
     if (!password) {
       await auditHost(record, `IPMI${action}`, 400, '未保存主机登录密码，请先在编辑页填写并保存');
       return message.warning('请先在编辑页填写并保存主机登录密码');
     }
-    const result = await manageOsIpmiApi(action, { record_id: record.id, password });
+    if (action !== 'uninstall' && record.ipmi_enabled !== true) {
+      const enabled = await updateOsConfigRecordApi(record.id, { ipmi_enabled: true });
+      updateGpuRecord(enabled.record);
+      record = enabled.record;
+    }
+    const started = await startOsIpmiJobApi(action, { record_id: record.id, password });
     sessionPasswords.set(record.id, password);
+    ipmiJobs.value[record.id] = { id: started.job_id, action, status: 'running', progress: 0, logs: [], error: '' };
+    const deadline = Date.now() + 15 * 60 * 1000;
+    while (Date.now() < deadline) {
+      const job = await getOsIpmiJobApi(started.job_id);
+      ipmiJobs.value[record.id] = job;
+      if (job.status !== 'running') break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    const finalJob = ipmiJobs.value[record.id];
+    if (finalJob.status === 'failed') throw new Error(finalJob.error || 'IPMI 任务执行失败');
+    const result = finalJob.result;
+    if (!result) throw new Error('IPMI 任务未返回结果');
     record.ipmi_client = { installed: result.installed, binary: result.binary, version: result.version, checked_at: result.checked_at, ibmc: result.ibmc };
     const text = action === 'check' ? (result.installed ? 'IPMI 工具检测完成' : 'IPMI工具未安装') : action === 'install' ? 'IPMI 工具安装完成' : 'IPMI 工具卸载完成';
     await auditHost(record, `IPMI${action}`, 200, text);
     message.success(text);
+    return result;
   } catch (error: any) {
     await auditHost(record, `IPMI${action}`, 400, error?.message ?? 'IPMI 操作失败');
     message.error(error?.message ?? 'IPMI 操作失败');
+    return null;
   } finally {
     ipmiRunning.value = '';
   }
@@ -558,13 +615,17 @@ function openGpuSettings(record: OsConfigRecord, vendor = '') {
   if (vendor === 'ascend') {
     ascendSettingsRecord.value = record;
     const options = gpuProfileOptions(record, 'ascend');
-    ascendSettingsProfileId.value = currentProfile?.vendor === 'ascend' ? currentProfile.id : options[0]?.value || '';
+    ascendSettingsProfileId.value = currentProfile?.vendor === 'ascend' && options.some((option) => option.value === currentProfile.id)
+      ? currentProfile.id
+      : options[0]?.value || '';
     ascendSettingsOpen.value = true;
     return;
   }
   nvidiaSettingsRecord.value = record;
   const options = gpuProfileOptions(record, 'nvidia');
-  nvidiaSettingsProfileId.value = currentProfile?.vendor === 'nvidia' ? currentProfile.id : options[0]?.value || '';
+  nvidiaSettingsProfileId.value = currentProfile?.vendor === 'nvidia' && options.some((option) => option.value === currentProfile.id)
+    ? currentProfile.id
+    : options[0]?.value || '';
   nvidiaSettingsOpen.value = true;
 }
 
@@ -646,7 +707,8 @@ async function runGpuAction(record: OsConfigRecord, action: 'install' | 'uninsta
 }
 
 async function recollectRecord(record: OsConfigRecord) {
-  const password = sessionPasswords.get(record.id) ?? '';
+  const password = await ipmiPassword(record);
+  if (!password) return message.warning('请先在编辑页填写并保存主机登录密码');
   collectionProgressRecord.value = record;
   collectionProgressOpen.value = true;
   collectionStage.value = 0;
@@ -670,7 +732,7 @@ async function recollectRecord(record: OsConfigRecord) {
       port: record.port,
       username: record.username,
       password,
-      use_ipmi: Boolean(collectionConfig.ipmi_version || (collectionConfig.ibmc && collectionConfig.ibmc_supported)),
+      use_ipmi: record.ipmi_enabled === true,
       collection_config: selectedTemplate ? undefined : collectionConfig,
     });
     current.value = result.record;
@@ -772,7 +834,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Page description="添加主机后仅连接登录，点击采集数据后手动采集，并在查看数据窗口中展示结果。" title="操作系统配置">
+  <Page description="添加主机后自动识别系统版本和架构，点击采集数据获取完整配置；IPMI 在编辑主机或采集模板中开启。" title="操作系统配置">
     <template #extra>
       <Space>
         <Button @click="openTemplateConfig">系统模板配置</Button>
@@ -792,23 +854,23 @@ onMounted(async () => {
                 <svg v-else class="h-4 w-4 shrink-0 text-red-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m9 9 6 6m0-6-6 6" /></svg>
                 <span :class="record.connection_status === 'connected' ? 'text-green-600' : 'text-red-500'">{{ sshRunning === record.id ? '连接中' : record.connection_status === 'connected' ? '已连接' : '已断开' }}</span>
               </button>
-              <Tag :color="recordStatus(record) === 'collected' ? 'success' : recordStatus(record) === 'failed' ? 'error' : 'processing'">{{ recordStatus(record) === 'collected' ? '已采集' : recordStatus(record) === 'failed' ? '采集失败' : '待采集' }}</Tag>
+              <Tag :color="recordStatus(record) === 'collected' ? 'success' : recordStatus(record) === 'identified' ? 'blue' : recordStatus(record) === 'failed' ? 'error' : 'processing'">{{ recordStatusText(record) }}</Tag>
             </div>
           </template>
           <template v-else-if="column.dataIndex === 'system'">
             <div>{{ record.system.pretty_name || [record.system.os_name, record.system.version_id || record.system.version].filter(Boolean).join(' ') || '尚未采集' }}</div>
             <div v-if="record.system.kernel" class="text-xs text-gray-400">{{ record.system.kernel }}</div>
+            <div v-if="record.system.arch" class="font-mono text-xs text-gray-400">{{ record.system.arch }}</div>
           </template>
           <template v-else-if="column.dataIndex === 'gpu'">
             <div class="text-xs">
               <div class="flex flex-wrap items-start gap-2">
-                <div v-if="gpuProfileMismatch(record as OsConfigRecord)" class="py-1 text-xs text-red-500">压力测试参数不匹配</div>
                 <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.label" class="flex min-w-[220px] flex-1 flex-wrap items-center gap-1 px-1 py-1.5">
                   <svg v-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
                   <ToolAction v-else icon="install" :label="`安装${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:install`" @click="openGpuInstall(record as OsConfigRecord, component.key, component.vendor)" />
                   <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">{{ component.label }}</span>
                   <span class="shrink-0" :class="component.installed ? 'text-green-600' : 'text-orange-500'">{{ component.installed ? '已安装' : '未安装' }}</span>
-                  <span class="max-w-24 shrink-0 truncate font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
+                  <span v-if="!gpuProfileMismatch(record as OsConfigRecord)" class="max-w-24 shrink-0 truncate font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
                   <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key, component.vendor)" />
                   <ToolAction icon="detect" :label="`检测${component.label}`" icon-only :loading="gpuRunning === `${record.id}:detect`" @click="detectGpu(record as OsConfigRecord)" />
                   <ToolAction icon="config" :label="`选择${component.vendor === 'ascend' ? '昇腾驱动 / CANN' : 'NVIDIA 驱动 / CUDA'}版本`" icon-only @click="openGpuSettings(record as OsConfigRecord, component.vendor)" />
@@ -818,19 +880,37 @@ onMounted(async () => {
             </div>
           </template>
           <template v-else-if="column.dataIndex === 'ipmi'">
-            <template v-if="record.ipmi_enabled !== true"><Tag color="default">未开启</Tag></template>
-            <template v-else>
-            <Tag :color="record.ipmi_client ? (record.ipmi_client.installed ? 'success' : 'warning') : 'default'">{{ record.ipmi_client ? (record.ipmi_client.installed ? '客户端可用' : 'IPMI工具未安装') : '未检测' }}</Tag>
-            <div v-if="record.ipmi_client?.version" class="mt-1 max-w-44 truncate text-xs text-gray-400" :title="record.ipmi_client.version">{{ record.ipmi_client.version }}</div>
-            <div v-if="record.ipmi_client?.ibmc" class="mt-1 max-w-44 truncate text-xs" :class="record.ipmi_client.ibmc.present ? 'text-green-600' : 'text-gray-400'" :title="record.ipmi_client.ibmc.present ? `ibmc芯片可用 ${record.ipmi_client.ibmc.version}` : '主机无ibmc芯片'">
-              {{ record.ipmi_client.ibmc.present ? `ibmc芯片可用 ${record.ipmi_client.ibmc.version}` : '主机无ibmc芯片' }}
+            <div class="space-y-1 text-xs">
+              <template v-if="record.ipmi_enabled !== true">
+                <Tag color="default">IPMI 未开启</Tag>
+              </template>
+              <template v-else>
+                <div v-if="record.ipmi_client?.installed" class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
+                  <svg class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
+                  <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">ipmitool</span>
+                  <span class="shrink-0 text-green-600">已安装</span>
+                  <span class="max-w-24 shrink-0 truncate font-mono text-gray-400" :title="record.ipmi_client.version">{{ ipmiVersionText(record.ipmi_client.version) }}</span>
+                  <ToolAction icon="detect" label="检测 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
+                  <ToolAction icon="uninstall" label="卸载 IPMI 工具" icon-only danger :loading="ipmiRunning === `${record.id}:uninstall`" @click="runIpmiAction(record as OsConfigRecord, 'uninstall')" />
+                </div>
+                <div v-else class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
+                  <ToolAction icon="install" label="安装 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:install`" @click="runIpmiAction(record as OsConfigRecord, 'install')" />
+                  <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">ipmitool</span>
+                  <span class="shrink-0 text-orange-500">未安装</span>
+                  <ToolAction icon="detect" label="检测 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
+                </div>
+              <div v-if="record.ipmi_client" class="max-w-64 truncate text-xs" :class="record.ipmi_client.ibmc?.present ? 'text-green-600' : 'text-gray-400'">
+                {{ record.ipmi_client.ibmc?.present ? `iBMC 可用 ${record.ipmi_client.ibmc.version}` : '未检测到 iBMC芯片' }}
+              </div>
+              </template>
+              <template v-if="ipmiJobs[record.id]">
+                <div v-if="ipmiJobs[record.id].status === 'running'" class="mt-1 flex w-16 max-w-full items-center gap-2">
+                  <Progress class="min-w-0 flex-1" :percent="ipmiJobs[record.id].progress || 0" size="small" :show-info="false" />
+                  <span class="shrink-0 text-xs text-blue-600">{{ ipmiJobs[record.id].progress || 0 }}%</span>
+                </div>
+                <div v-else-if="ipmiJobs[record.id].status === 'failed'" class="text-xs text-red-500">{{ ipmiJobs[record.id].error }}</div>
+              </template>
             </div>
-            <div class="mt-1 flex flex-wrap gap-1">
-              <Button :loading="ipmiRunning === `${record.id}:check`" size="small" type="link" @click="runIpmiAction(record as OsConfigRecord, 'check')">检测</Button>
-              <Button v-if="!record.ipmi_client?.installed" :loading="ipmiRunning === `${record.id}:install`" size="small" type="link" @click="runIpmiAction(record as OsConfigRecord, 'install')">安装</Button>
-              <Button v-else :loading="ipmiRunning === `${record.id}:uninstall`" danger size="small" type="link" @click="runIpmiAction(record as OsConfigRecord, 'uninstall')">卸载</Button>
-            </div>
-            </template>
           </template>
           <template v-else-if="column.dataIndex === 'template'">
             <Tag v-if="record.json_path" color="success">已保存</Tag>
@@ -908,7 +988,7 @@ onMounted(async () => {
           <template #bodyCell="{ column, record }">
             <template v-if="column.dataIndex === 'name'"><Input v-model:value="record.name" placeholder="主机名称" /></template>
             <template v-else-if="column.dataIndex === 'host'"><Input v-model:value="record.host" placeholder="IP / 主机名" /></template>
-            <template v-else-if="column.dataIndex === 'port'"><InputNumber v-model:value="record.port" :min="1" :max="65535" class="!w-full" /></template>
+            <template v-else-if="column.dataIndex === 'port'"><InputNumber v-model:value="record.port" :min="1" :max="65535" class="!w-24" /></template>
             <template v-else-if="column.dataIndex === 'username'">
               <Popover :open="credentialPopoverKey === `${record.key}:username`" trigger="click" placement="bottomLeft" @update:open="credentialPopoverKey = $event ? `${record.key}:username` : ''">
                 <template #content><div class="w-72"><div class="mb-2 text-sm font-medium">选择账户密码</div><Select v-model:value="record.accountId" :options="accountOptions" class="mb-3 !w-full" @change="(value: any) => fillAccount(record as HostRow, String(value))" /><div class="flex gap-2"><Button size="small" type="primary" @click="fillCurrentAccount(record as HostRow)">当前填充</Button><Button size="small" @click="fillAllAccounts(record as HostRow)">所有填充</Button></div></div></template>
@@ -935,14 +1015,14 @@ onMounted(async () => {
         <div class="grid grid-cols-2 gap-3">
           <Form.Item label="主机名称"><Input v-model:value="editRecordForm.name" /></Form.Item>
           <Form.Item label="IP 地址"><Input v-model:value="editRecordForm.host" /></Form.Item>
-          <Form.Item label="端口"><InputNumber v-model:value="editRecordForm.port" :min="1" :max="65535" class="!w-full" /></Form.Item>
+          <Form.Item label="端口"><InputNumber v-model:value="editRecordForm.port" :min="1" :max="65535" class="!w-24" /></Form.Item>
           <Form.Item label="用户名"><Input v-model:value="editRecordForm.username" /></Form.Item>
         </div>
         <Form.Item label="登录密码"><Input.Password v-model:value="editRecordForm.password" placeholder="请输入登录密码" /></Form.Item>
         <Form.Item label="采集数据模板" extra="选择已保存的系统模板，采集时按该模板执行。">
           <Select v-model:value="editRecordForm.template_id" :options="templates.map((item) => ({ label: item.name, value: item.id }))" placeholder="请选择系统模板" />
         </Form.Item>
-        <Form.Item label="IPMI 功能" extra="关闭后主机列表显示“未开启”，采集时跳过 IPMI。">
+        <Form.Item label="IPMI 功能" extra="开启后采集时获取 IPMI/iBMC 硬件信息；主机列表显示安装状态。">
           <Switch v-model:checked="editRecordForm.ipmi_enabled" checked-children="开启" un-checked-children="关闭" />
         </Form.Item>
       </Form>
@@ -969,12 +1049,14 @@ onMounted(async () => {
       <Form layout="vertical">
         <Form.Item label="模板名称"><Input v-model:value="templateName" /></Form.Item>
         <Card v-if="editingTemplateId" size="small" title="采集项配置">
+          <Form.Item label="IPMI 采集" extra="开启后使用该模板的新主机默认启用 IPMI，采集时获取完整 IPMI/iBMC 信息。">
+            <Switch v-model:checked="templateFormConfig.ipmi_version" checked-children="开启" un-checked-children="关闭" />
+          </Form.Item>
           <div class="grid grid-cols-2 gap-3">
             <Form.Item v-for="field in visibleTemplateFields" :key="field.key" :label="field.label" :extra="field.description">
               <Switch v-model:checked="templateFormConfig[field.key]" :disabled="field.key === 'ibmc' && !templateFormConfig.ibmc_supported" />
             </Form.Item>
           </div>
-          <Form.Item label="目标系统支持 iBMC"><Switch v-model:checked="templateFormConfig.ibmc_supported" @change="(checked: boolean | string | number) => { if (!checked) templateFormConfig.ibmc = false; }" /></Form.Item>
         </Card>
       </Form>
     </Modal>
@@ -987,6 +1069,9 @@ onMounted(async () => {
               <Form layout="vertical">
                 <Form.Item label="模板名称">
                   <Input v-model:value="templateConfigName" @change="previewTemplate" />
+                </Form.Item>
+                <Form.Item label="IPMI 采集" extra="开启后使用该模板的新主机默认启用 IPMI。">
+                  <Switch :checked="templateConfig.ipmi_version" @change="(checked: boolean | string | number) => { templateConfig.ipmi_version = Boolean(checked); previewTemplate(); }" checked-children="开启" un-checked-children="关闭" />
                 </Form.Item>
               </Form>
               <div class="max-h-[42vh] overflow-y-auto">
@@ -1018,13 +1103,6 @@ onMounted(async () => {
                   </template>
                 </template>
               </Table>
-              </div>
-              <div class="mt-3 flex items-center justify-between rounded border border-dashed p-3">
-                <div>
-                  <div class="font-medium">目标系统支持 iBMC</div>
-                  <div class="text-xs text-gray-500">开启后才能勾选并采集 iBMC 信息</div>
-                </div>
-                <Switch :checked="templateConfig.ibmc_supported" @change="(checked: boolean | string | number) => { templateConfig.ibmc_supported = Boolean(checked); if (!checked) templateConfig.ibmc = false; previewTemplate(); }" />
               </div>
               <div class="mt-4 text-right">
                 <Button class="mr-2" @click="templateConfigTab = 'templates'">查看已保存模板</Button>

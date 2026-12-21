@@ -97,7 +97,7 @@ const logTarget = ref('');
 const bmcLogs = ref<{ id: string; timestamp: number; method: string; path: string; status: number; duration_ms: number; message: string }[]>([]);
 const addOpen = ref(false);
 const installOpen = ref(false);
-const actionKind = ref<'' | 'media' | 'raid' | 'firmware' | 'bios'>('');
+const actionKind = ref<'' | 'media' | 'raid' | 'firmware' | 'bios' | 'boot-order'>('');
 const actionTarget = ref<Row | null>(null);
 const batchAction = ref<string[]>([]);
 
@@ -111,6 +111,7 @@ const batchActionOptions = [
   ] },
   { value: 'config', label: 'IBMC配置', children: [
     { value: 'media', label: '挂载 / 卸载 ISO' },
+    { value: 'boot-order', label: '引导顺序' },
     { value: 'raid', label: '配置 RAID' },
     { value: 'bios', label: '设置 BIOS' },
     { value: 'firmware', label: '固件升级' },
@@ -334,7 +335,7 @@ async function handleBatchAction(path: unknown[]) {
   batchAction.value = [];
   if (!ensureSelected('批量操作')) return;
   if (['on', 'off', 'reset', 'cycle'].includes(action)) return doPower(action);
-  if (['media', 'raid', 'bios', 'firmware'].includes(action)) return openAction(action as 'media' | 'raid' | 'bios' | 'firmware');
+  if (['media', 'boot-order', 'raid', 'bios', 'firmware'].includes(action)) return openAction(action as 'media' | 'boot-order' | 'raid' | 'bios' | 'firmware');
   if (action === 'identify') return doIdentify();
   if (action === 'install') installOpen.value = true;
   if (action === 'export') return doExportReport();
@@ -513,7 +514,7 @@ async function openConsole(bmc: Row) {
   }
 }
 
-function openAction(kind: 'media' | 'raid' | 'firmware' | 'bios', row?: Row) {
+function openAction(kind: 'media' | 'boot-order' | 'raid' | 'firmware' | 'bios', row?: Row) {
   actionKind.value = kind;
   actionTarget.value = row ?? selected.value[0] ?? null;
 }
@@ -599,6 +600,7 @@ loadRecentInstalls();
                   <MenuItem key="identify" @click="doIdentifyRow(row)">识别机型</MenuItem>
                   <MenuDivider />
                   <MenuItem key="media" @click="openAction('media', row)">挂载 / 卸载 ISO</MenuItem>
+                  <MenuItem key="boot-order" @click="openAction('boot-order', row)">引导顺序</MenuItem>
                   <MenuItem key="raid" @click="openAction('raid', row)">配置 RAID</MenuItem>
                   <MenuItem key="firmware" @click="openAction('firmware', row)">固件升级</MenuItem>
                   <MenuItem key="bios" @click="openAction('bios', row)">设置 BIOS</MenuItem>

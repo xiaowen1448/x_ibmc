@@ -138,6 +138,14 @@ export async function manageOsIpmiApi(action: 'check' | 'install' | 'uninstall',
   return requestClient.post(`/os-config/ipmi/${action}`, data, { timeout: 900_000 });
 }
 
+export async function startOsIpmiJobApi(action: 'check' | 'install' | 'uninstall', data: { record_id: string; password: string }): Promise<{ ok: boolean; job_id: string }> {
+  return requestClient.post(`/os-config/ipmi/${action}/job`, data, { timeout: 30_000 });
+}
+
+export async function getOsIpmiJobApi(jobId: string): Promise<{ id: string; action: 'check' | 'install' | 'uninstall'; status: 'running' | 'done' | 'failed'; progress: number; logs: string[]; error: string; result?: { installed: boolean; binary: string; version: string; checked_at: number; ibmc?: { present: boolean; version: string } | null } }> {
+  return requestClient.get(`/os-config/ipmi/jobs/${encodeURIComponent(jobId)}`, { timeout: 15_000 });
+}
+
 export async function getOsConfigRecordApi(recordId: string): Promise<{ record: OsConfigRecord }> {
   return requestClient.get(`/os-config/records/${encodeURIComponent(recordId)}`);
 }

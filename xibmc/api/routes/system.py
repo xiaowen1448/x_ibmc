@@ -19,7 +19,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 
 from ... import config, credentials, discovery, media as media_svc, registry, storage, unattended, preos
-from ...catalog import OS_CATALOG, by_family, family_list, get_model, model_list
+from ...catalog import OS_CATALOG, by_family, delete_custom_model, family_list, get_model, model_list, save_custom_model
 
 router = APIRouter()
 
@@ -78,6 +78,21 @@ async def model_detail(key: str) -> dict[str, Any]:
     if not entry:
         raise HTTPException(status_code=404, detail="机型不存在")
     return entry
+
+
+@router.post("/models")
+async def create_model(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "model": save_custom_model(payload)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/models/{key}")
+async def delete_model(key: str) -> dict[str, Any]:
+    if not delete_custom_model(key):
+        raise HTTPException(status_code=404, detail="自定义机型不存在或不可删除")
+    return {"ok": True}
 
 
 @router.get("/os-catalog")

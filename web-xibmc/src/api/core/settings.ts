@@ -179,12 +179,28 @@ export async function listVendorsApi(): Promise<Record<string, any>> {
   return requestClient.get('/vendors');
 }
 
-export async function listModelsApi(): Promise<{ key: string; name: string }[]> {
+export interface ServerModelSummary {
+  key: string;
+  name: string;
+  vendor: string;
+  form_factor: string;
+  custom?: boolean;
+}
+
+export async function listModelsApi(): Promise<ServerModelSummary[]> {
   return requestClient.get('/models');
 }
 
 export async function getModelApi(key: string): Promise<Record<string, any>> {
   return requestClient.get(`/models/${encodeURIComponent(key)}`);
+}
+
+export async function saveModelApi(data: Record<string, any>): Promise<Record<string, any>> {
+  return requestClient.post('/models', data);
+}
+
+export async function deleteModelApi(key: string): Promise<{ ok: boolean }> {
+  return requestClient.delete(`/models/${encodeURIComponent(key)}`);
 }
 
 export async function listOsCatalogApi(): Promise<any> {

@@ -7,6 +7,7 @@ import ipaddress
 import json
 import re
 import socket
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -16,6 +17,8 @@ from . import config, crypto, ipmi_client, operation_logs, os_template, storage
 
 _RECORDS_KEY = "os.config.records"
 _TEMPLATES_KEY = "os.config.templates"
+_IPMI_JOBS: dict[str, dict[str, Any]] = {}
+_IPMI_JOBS_LOCK = threading.RLock()
 
 
 def _load(key: str) -> list[dict[str, Any]]:
@@ -98,6 +101,9 @@ def update_record(record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         transport = SshTransport(host, port, username, password, timeout=30)
         try:
             transport.connect()
+            if transport.os_family != "windows":
+                record["system"] = identify_system(transport)
+                record["status"] = "connected"
         finally:
             transport.close()
     record["name"] = name
@@ -112,12 +118,14 @@ def update_record(record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         record["template_id"] = template_id
         record["template_name"] = template.get("name") or ""
         record["collection_config"] = os_template.normalize_config(template.get("collection_config"))
+        record["ipmi_enabled"] = bool(record["collection_config"].get("ipmi_version"))
     if "collection_config" in payload:
         record["collection_config"] = os_template.normalize_config(payload.get("collection_config"))
     if "ipmi_enabled" in payload:
         record["ipmi_enabled"] = bool(payload.get("ipmi_enabled"))
     if connection_changed:
-        record["status"] = "connected"
+        if record.get("status") != "collected":
+            record["status"] = "connected"
         record["connection_status"] = "disconnected"
         record["connection_message"] = "连接信息已更改，请重新连接"
         record["system"] = {}
@@ -154,15 +162,16 @@ def connect_record(payload: dict[str, Any]) -> dict[str, Any]:
         transport.connect()
         if transport.os_family == "windows":
             raise ValueError("当前仅支持 Linux SSH 主机")
-        logs.append("连接登录成功，等待手动采集")
+        system = identify_system(transport)
+        logs.append(f"连接登录成功，系统识别：{system.get('pretty_name') or system.get('os_name') or '未知'} {system.get('os_version') or ''} {system.get('arch') or ''}".strip())
         default_template = get_default_template()
         record = {
             "id": uuid.uuid4().hex[:12],
             "name": str(payload.get("name") or host).strip() or host,
             "host": host, "port": port, "username": username,
-            "status": "connected", "system": {}, "ipmi": {"sections": {}},
+            "status": "connected", "system": system, "ipmi": {"sections": {}},
             "connection_status": "connected", "connection_message": "SSH 连接成功", "connection_checked_at": time.time(),
-            "ipmi_enabled": bool(payload.get("ipmi_enabled", False)),
+            "ipmi_enabled": bool(payload.get("ipmi_enabled", default_template["collection_config"].get("ipmi_version", False))),
             "password_enc": crypto.encrypt(str(payload.get("password") or "")),
             "template_id": default_template["id"], "template_name": default_template["name"],
             "collection_config": dict(default_template["collection_config"]),
@@ -206,6 +215,9 @@ def set_record_connection(record_id: str, action: str) -> dict[str, Any]:
         record["connection_status"] = "connected"
         record["connection_message"] = "SSH 连接成功"
         record["connection_checked_at"] = time.time()
+        record["system"] = identify_system(transport)
+        if record.get("status") != "collected":
+            record["status"] = "connected"
     except Exception as exc:
         record["connection_status"] = "disconnected"
         record["connection_message"] = str(exc)
@@ -385,6 +397,24 @@ def _run_hardware(transport: Any, command: str, timeout: int = 90) -> str:
     runner = getattr(transport, "run_privileged", None)
     result = runner(command, timeout=timeout) if callable(runner) else transport.run(command, timeout=timeout)
     return ((result.stdout or "") + (result.stderr or "")).strip()
+
+
+def identify_system(transport: Any) -> dict[str, Any]:
+    if not hasattr(transport, "run"):
+        return {}
+    os_release = _run(transport, "cat /etc/os-release 2>/dev/null || cat /etc/redhat-release 2>/dev/null || echo unknown")
+    values = dict(re.findall(r"^([A-Z_]+)=[\"']?([^\"'\n]+)", os_release, re.MULTILINE))
+    return {
+        "collected_at": time.time(),
+        "hostname": _run(transport, "hostname"),
+        "kernel": _run(transport, "uname -r"),
+        "arch": _run(transport, "uname -m"),
+        "os_name": values.get("NAME") or values.get("PRETTY_NAME") or "Linux",
+        "os_version": values.get("VERSION_ID") or values.get("VERSION") or "",
+        "pretty_name": values.get("PRETTY_NAME") or "",
+        "distro": (values.get("ID") or "linux").lower(),
+        "os_release": os_release,
+    }
 
 
 def collect_system(transport: Any, config: dict[str, bool] | None = None, username: str = "") -> dict[str, Any]:
@@ -613,9 +643,11 @@ def detect_ibmc(transport: Any, binary: str) -> dict[str, Any]:
     return {"present": present, "version": version}
 
 
-def manage_ipmitool(payload: dict[str, Any], action: str = "check") -> dict[str, Any]:
+def manage_ipmitool(payload: dict[str, Any], action: str = "check", log: Any = None, progress: Any = None) -> dict[str, Any]:
     from .logpull.transports import SshTransport
 
+    log = log or (lambda text: None)
+    progress = progress or (lambda value: None)
     record = _internal_record(str(payload.get("record_id") or "")) if payload.get("record_id") else None
     if payload.get("record_id") and not record:
         raise ValueError("系统配置记录不存在")
@@ -632,19 +664,28 @@ def manage_ipmitool(payload: dict[str, Any], action: str = "check") -> dict[str,
         transport.connect()
         if transport.os_family == "windows":
             raise ValueError("IPMI 客户端仅支持 Linux 主机")
+        progress(15)
+        log("SSH 连接成功，开始检测 IPMI 客户端")
         if action == "check":
             binary = _run(transport, "command -v ipmitool")
             installed = bool(binary)
             binary = binary.splitlines()[0] if binary else ""
             version = _run(transport, f"{binary} -V", timeout=20) if binary else ""
             ibmc = detect_ibmc(transport, binary)
+            progress(90)
+            log("IPMI 客户端检测完成")
         elif action == "install":
+            progress(25)
             binary = ensure_ipmitool(transport)
+            progress(80)
+            log("ipmitool 安装完成，读取版本与 iBMC 信息")
             version = _run(transport, f"{binary} -V", timeout=20)
             installed = True
             ibmc = detect_ibmc(transport, binary)
             operation_logs.record("IPMI_INSTALL", f"os-config:{host}", 200, 0, f"ipmitool 已就绪：{binary}")
         elif action == "uninstall":
+            progress(25)
+            log("开始卸载 ipmitool")
             result = transport.run_privileged(
                 "if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get remove -y ipmitool; "
                 "elif command -v dnf >/dev/null; then dnf remove -y ipmitool; "
@@ -657,6 +698,8 @@ def manage_ipmitool(payload: dict[str, Any], action: str = "check") -> dict[str,
             binary, version, installed = "", "", False
             ibmc = None
             operation_logs.record("IPMI_UNINSTALL", f"os-config:{host}", 200, 0, "ipmitool 已卸载")
+            progress(90)
+            log("ipmitool 卸载完成")
         else:
             raise ValueError("不支持的 IPMI 操作")
         client = {"installed": installed, "binary": binary, "version": version, "checked_at": time.time(), "ibmc": ibmc}
@@ -668,6 +711,56 @@ def manage_ipmitool(payload: dict[str, Any], action: str = "check") -> dict[str,
         return {"ok": True, **client}
     finally:
         transport.close()
+
+
+def start_ipmi_job(payload: dict[str, Any], action: str) -> dict[str, Any]:
+    if action not in {"check", "install", "uninstall"}:
+        raise ValueError("不支持的 IPMI 操作")
+    job_id = uuid.uuid4().hex[:12]
+    job = {
+        "id": job_id,
+        "action": action,
+        "status": "running",
+        "progress": 0,
+        "logs": [],
+        "error": "",
+        "result": None,
+        "created_at": time.time(),
+        "updated_at": time.time(),
+    }
+    with _IPMI_JOBS_LOCK:
+        _IPMI_JOBS[job_id] = job
+
+    def update(message: str = "", percent: int | None = None) -> None:
+        with _IPMI_JOBS_LOCK:
+            current = _IPMI_JOBS[job_id]
+            if message:
+                current["logs"].append(message)
+            if percent is not None:
+                current["progress"] = max(int(current.get("progress") or 0), min(100, int(percent)))
+            current["updated_at"] = time.time()
+
+    def worker() -> None:
+        try:
+            result = manage_ipmitool(payload, action, log=update, progress=lambda value: update(percent=value))
+            with _IPMI_JOBS_LOCK:
+                current = _IPMI_JOBS[job_id]
+                current.update({"status": "done", "progress": 100, "result": result, "updated_at": time.time()})
+        except Exception as exc:
+            with _IPMI_JOBS_LOCK:
+                current = _IPMI_JOBS[job_id]
+                current.update({"status": "failed", "error": str(exc), "updated_at": time.time()})
+
+    threading.Thread(target=worker, daemon=True, name=f"ipmi-{job_id}").start()
+    return {"ok": True, "job_id": job_id}
+
+
+def get_ipmi_job(job_id: str) -> dict[str, Any]:
+    with _IPMI_JOBS_LOCK:
+        job = _IPMI_JOBS.get(job_id)
+        if not job:
+            raise ValueError("IPMI 任务不存在")
+        return json.loads(json.dumps(job, ensure_ascii=False))
 
 
 def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
@@ -699,11 +792,10 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
         system = collect_system(transport, collection_config, username)
         logs.append(f"系统识别：{system.get('pretty_name') or system.get('os_name') or '未采集'}")
         ipmi: dict[str, Any] = {}
-        collect_ibmc = collection_config["ibmc"] and collection_config["ibmc_supported"]
-        if payload.get("use_ipmi", True) and (collection_config["ipmi_version"] or collect_ibmc):
+        use_ipmi = bool(payload.get("use_ipmi", (existing or {}).get("ipmi_enabled", False)))
+        if use_ipmi:
             try:
-                ipmi_sections = [key for key in IPMI_SECTION_KEYS if collection_config.get(f"ipmi_{key}")]
-                ipmi = collect_ipmi(transport, logs.append, full=collect_ibmc, sections=ipmi_sections)
+                ipmi = collect_ipmi(transport, logs.append, full=True, sections=list(IPMI_SECTION_KEYS))
             except Exception as exc:
                 logs.append(f"IPMI 采集失败：{exc}")
                 ipmi = {"error": str(exc), "sections": {}}
@@ -892,8 +984,13 @@ def compatible_gpu_profiles(record: dict[str, Any], models: list[str] | None = N
     candidates = _matching_gpu_profiles(models) if models else []
     known_ids = {item.get("id") for item in candidates}
     candidates.extend(item for item in gpu_profiles.list_profiles() + domestic_gpu_profiles.list_profiles() if item.get("id") not in known_ids)
+    system_id = _host_system_id(record)
+    model_text = " ".join(models or []).upper()
+    vendor = "ascend" if re.search(r"ASCEND|ATLAS|310P|310B|910B|NPU", model_text) else "nvidia" if re.search(r"NVIDIA|TESLA|GEFORCE|RTX|H100|H200|L20|L40", model_text) else ""
     return [
         profile for profile in candidates
+        if (not vendor or (profile.get("vendor") or ("ascend" if str(profile.get("id", "")).startswith(("ascend-", "atlas-", "domestic-")) else "nvidia")) == vendor)
+        and (not system_id or not profile.get("systems") or system_id in profile.get("systems") or "generic" in profile.get("systems"))
         if not arch or not profile.get("arch") or (
             "aarch64" if "arm" in str(profile.get("arch")).lower() or "aarch" in str(profile.get("arch")).lower()
             else "x86_64" if "x86" in str(profile.get("arch")).lower() or "amd" in str(profile.get("arch")).lower()
@@ -1020,7 +1117,8 @@ def install_gpu(record_id: str, profile_id: str = "", components: list[str] | No
     if not any(item.get("id") == profile_id for item in compatible_gpu_profiles(record, gpu_info.get("models"))):
         raise ValueError("压力测试参数不匹配：驱动 / CUDA 配置与主机系统类型或架构不兼容")
     components = components or ["driver", "cuda"]
-    allowed_components = ("driver", "cuda") if profile.get("vendor") == "nvidia" else ("firmware", "driver", "cann")
+    profile_vendor = profile.get("vendor") or ("ascend" if profile.get("cann_version") else "nvidia")
+    allowed_components = ("driver", "cuda") if profile_vendor == "nvidia" else ("firmware", "driver", "cann")
     if any(component not in allowed_components for component in components):
         raise ValueError("GPU 安装组件不正确")
     gpu_info.update({
@@ -1036,7 +1134,7 @@ def install_gpu(record_id: str, profile_id: str = "", components: list[str] | No
     })
     record["gpu_info"] = gpu_info
     host = _ensure_gpu_host(record)
-    job_id = gpu_profiles.manager.start_auto(host["id"], components, profile_id=profile_id) if profile.get("vendor") == "nvidia" else gpu_profiles.manager.start_ascend(host["id"], profile_id, components)
+    job_id = gpu_profiles.manager.start_auto(host["id"], components, profile_id=profile_id) if profile_vendor == "nvidia" else gpu_profiles.manager.start_ascend(host["id"], profile_id, components)
     gpu_info["last_job_id"] = job_id
     _save_gpu_info(record_id, gpu_info)
     operation_logs.record("GPU_INSTALL", f"os-config:{record_id}", 200, 0, f"开始安装 {gpu_info.get('profile_name') or profile_id}")

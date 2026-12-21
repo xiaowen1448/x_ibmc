@@ -256,11 +256,14 @@ def test_connect_only_logs_in_then_collect_updates_same_record(tmp_path, monkeyp
             pass
 
     monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
+    os_config.save_default_template({"name": "默认模板", "collection_config": {"ipmi_version": False}})
     connected = os_config.connect_record({"name": "node", "host": "192.0.2.30", "username": "root", "password": "pw"})
     assert connected["status"] == "connected"
     assert connected["ipmi_enabled"] is False
-    assert connected["system"] == {}
-    assert commands == []
+    assert connected["system"]["pretty_name"] == "Ubuntu 22.04 LTS"
+    assert connected["system"]["distro"] == "ubuntu"
+    assert any("os-release" in command for command in commands)
+    assert any("uname -m" in command for command in commands)
     default = os_config.get_default_template()
     assert connected["template_id"] == "default"
     assert connected["template_name"] == default["name"]
@@ -509,7 +512,7 @@ def test_ipmi_version_template_option_triggers_hardware_collection(tmp_path, mon
     os_config._save(os_config._RECORDS_KEY, [{
         "id": "ipmi-record", "name": "node", "host": "192.0.2.61", "port": 22,
         "username": "root", "password_enc": crypto.encrypt("secret"), "status": "connected",
-        "ipmi_enabled": False, "template_id": "default", "system": {}, "ipmi": {"sections": {}},
+        "ipmi_enabled": True, "template_id": "default", "system": {}, "ipmi": {"sections": {}},
     }])
     calls = []
 
@@ -528,7 +531,6 @@ def test_ipmi_version_template_option_triggers_hardware_collection(tmp_path, mon
     monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
     monkeypatch.setattr(os_config, "collect_system", lambda transport, config, username: {"pretty_name": "openEuler"})
     monkeypatch.setattr(os_config, "collect_ipmi", lambda transport, log=None, full=True, sections=None: calls.append((full, sections)) or {"sections": {"fru": {"ok": True, "output": "ok"}}})
-    os_config.save_default_template({"name": "默认模板", "collection_config": {"ipmi_version": True, "ipmi_fru": True, "ipmi_lan": False, "ipmi_chassis": False, "ipmi_sensors": False, "ipmi_sel": False, "ipmi_cpu": False, "ipmi_pci": False, "ipmi_mc": False, "ipmi_channels": False, "ipmi_memory": False, "ipmi_disk": False, "ipmi_raid": False, "ipmi_network": False, "ipmi_gpu": False, "ipmi_sdr": False, "ipmi_power": False, "ipmi_firmware": False}})
     record = os_config.collect_record({"record_id": "ipmi-record"})
-    assert calls == [(False, ["fru"])]
+    assert calls == [(True, list(os_config.IPMI_SECTION_KEYS))]
     assert set(record["ipmi"]["sections"]) == {"fru"}

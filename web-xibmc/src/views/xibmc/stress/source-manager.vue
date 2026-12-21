@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
 import { Button, Card, Form, Input, Modal, Popconfirm, Select, Table, Tag, message } from 'ant-design-vue';
 
-import { deleteStressSourceApi, importStressSourceApi, pauseStressSourceDownloadApi, resumeStressSourceDownloadApi, updateStressSourceTypesApi, uploadStressSourceApi, validateStressSourceUrlApi, type StressSource } from '#/api';
+import { deleteStressSourceApi, detectDismClientApi, detectIpmiClientApi, getDismClientApi, getIpmiClientApi, importDismSourceApi, importIpmiSourceApi, importStressSourceApi, pauseStressSourceDownloadApi, resumeStressSourceDownloadApi, updateStressSourceTypesApi, uploadStressSourceApi, validateStressSourceUrlApi, type StressSource } from '#/api';
 import ToolAction from '../shared/ToolAction.vue';
+import ToolSourceConfig from '../config/tool-source-config.vue';
 
 defineOptions({ name: 'XibmcStressSourceManager' });
 const emit = defineEmits<{ refresh: [] }>();
@@ -17,6 +18,10 @@ const editingSource = ref<StressSource | null>(null);
 const validatingUrl = ref(false);
 const urlFilename = ref('');
 const urlError = ref('');
+const builtinModalOpen = ref(false);
+const builtinTool = ref<'ipmi' | 'dism'>('ipmi');
+const builtinStatus = ref<{ ipmi: any; dism: any }>({ ipmi: null, dism: null });
+const builtinBusy = ref('');
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
 let urlValidateTimer: ReturnType<typeof setTimeout> | undefined;
 watch(
@@ -73,6 +78,73 @@ const columns = [
   { title: '预编译文件', dataIndex: 'precompiled', key: 'precompiled', width: 300 },
   { title: '操作', dataIndex: 'action', key: 'action', width: 130 },
 ];
+
+const builtinRows = computed(() => {
+  const ipmi = builtinStatus.value.ipmi;
+  const dism = builtinStatus.value.dism;
+  return [
+    {
+      id: 'builtin-ipmi-client',
+      builtin: 'ipmi',
+      name: '通用 IPMI 客户端（ipmitool）',
+      artifact_type: 'system',
+      type: 'git',
+      location: ipmi?.settings?.source_url || 'https://github.com/ipmitool/ipmitool',
+      kinds: ['system'],
+      dependency_status: [{ name: '本地客户端', configured: ipmi?.status?.available ?? null, detail: ipmi?.status?.error || ipmi?.status?.version || '' }],
+      file_count: ipmi?.status?.source_imported ? 1 : 0,
+      size_bytes: 0,
+      precompiled: [],
+      status: 'success',
+    },
+    {
+      id: 'builtin-dism-client',
+      builtin: 'dism',
+      name: 'DISM 工具（Dism-Multi-language）',
+      artifact_type: 'system',
+      type: 'git',
+      location: dism?.settings?.source_url || 'https://github.com/Chuyu-Team/Dism-Multi-language',
+      kinds: ['system'],
+      dependency_status: [{ name: '本地程序', configured: dism?.status?.available ?? null, detail: dism?.status?.error || dism?.status?.version || '' }],
+      file_count: dism?.status?.source_imported ? 1 : 0,
+      size_bytes: 0,
+      precompiled: [],
+      status: 'success',
+    },
+  ];
+});
+const tableRows = computed(() => [...builtinRows.value, ...props.sources]);
+
+async function loadBuiltinTools() {
+  const [ipmi, dism] = await Promise.all([getIpmiClientApi().catch(() => null), getDismClientApi().catch(() => null)]);
+  builtinStatus.value = { ipmi, dism };
+}
+
+async function detectBuiltin(tool: 'ipmi' | 'dism') {
+  builtinBusy.value = `${tool}:detect`;
+  try {
+    if (tool === 'ipmi') await detectIpmiClientApi();
+    else await detectDismClientApi();
+    await loadBuiltinTools();
+    message.success('工具检测完成');
+  } finally {
+    builtinBusy.value = '';
+  }
+}
+
+async function importBuiltin(tool: 'ipmi' | 'dism') {
+  builtinBusy.value = `${tool}:import`;
+  try {
+    if (tool === 'ipmi') await importIpmiSourceApi();
+    else await importDismSourceApi();
+    await loadBuiltinTools();
+    message.success('工具源码已导入');
+  } finally {
+    builtinBusy.value = '';
+  }
+}
+
+onMounted(loadBuiltinTools);
 
 function formatSize(value = 0) {
   if (!value) return '0 B';
@@ -181,7 +253,7 @@ async function saveTypes() {
   savingTypes.value = true;
   try {
     await updateStressSourceTypesApi(editingSource.value.id, editKinds.value);
-    message.success('测试工具类型已更新');
+    message.success('工具类型已更新');
     editOpen.value = false;
     emit('refresh');
   } finally {
@@ -219,7 +291,7 @@ async function importSource() {
       const relativePaths = form.value.type === 'folder' ? uploaded.map((file) => (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name) : [];
       await uploadStressSourceApi(form.value, uploaded, relativePaths);
     }
-    message.success('测试工具导入成功');
+    message.success('工具导入成功');
     modalOpen.value = false;
     emit('refresh');
   } catch (error: any) {
@@ -231,20 +303,27 @@ async function importSource() {
 
 async function remove(source: StressSource) {
   await deleteStressSourceApi(source.id);
-  message.success('测试工具已删除');
+    message.success('工具已删除');
   emit('refresh');
 }
 </script>
 
 <template>
-  <Card size="small" title="测试工具管理">
-    <template #extra><Button type="primary" @click="openNew">新建测试工具</Button></template>
-    <Table :columns="columns" :data-source="props.sources" :pagination="{ pageSize: 10 }" row-key="id" size="small">
+  <Card size="small" title="工具配置管理">
+    <template #extra><Button type="primary" @click="openNew">新建工具</Button></template>
+    <Table :columns="columns" :data-source="tableRows" :pagination="{ pageSize: 10 }" row-key="id" size="small">
       <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'artifact_type'">
+        <template v-if="column.dataIndex === 'name'">
+          <span class="font-medium text-gray-900 dark:text-gray-100">{{ record.name }}</span>
+        </template>
+        <template v-else-if="column.dataIndex === 'artifact_type'">
+          <Tag v-if="record.builtin" color="geekblue">系统工具</Tag>
+          <template v-else>
           <Tag :color="record.available === false ? 'default' : record.artifact_type === 'binary' ? 'purple' : record.artifact_type === 'archive' || record.type === 'archive' ? 'blue' : 'green'">{{ record.available === false ? '不可用' : artifactLabel(record as StressSource) }}</Tag>
           <div v-for="architecture in record.architectures || []" :key="architecture" class="mt-1 text-xs text-gray-500">{{ architecture }}</div>
+          </template>
         </template>
+        <template v-else-if="column.dataIndex === 'file_count'">{{ record.builtin ? (record.file_count ? '已导入' : 0) : record.file_count }}</template>
         <template v-else-if="column.dataIndex === 'size_bytes'">{{ formatSize(record.size_bytes) }}</template>
         <template v-else-if="column.dataIndex === 'precompiled'">
           <div v-if="!record.precompiled?.length" class="text-xs text-gray-400">暂无预编译文件</div>
@@ -254,6 +333,7 @@ async function remove(source: StressSource) {
           </div>
         </template>
         <template v-else-if="column.dataIndex === 'location'">
+          <a v-if="record.builtin" :href="record.location" target="_blank" rel="noreferrer" class="block truncate text-xs text-blue-600" :title="record.location">{{ record.location }}</a>
           <div v-if="record.type === 'url'" class="space-y-1 text-xs">
             <a :href="record.location" target="_blank" rel="noreferrer" class="block truncate text-blue-600" :title="record.location">{{ record.location }}</a>
             <div class="truncate font-mono text-gray-500" :title="record.filename">{{ record.filename }}</div>
@@ -262,24 +342,40 @@ async function remove(source: StressSource) {
           <span v-else class="block truncate text-xs" :title="sourceLabel(record as StressSource)">{{ sourceLabel(record as StressSource) }}</span>
         </template>
         <template v-else-if="column.dataIndex === 'kinds'">
-          <Tag v-for="kind in displayKinds(record.kinds)" :key="kind" color="blue">{{ kind }}</Tag>
+          <Tag v-if="record.builtin" color="blue">系统工具</Tag>
+          <template v-else><Tag v-for="kind in displayKinds(record.kinds)" :key="kind" color="blue">{{ kind }}</Tag></template>
         </template>
         <template v-else-if="column.dataIndex === 'dependency_status'">
-          <template v-if="record.dependency_status?.length">
+          <template v-if="record.builtin">
+            <Tag :color="record.dependency_status?.[0]?.configured === true ? 'success' : record.dependency_status?.[0]?.configured === false ? 'error' : 'default'">{{ record.dependency_status?.[0]?.configured === true ? '已安装' : record.dependency_status?.[0]?.configured === false ? '未安装' : '待检测' }}</Tag>
+            <div v-if="record.dependency_status?.[0]?.detail" class="mt-1 max-w-64 truncate font-mono text-xs text-gray-400" :title="record.dependency_status[0].detail">{{ record.dependency_status[0].detail }}</div>
+          </template>
+          <template v-else-if="record.dependency_status?.length">
             <Tag v-for="dependency in record.dependency_status" :key="dependency.name" :color="dependency.configured === false ? 'error' : dependency.configured === true ? 'success' : 'default'" :title="dependency.detail">{{ dependency.name }} · {{ dependency.configured === false ? '缺失' : dependency.configured === true ? '已配置' : '待检测' }}</Tag>
             <div v-if="record.dependency_status.some((dependency: { configured: boolean | null }) => dependency.configured === false)" class="mt-1 text-xs text-red-500">依赖缺失</div>
           </template>
           <Tag v-else color="error">依赖缺失（未配置依赖）</Tag>
         </template>
         <template v-else-if="column.dataIndex === 'action'">
+          <template v-if="record.builtin">
+            <Button size="small" type="link" @click="builtinTool = record.builtin; builtinModalOpen = true">配置</Button>
+            <Button size="small" type="link" :loading="builtinBusy === `${record.builtin}:detect`" @click="detectBuiltin(record.builtin)">检测</Button>
+            <Button size="small" type="link" :loading="builtinBusy === `${record.builtin}:import`" @click="importBuiltin(record.builtin)">导入源码</Button>
+          </template>
           <ToolAction v-if="record.type === 'url' && ['downloading', 'pausing', 'paused', 'error', 'pending'].includes(record.status || '')" :icon="record.status === 'downloading' || record.status === 'pausing' ? 'stop' : 'refresh'" :label="record.status === 'downloading' || record.status === 'pausing' ? '暂停下载' : record.status === 'error' ? '重试下载' : '继续下载'" icon-only @click="toggleSourceDownload(record as StressSource)" />
-          <Button size="small" type="link" @click="openEdit(record as StressSource)">编辑</Button>
-          <Popconfirm title="确认删除该测试工具？" @confirm="remove(record as StressSource)"><Button danger size="small" type="link">删除</Button></Popconfirm>
+          <template v-if="!record.builtin">
+            <Button size="small" type="link" @click="openEdit(record as StressSource)">编辑</Button>
+            <Popconfirm title="确认删除该工具？" @confirm="remove(record as StressSource)"><Button danger size="small" type="link">删除</Button></Popconfirm>
+          </template>
         </template>
       </template>
     </Table>
 
-    <Modal v-model:open="modalOpen" title="新建测试工具" :confirm-loading="importing" width="760px" @ok="importSource">
+    <Modal v-model:open="builtinModalOpen" :title="builtinTool === 'ipmi' ? '通用 IPMI 客户端配置' : 'DISM 工具配置'" width="900px" :footer="null">
+      <ToolSourceConfig :tool="builtinTool" @saved="loadBuiltinTools" />
+    </Modal>
+
+    <Modal v-model:open="modalOpen" title="新建工具" :confirm-loading="importing" width="760px" @ok="importSource">
       <Form layout="vertical">
         <Form.Item label="工具名称"><Input v-model:value="form.name" placeholder="stress-ng / gpu-burn / 自定义工具" @change="form.kinds = inferKinds(form.name)" /></Form.Item>
         <Form.Item label="导入方式">
@@ -310,7 +406,7 @@ async function remove(source: StressSource) {
       </Form>
     </Modal>
 
-    <Modal v-model:open="editOpen" title="编辑测试工具类型" :confirm-loading="savingTypes" width="640px" @ok="saveTypes">
+    <Modal v-model:open="editOpen" title="编辑工具类型" :confirm-loading="savingTypes" width="640px" @ok="saveTypes">
       <Form layout="vertical">
         <Form.Item label="工具名称"><Input :value="editingSource?.name" disabled /></Form.Item>
         <Form.Item label="来源"><Input :value="editingSource ? sourceLabel(editingSource) : ''" disabled /></Form.Item>

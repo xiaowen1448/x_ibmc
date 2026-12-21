@@ -76,9 +76,10 @@ def list_profiles() -> list[dict[str, Any]]:
             if item["id"] in deleted:
                 continue
             merged = {**item, **overrides.get(item["id"], {})}
+            merged["vendor"] = "ascend"
             merged.update({"driver_url": merged.get("driver_url", DOWNLOAD_URL), "cann_url": merged.get("cann_url", DOWNLOAD_URL), "compatibility_url": COMPATIBILITY_URL, "verified": False})
             profiles.append(merged)
-        profiles.extend(_load())
+        profiles.extend({**item, "vendor": "ascend"} for item in _load())
         return profiles
 
 

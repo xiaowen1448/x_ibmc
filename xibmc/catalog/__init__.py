@@ -4,10 +4,12 @@
 """
 
 from .os_images import OS_CATALOG, by_family, family_list, get_os
-from .server_models import SERVER_MODELS, get_model, match_model, model_list
+from .server_models import SERVER_MODELS, delete_custom_model, get_model, match_model, model_list, save_custom_model
 
 __all__ = [
     "SERVER_MODELS",
+    "delete_custom_model",
+    "save_custom_model",
     "match_model",
     "get_model",
     "model_list",
