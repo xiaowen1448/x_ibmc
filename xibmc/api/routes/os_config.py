@@ -62,6 +62,27 @@ def collect(payload: CollectIn) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/collect/job")
+def start_collect(payload: CollectIn) -> dict[str, Any]:
+    try:
+        return os_config.start_collect_job(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/collect/jobs")
+def list_collect_jobs(limit: int = 100) -> dict[str, Any]:
+    return {"jobs": os_config.list_collect_jobs(limit)}
+
+
+@router.get("/collect/jobs/{job_id}")
+def get_collect_job(job_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job": os_config.get_collect_job(job_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.post("/connect")
 def connect(payload: CollectIn) -> dict[str, Any]:
     try:

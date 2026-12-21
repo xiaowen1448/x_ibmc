@@ -11,10 +11,12 @@ import {
   deleteGpuJobApi,
   exportStressRuntimeResultApi,
   getGpuJobApi,
+  getOsCollectJobApi,
   getStressRuntimeRunApi,
   getStressInstallJobApi,
   getTaskApi,
   listGpuJobsApi,
+  listOsCollectJobsApi,
   listOperationLogsApi,
   listStressHostsApi,
   listStressInstallJobsApi,
@@ -22,6 +24,7 @@ import {
   listTasksApi,
   stopStressRuntimeRunApi,
   type GpuJob,
+  type OsCollectJob,
   type OperationLog,
   type StressHost,
   type StressInstallJob,
@@ -34,7 +37,7 @@ defineOptions({ name: 'XibmcExecutionLogs' });
 
 interface ExecutionRow {
   id: string;
-  kind: 'gpu' | 'install' | 'run';
+  kind: 'gpu' | 'install' | 'run' | 'collect';
   name: string;
   target: string;
   status: string;
@@ -67,13 +70,14 @@ const hosts = ref<StressHost[]>([]);
 const runs = ref<StressRuntimeRun[]>([]);
 const installJobs = ref<StressInstallJob[]>([]);
 const gpuJobs = ref<GpuJob[]>([]);
+const collectJobs = ref<OsCollectJob[]>([]);
 const platformTasks = ref<TaskItem[]>([]);
 const operationLogs = ref<OperationLog[]>([]);
 const detailOpen = ref(false);
 const detailLoading = ref(false);
 const detailTitle = ref('');
 const detailData = ref<any>(null);
-const detailKind = ref<'gpu' | 'install' | 'platform' | 'run' | ''>('');
+const detailKind = ref<'gpu' | 'install' | 'platform' | 'run' | 'collect' | ''>('');
 const detailId = ref('');
 
 const statusMeta: Record<string, { label: string; color: string }> = {
@@ -142,7 +146,19 @@ const executionRows = computed<ExecutionRow[]>(() => {
     error: job.error,
     progress: job.progress,
   }));
-  return [...runRows, ...installRows, ...gpuRows].sort((left, right) => right.startedAt - left.startedAt);
+  const collectRows: ExecutionRow[] = collectJobs.value.map((job) => ({
+    id: job.id,
+    kind: 'collect',
+    name: `${job.name || job.host} · 数据采集`,
+    target: job.host,
+    status: job.status,
+    startedAt: job.created_at,
+    finishedAt: job.finished_at || job.updated_at,
+    logs: job.logs,
+    error: job.error,
+    progress: job.progress,
+  }));
+  return [...runRows, ...installRows, ...gpuRows, ...collectRows].sort((left, right) => right.startedAt - left.startedAt);
 });
 
 const executionColumns = [
@@ -212,11 +228,12 @@ const failedStepMessage = computed(() => {
 async function load() {
   loading.value = true;
   try {
-    const [hostResult, runResult, installResult, gpuResult, taskResult, logResult] = await Promise.all([
+    const [hostResult, runResult, installResult, gpuResult, collectResult, taskResult, logResult] = await Promise.all([
       listStressHostsApi(),
       listStressRuntimeRunsApi(100),
       listStressInstallJobsApi(),
       listGpuJobsApi(),
+      listOsCollectJobsApi(),
       listTasksApi({ limit: 100 }),
       listOperationLogsApi(500),
     ]);
@@ -224,6 +241,7 @@ async function load() {
     runs.value = runResult.runs ?? [];
     installJobs.value = installResult.jobs ?? [];
     gpuJobs.value = gpuResult.jobs ?? [];
+    collectJobs.value = collectResult.jobs ?? [];
     platformTasks.value = taskResult ?? [];
     operationLogs.value = logResult.logs ?? [];
   } finally {
@@ -242,16 +260,18 @@ async function refreshActiveTab() {
     operationLogs.value = result.logs ?? [];
     return;
   }
-  const [hostResult, runResult, installResult, gpuResult] = await Promise.all([
+  const [hostResult, runResult, installResult, gpuResult, collectResult] = await Promise.all([
     listStressHostsApi(),
     listStressRuntimeRunsApi(100),
     listStressInstallJobsApi(),
     listGpuJobsApi(),
+    listOsCollectJobsApi(),
   ]);
   hosts.value = hostResult.hosts ?? [];
   runs.value = runResult.runs ?? [];
   installJobs.value = installResult.jobs ?? [];
   gpuJobs.value = gpuResult.jobs ?? [];
+  collectJobs.value = collectResult.jobs ?? [];
 }
 
 async function showExecution(row: ExecutionRow) {
@@ -271,6 +291,9 @@ async function showExecution(row: ExecutionRow) {
     } else if (row.kind === 'install') {
       const job = await getStressInstallJobApi(row.id);
       detailData.value = { ...row, ...job };
+    } else if (row.kind === 'collect') {
+      const response = await getOsCollectJobApi(row.id);
+      detailData.value = { ...row, ...response.job };
     }
   } finally {
     detailLoading.value = false;
@@ -304,6 +327,9 @@ async function refreshDetail() {
       detailData.value = { ...detailData.value, ...job };
     } else if (detailKind.value === 'platform') {
       detailData.value = await getTaskApi(detailId.value);
+    } else if (detailKind.value === 'collect') {
+      const response = await getOsCollectJobApi(detailId.value);
+      detailData.value = { ...detailData.value, ...response.job };
     }
   } catch {
     /* 轮询失败保留上次内容 */
@@ -337,7 +363,7 @@ load();
     </template>
 
     <Tabs v-model:active-key="activeTab">
-      <Tabs.TabPane key="stress" tab="压力测试任务">
+      <Tabs.TabPane key="stress" tab="执行任务">
         <Card size="small" :title="`执行任务（${executionRows.length}）`">
           <Table :columns="executionColumns" :data-source="executionRows" :loading="loading" row-key="id" size="small" :pagination="{ pageSize: 20 }">
             <template #bodyCell="{ column, record }">

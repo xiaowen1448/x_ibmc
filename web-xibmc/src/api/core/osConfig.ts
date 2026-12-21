@@ -58,6 +58,21 @@ export interface OsConfigRecord {
   saved_at?: number;
 }
 
+export interface OsCollectJob {
+  id: string;
+  record_id: string;
+  name: string;
+  host: string;
+  status: 'running' | 'done' | 'failed';
+  progress: number;
+  logs: string[];
+  error: string;
+  result?: OsConfigRecord | null;
+  created_at: number;
+  updated_at: number;
+  finished_at: number;
+}
+
 export interface OsConfigTemplate {
   id: string;
   name: string;
@@ -125,6 +140,18 @@ export async function scanOsConfigHostsApi(data: { targets: { mode: 'cidr' | 'ra
 
 export async function collectOsConfigApi(data: { name: string; host: string; port: number; username: string; password: string; use_ipmi: boolean; collection_config?: Partial<OsTemplateConfig>; record_id?: string }): Promise<{ record: OsConfigRecord }> {
   return requestClient.post('/os-config/collect', data, { timeout: 900_000 });
+}
+
+export async function startOsCollectJobApi(data: { name: string; host: string; port: number; username: string; password: string; use_ipmi: boolean; collection_config?: Partial<OsTemplateConfig>; record_id?: string }): Promise<{ ok: boolean; job_id: string }> {
+  return requestClient.post('/os-config/collect/job', data, { timeout: 30_000 });
+}
+
+export async function listOsCollectJobsApi(limit = 100): Promise<{ jobs: OsCollectJob[] }> {
+  return requestClient.get('/os-config/collect/jobs', { params: { limit } });
+}
+
+export async function getOsCollectJobApi(jobId: string): Promise<{ ok: boolean; job: OsCollectJob }> {
+  return requestClient.get(`/os-config/collect/jobs/${encodeURIComponent(jobId)}`, { timeout: 15_000 });
 }
 
 export async function connectOsConfigHostApi(data: { name: string; host: string; port: number; username: string; password: string }): Promise<{ record: OsConfigRecord }> {

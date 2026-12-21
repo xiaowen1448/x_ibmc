@@ -3,14 +3,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Alert, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Popover, Progress, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, message } from 'ant-design-vue';
+import { Alert, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Popover, Progress, Select, Space, Spin, Switch, Table, Tabs, Tag, message } from 'ant-design-vue';
 
-import { collectOsConfigApi, deleteOsConfigRecordApi, detectOsConfigGpuApi, getGpuJobApi, getOsConfigLogCollectionApi, getOsConfigTemplateConfigApi, getOsIpmiJobApi, installOsConfigGpuApi, listAccountsApi, listLocalNicsApi, listOsConfigRecordsApi, listOsConfigTemplatesApi, previewOsConfigTemplateApi, resolveAccountApi, saveOsConfigLogCollectionApi, saveOsConfigTemplateConfigApi, scanOsConfigHostsApi, startOsIpmiJobApi, uninstallOsConfigGpuApi, updateOsConfigRecordApi, type AccountItem, type LogCollectionConfig, type OsConfigRecord, type OsConfigTemplate, type OsTemplateConfig } from '#/api';
+import { deleteOsConfigRecordApi, detectOsConfigGpuApi, getGpuJobApi, getOsConfigLogCollectionApi, getOsConfigTemplateConfigApi, getOsIpmiJobApi, installOsConfigGpuApi, listAccountsApi, listLocalNicsApi, listOsCollectJobsApi, listOsConfigRecordsApi, listOsConfigTemplatesApi, previewOsConfigTemplateApi, resolveAccountApi, saveOsConfigLogCollectionApi, saveOsConfigTemplateConfigApi, scanOsConfigHostsApi, startOsCollectJobApi, startOsIpmiJobApi, uninstallOsConfigGpuApi, updateOsConfigRecordApi, type AccountItem, type LogCollectionConfig, type OsCollectJob, type OsConfigRecord, type OsConfigTemplate, type OsTemplateConfig } from '#/api';
 import { downloadFile } from '#/api/download';
 import { connectOsConfigHostApi } from '#/api';
 import { setOsConfigSshApi } from '#/api';
 import { selectOsConfigGpuProfileApi } from '#/api';
-import { manageOsIpmiApi } from '#/api';
 import { updateOsConfigTemplateApi } from '#/api';
 import { getOsConfigRecordCredentialApi, saveDefaultOsConfigTemplateApi, setDefaultOsConfigTemplateApi } from '#/api';
 import { getOsConfigRecordApi } from '#/api';
@@ -71,6 +70,7 @@ const sshChecking = ref<Record<string, boolean>>({});
 const connectionRefreshing = ref(false);
 let connectionTimer: ReturnType<typeof setInterval> | undefined;
 let gpuJobTimer: ReturnType<typeof setInterval> | undefined;
+let collectionJobTimer: ReturnType<typeof setInterval> | undefined;
 let restoringGpuJobs = false;
 const targets = ref<ScanTarget[]>([]);
 const nics = ref<{ name: string; ip: string; cidr: string; virtual: boolean }[]>([]);
@@ -85,15 +85,8 @@ const editingRecordId = ref('');
 const editRecordForm = ref({ name: '', host: '', port: 22, username: '', password: '', template_id: '', ipmi_enabled: false });
 const originalEditPassword = ref('');
 const editRecordSaving = ref(false);
-const recollecting = ref(false);
-const collectingRecordId = ref('');
-const collectionProgressOpen = ref(false);
-const collectionProgressRecord = ref<OsConfigRecord | null>(null);
-const collectionStage = ref(0);
-const collectionElapsed = ref(0);
-const collectionPercent = ref(0);
-const collectionError = ref('');
-let collectionTimer: ReturnType<typeof setInterval> | undefined;
+const collectionJobs = ref<Record<string, OsCollectJob>>({});
+const completedCollectionRecordIds = ref<Record<string, boolean>>({});
 let logRefreshTimer: ReturnType<typeof setInterval> | undefined;
 let logRefreshAttempts = 0;
 const sessionPasswords = new Map<string, string>();
@@ -216,14 +209,13 @@ const ipmiSectionLabels: Record<string, string> = {
 let sequence = 0;
 
 const recordColumns = [
-  { title: '主机名称', dataIndex: 'name', key: 'name', width: 150 },
-  { title: 'IP 地址', dataIndex: 'host', key: 'host', width: 140 },
-  { title: '状态', dataIndex: 'status', key: 'status', width: 160 },
-  { title: '操作系统', dataIndex: 'system', key: 'system', width: 210 },
-  { title: 'GPU 驱动', dataIndex: 'gpu', key: 'gpu', width: 560 },
-  { title: 'IPMI', dataIndex: 'ipmi', key: 'ipmi', width: 320 },
-  { title: '数据模板', dataIndex: 'template', key: 'template', width: 220 },
-  { title: '操作', dataIndex: 'action', key: 'action', width: 360 },
+  { title: '主机名称', dataIndex: 'name', key: 'name' },
+  { title: 'IP 地址', dataIndex: 'host', key: 'host' },
+  { title: '状态', dataIndex: 'status', key: 'status' },
+  { title: '操作系统', dataIndex: 'system', key: 'system' },
+  { title: 'GPU 驱动', dataIndex: 'gpu', key: 'gpu' },
+  { title: 'IPMI', dataIndex: 'ipmi', key: 'ipmi' },
+  { title: '操作', dataIndex: 'action', key: 'action' },
 ];
 const hostColumns = [
   { title: '主机名称', dataIndex: 'name', key: 'name', width: 150 },
@@ -237,6 +229,7 @@ const templateExportColumns = [
   { title: '模板名称', dataIndex: 'name', key: 'name' },
   { title: '来源主机', dataIndex: 'host', key: 'host', width: 140 },
   { title: '系统', dataIndex: 'system', key: 'system', width: 210 },
+  { title: '数据模板', dataIndex: 'json_path', key: 'json_path', width: 360 },
   { title: '操作', dataIndex: 'action', key: 'action', width: 180 },
 ];
 const systemRows = computed(() => current.value ? Object.entries(current.value.system).map(([key, value]) => ({ key, label: key, value })) : []);
@@ -283,13 +276,6 @@ async function auditHost(record: OsConfigRecord, action: string, status = 200, d
 
 function formatLogTime(value: number) {
   return value ? new Date(value * 1000).toLocaleString('zh-CN', { hour12: false }) : '-';
-}
-
-function collectionBaseFolder(path: string) {
-  const normalized = path.replace(/\\/g, '/');
-  const parts = normalized.split('/').filter(Boolean);
-  parts.splice(-2);
-  return `${parts.join('/')}\\`;
 }
 
 async function load() {
@@ -856,7 +842,42 @@ async function retryGpuJob(record: OsConfigRecord, component: 'driver' | 'cuda' 
   else await installComponent(record, component, vendor);
 }
 
+async function refreshCollectionJobs(notify = true) {
+  try {
+    const response = await listOsCollectJobsApi();
+    const latestRecordIds = new Set<string>();
+    for (const job of response.jobs) {
+      if (!job.record_id) continue;
+      if (latestRecordIds.has(job.record_id)) continue;
+      latestRecordIds.add(job.record_id);
+      const previous = collectionJobs.value[job.record_id];
+      if (previous?.status === 'running' && !previous.id) continue;
+      if (previous?.id && job.created_at < previous.created_at) continue;
+      collectionJobs.value[job.record_id] = job;
+      if (job.status === 'done') {
+        completedCollectionRecordIds.value[job.record_id] = true;
+        if (notify && previous?.status === 'running') {
+          if (job.result) {
+            current.value = job.result;
+            records.value = records.value.map((item) => item.id === job.record_id ? job.result! : item);
+          }
+          message.success('采集数据已更新');
+          await auditHost(job.result || { id: job.record_id, host: job.host } as OsConfigRecord, 'COLLECT_DONE', 200, '采集数据已更新');
+          await load();
+        }
+      } else if (job.status === 'failed' && notify && previous?.status === 'running') {
+        const detail = job.error || '采集失败';
+        message.error(detail);
+        await auditHost({ id: job.record_id, host: job.host } as OsConfigRecord, 'COLLECT_FAILED', 400, detail);
+      }
+    }
+  } catch {
+    /* 轮询失败保留当前任务状态 */
+  }
+}
+
 async function recollectRecord(record: OsConfigRecord) {
+  if (collectionJobs.value[record.id]?.status === 'running') return;
   const selectedTemplate = templates.value.find((item) => item.id === record.template_id);
   const collectionConfig = selectedTemplate?.collection_config ?? record.collection_config ?? templateConfig.value;
   const hasCategory = Object.entries(collectionConfig).some(([key, value]) => key !== 'ibmc_supported' && Boolean(value));
@@ -866,23 +887,15 @@ async function recollectRecord(record: OsConfigRecord) {
   }
   const password = await ipmiPassword(record);
   if (!password) return message.warning('请先在编辑页填写并保存主机登录密码');
-  collectionProgressRecord.value = record;
-  collectionProgressOpen.value = true;
-  collectionStage.value = 0;
-  collectionElapsed.value = 0;
-  collectionPercent.value = 0;
-  collectionError.value = '';
-  if (collectionTimer) clearInterval(collectionTimer);
-  collectionTimer = setInterval(() => {
-    collectionElapsed.value += 1;
-    collectionStage.value = collectionElapsed.value < 3 ? 0 : collectionElapsed.value < 10 ? 1 : collectionElapsed.value < 20 ? 2 : 3;
-    collectionPercent.value = Math.min(95, collectionElapsed.value * 4);
-  }, 1000);
-  recollecting.value = true;
-  collectingRecordId.value = record.id;
+  completedCollectionRecordIds.value[record.id] = false;
+  collectionJobs.value[record.id] = {
+    id: '', record_id: record.id, name: record.name, host: record.host,
+    status: 'running', progress: 0, logs: [], error: '', created_at: Date.now() / 1000,
+    updated_at: Date.now() / 1000, finished_at: 0,
+  };
   await auditHost(record, 'COLLECT_START', 200, '开始采集数据');
   try {
-    const result = await collectOsConfigApi({
+    const started = await startOsCollectJobApi({
       record_id: record.id,
       name: record.name,
       host: record.host,
@@ -892,30 +905,21 @@ async function recollectRecord(record: OsConfigRecord) {
       use_ipmi: record.ipmi_enabled === true,
       collection_config: selectedTemplate ? undefined : collectionConfig,
     });
-    current.value = result.record;
-    collectionPercent.value = 100;
-    message.success('采集数据已更新');
-    await auditHost(result.record, 'COLLECT_DONE', 200, '采集数据已更新');
-    await load();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    collectionProgressOpen.value = false;
+    collectionJobs.value[record.id] = { ...collectionJobs.value[record.id]!, id: started.job_id };
   } catch (error: any) {
     const detail = error?.message ?? '采集失败';
-    collectionError.value = /authentication|No authentication methods/i.test(detail) ? `SSH 认证失败：${detail}。请检查用户名和密码。` : detail;
-    message.error(collectionError.value);
-    await auditHost(record, 'COLLECT_FAILED', 400, collectionError.value);
-  } finally {
-    if (collectionTimer) clearInterval(collectionTimer);
-    recollecting.value = false;
-    collectingRecordId.value = '';
+    const failedMessage = /authentication|No authentication methods/i.test(detail) ? `SSH 认证失败：${detail}。请检查用户名和密码。` : detail;
+    collectionJobs.value[record.id] = { ...collectionJobs.value[record.id]!, status: 'failed', error: failedMessage };
+    message.error(failedMessage);
+    await auditHost(record, 'COLLECT_FAILED', 400, failedMessage);
   }
 }
 
 onBeforeUnmount(() => {
-  if (collectionTimer) clearInterval(collectionTimer);
   if (logRefreshTimer) clearInterval(logRefreshTimer);
   if (connectionTimer) clearInterval(connectionTimer);
   if (gpuJobTimer) clearInterval(gpuJobTimer);
+  if (collectionJobTimer) clearInterval(collectionJobTimer);
 });
 
 function openTemplateEdit(template: OsConfigTemplate) {
@@ -1027,6 +1031,8 @@ async function removeTemplate(template: OsConfigTemplate) {
 
 onMounted(async () => {
   await load();
+  await refreshCollectionJobs(false);
+  collectionJobTimer = setInterval(() => void refreshCollectionJobs(), 3000);
   connectionTimer = setInterval(() => void refreshConnectionStates(), 60_000);
   gpuJobTimer = setInterval(() => {
     if (Object.values(gpuJobs.value).some((job) => ['running', 'paused'].includes(job.status))) {
@@ -1075,7 +1081,7 @@ onMounted(async () => {
           <template v-else-if="column.dataIndex === 'gpu'">
             <div class="text-xs">
               <div class="flex flex-wrap items-start gap-0">
-                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.label" class="flex min-w-[220px] flex-none flex-nowrap items-center gap-1 whitespace-nowrap px-1 py-0.5">
+                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.label" class="flex min-w-0 flex-1 basis-[220px] flex-nowrap items-center gap-1 whitespace-nowrap px-1 py-0.5">
                   <ToolAction v-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'running' && gpuJobFor(record as OsConfigRecord, component)?.kind !== 'uninstall'" icon="stop" :label="`暂停${component.label}任务`" icon-only @click="pauseGpuJob(record as OsConfigRecord)" />
                   <ToolAction v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'paused'" icon="install" :label="`继续${component.label}任务`" icon-only @click="resumeGpuJob(record as OsConfigRecord)" />
                   <button
@@ -1094,9 +1100,9 @@ onMounted(async () => {
                   <ToolAction icon="detect" :label="`检测${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:detect`" @click="detectGpu(record as OsConfigRecord, component.key, component.vendor)" />
                   <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key, component.vendor)" />
                   <ToolAction icon="config" :label="`选择${component.vendor === 'ascend' ? '昇腾驱动 / CANN' : 'NVIDIA 驱动 / CUDA'}版本`" icon-only @click="openGpuSettings(record as OsConfigRecord, component.vendor)" />
-                  <span class="shrink-0 font-medium text-gray-600 dark:text-gray-300">{{ component.label }}</span>
+                  <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300" :title="component.label">{{ component.label }}</span>
                   <span class="shrink-0" :class="component.installed ? 'text-green-600' : 'text-orange-500'">{{ component.installed ? '已安装' : '未安装' }}</span>
-                  <span v-if="!gpuProfileMismatch(record as OsConfigRecord)" class="max-w-24 min-w-0 truncate font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
+                  <span v-if="!gpuProfileMismatch(record as OsConfigRecord)" class="min-w-0 flex-1 truncate text-left font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
                 </div>
               </div>
               <div v-if="gpuJobs[record.id]?.status === 'running'" class="mt-1 flex w-16 max-w-full items-center gap-2">
@@ -1144,16 +1150,12 @@ onMounted(async () => {
               </template>
             </div>
           </template>
-          <template v-else-if="column.dataIndex === 'template'">
-            <Tag v-if="record.json_path" color="success">已保存</Tag>
-            <div v-if="record.json_path" class="mt-1 break-all text-xs text-gray-500">{{ collectionBaseFolder(record.json_path) }}</div>
-            <div v-else>{{ record.template_name || record.template?.name || (recordStatus(record) === 'collected' ? '已生成系统模板' : '默认模板') }}</div>
-          </template>
           <template v-else-if="column.dataIndex === 'action'">
             <Space wrap :size="4">
               <Button size="small" type="link" @click="showRecord(record as OsConfigRecord)">查看数据</Button>
               <Button size="small" type="link" @click="openEditRecord(record as OsConfigRecord)">编辑</Button>
-              <Button :loading="recollecting && collectingRecordId === record.id" size="small" type="link" @click="recollectRecord(record as OsConfigRecord)">采集数据</Button>
+              <Button :loading="collectionJobs[record.id]?.status === 'running'" :disabled="collectionJobs[record.id]?.status === 'running'" size="small" type="link" @click="recollectRecord(record as OsConfigRecord)">{{ collectionJobs[record.id]?.status === 'running' ? '采集执行中' : '采集数据' }}</Button>
+              <svg v-if="completedCollectionRecordIds[record.id]" class="h-4 w-4 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="采集已完成"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
               <Button size="small" type="link" @click="openLogs(record as OsConfigRecord)">日志记录</Button>
               <Popconfirm title="确认删除该采集记录？" @confirm="removeRecord(record as OsConfigRecord)"><Button danger size="small" type="link">删除</Button></Popconfirm>
             </Space>
@@ -1295,18 +1297,6 @@ onMounted(async () => {
         <pre class="mb-4 max-h-80 min-h-24 overflow-auto rounded bg-[#1e1e1e] p-3 text-xs leading-5 text-[#d4d4d4]"><span v-for="item in operationLogs" :key="item.id" class="block">[{{ formatLogTime(item.timestamp) }}] {{ item.message }}（{{ item.status }}）</span><span v-if="!operationLogs.length" class="text-gray-500">暂无操作日志</span></pre>
         <div class="mb-2 font-medium">采集日志</div>
         <pre class="max-h-80 min-h-24 overflow-auto rounded bg-gray-50 p-3 text-xs leading-5 dark:bg-gray-900">{{ logRecord?.logs.join('\n') || '暂无采集日志' }}</pre>
-      </Spin>
-    </Modal>
-
-    <Modal v-model:open="collectionProgressOpen" title="数据采集进度" :mask-closable="false" :keyboard="false" :closable="!recollecting" :footer="recollecting ? null : undefined">
-      <Spin :spinning="recollecting">
-        <div class="mb-4 text-sm">主机：<strong>{{ collectionProgressRecord?.host }}</strong> · 已用时 {{ collectionElapsed }} 秒</div>
-        <div class="mb-4 flex w-64 max-w-full items-center gap-2">
-          <Progress class="min-w-0 flex-1" :percent="collectionPercent" size="small" :show-info="false" />
-          <span class="shrink-0 text-xs text-blue-600">{{ collectionPercent }}%</span>
-        </div>
-        <Steps direction="vertical" size="small" :current="collectionStage" :items="['连接主机并验证登录', '采集操作系统配置', '采集 IPMI 硬件信息', '保存采集结果和模板'].map((title, index) => ({ title, status: !recollecting && !collectionError && index < collectionStage ? 'finish' : index === collectionStage ? 'process' : 'wait' }))" />
-        <Alert v-if="collectionError" class="mt-4" type="error" show-icon :message="collectionError" description="请检查主机登录密码和 SSH 服务，修正后重新点击采集。" />
       </Spin>
     </Modal>
 
@@ -1483,6 +1473,7 @@ onMounted(async () => {
             <template #bodyCell="{ column, record }">
               <template v-if="column.dataIndex === 'name'"><Tag v-if="record.is_default" color="blue" class="mr-1">默认</Tag>{{ record.name }}</template>
               <template v-else-if="column.dataIndex === 'system'">{{ record.is_default ? '新添加主机默认使用' : record.system.pretty_name || record.system.os_name }}</template>
+              <template v-else-if="column.dataIndex === 'json_path'"><span class="break-all font-mono text-xs text-gray-500">{{ record.json_path || '-' }}</span></template>
               <template v-else-if="column.dataIndex === 'action'">
                 <Space>
                   <Button size="small" type="link" @click="openTemplateEdit(record as OsConfigTemplate)">编辑</Button>

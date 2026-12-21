@@ -20,6 +20,8 @@ _TEMPLATES_KEY = "os.config.templates"
 _LOG_COLLECTION_KEY = "os.config.log_collection"
 _IPMI_JOBS: dict[str, dict[str, Any]] = {}
 _IPMI_JOBS_LOCK = threading.RLock()
+_COLLECT_JOBS: dict[str, dict[str, Any]] = {}
+_COLLECT_JOBS_LOCK = threading.RLock()
 
 
 def _load(key: str) -> list[dict[str, Any]]:
@@ -873,9 +875,82 @@ def get_ipmi_job(job_id: str) -> dict[str, Any]:
         return json.loads(json.dumps(job, ensure_ascii=False))
 
 
-def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
+def start_collect_job(payload: dict[str, Any]) -> dict[str, Any]:
+    job_id = uuid.uuid4().hex[:12]
+    now = time.time()
+    job = {
+        "id": job_id,
+        "record_id": str(payload.get("record_id") or ""),
+        "name": str(payload.get("name") or payload.get("host") or "主机采集"),
+        "host": str(payload.get("host") or ""),
+        "status": "running",
+        "progress": 0,
+        "logs": [],
+        "error": "",
+        "result": None,
+        "created_at": now,
+        "updated_at": now,
+        "finished_at": 0,
+    }
+    with _COLLECT_JOBS_LOCK:
+        _COLLECT_JOBS[job_id] = job
+
+    def update(message: str = "", percent: int | None = None) -> None:
+        with _COLLECT_JOBS_LOCK:
+            current = _COLLECT_JOBS[job_id]
+            if message:
+                current["logs"].append(message)
+            if percent is not None:
+                current["progress"] = max(int(current.get("progress") or 0), min(100, int(percent)))
+            current["updated_at"] = time.time()
+
+    def worker() -> None:
+        try:
+            result = collect_record(payload, log=update, progress=lambda value: update(percent=value))
+            with _COLLECT_JOBS_LOCK:
+                current = _COLLECT_JOBS[job_id]
+                current.update({
+                    "status": "done",
+                    "progress": 100,
+                    "result": result,
+                    "finished_at": time.time(),
+                    "updated_at": time.time(),
+                })
+        except Exception as exc:  # noqa: BLE001 - 任务状态需要保留原始错误
+            update(f"采集失败：{exc}")
+            with _COLLECT_JOBS_LOCK:
+                current = _COLLECT_JOBS[job_id]
+                current.update({
+                    "status": "failed",
+                    "error": str(exc),
+                    "finished_at": time.time(),
+                    "updated_at": time.time(),
+                })
+
+    update("采集任务已启动", 2)
+    threading.Thread(target=worker, daemon=True, name=f"collect-{job_id}").start()
+    return {"ok": True, "job_id": job_id}
+
+
+def list_collect_jobs(limit: int = 100) -> list[dict[str, Any]]:
+    with _COLLECT_JOBS_LOCK:
+        jobs = sorted(_COLLECT_JOBS.values(), key=lambda item: item.get("created_at", 0), reverse=True)
+        return json.loads(json.dumps(jobs[: max(1, min(int(limit or 100), 500))], ensure_ascii=False))
+
+
+def get_collect_job(job_id: str) -> dict[str, Any]:
+    with _COLLECT_JOBS_LOCK:
+        job = _COLLECT_JOBS.get(job_id)
+        if not job:
+            raise ValueError("采集任务不存在")
+        return json.loads(json.dumps(job, ensure_ascii=False))
+
+
+def collect_record(payload: dict[str, Any], log: Any = None, progress: Any = None) -> dict[str, Any]:
     from .logpull.transports import SshTransport
 
+    progress = progress or (lambda value: None)
+    log = log or (lambda message="", percent=None: None)
     existing = _internal_record(str(payload.get("record_id") or "")) if payload.get("record_id") else None
     host = str(payload.get("host") or (existing or {}).get("host") or "").strip()
     username = str(payload.get("username") or (existing or {}).get("username") or "").strip()
@@ -884,34 +959,47 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
     if not host or not username:
         raise ValueError("IP 地址和用户名不能为空")
     logs: list[str] = []
+
+    def add_log(message: str) -> None:
+        logs.append(message)
+        log(message)
+
     transport = SshTransport(host, port, username, password, timeout=30)
     started = time.time()
     connection_established = False
     try:
-        logs.append(f"连接 {host}:{port}")
+        add_log(f"连接 {host}:{port}")
+        progress(10)
         transport.connect()
         if transport.os_family == "windows":
             raise ValueError("当前仅支持 Linux SSH 主机")
         connection_established = True
-        logs.append("连接成功，采集操作系统配置")
+        add_log("连接成功，采集操作系统配置")
+        progress(25)
         selected_template = next((item for item in list_templates() if item.get("id") == (existing or {}).get("template_id")), None)
         collection_config = os_template.normalize_config(
             (selected_template or {}).get("collection_config") or payload.get("collection_config")
             or (existing or {}).get("collection_config") or get_default_template().get("collection_config")
         )
         system = collect_system(transport, collection_config, username)
-        logs.append(f"系统识别：{system.get('pretty_name') or system.get('os_name') or '未采集'}")
+        add_log(f"系统识别：{system.get('pretty_name') or system.get('os_name') or '未采集'}")
+        progress(50)
         ipmi: dict[str, Any] = {}
         use_ipmi = bool(payload.get("use_ipmi", (existing or {}).get("ipmi_enabled", False)))
         if use_ipmi:
             try:
-                ipmi = collect_ipmi(transport, logs.append, full=True, sections=list(IPMI_SECTION_KEYS))
+                add_log("开始采集 IPMI 硬件信息")
+                progress(60)
+                ipmi = collect_ipmi(transport, add_log, full=True, sections=list(IPMI_SECTION_KEYS))
+                progress(75)
             except Exception as exc:
-                logs.append(f"IPMI 采集失败：{exc}")
+                add_log(f"IPMI 采集失败：{exc}")
                 ipmi = {"error": str(exc), "sections": {}}
         from .os_hardware import build_hardware
 
         hardware = build_hardware(system, ipmi)
+        add_log("正在整理硬件配置并保存采集结果")
+        progress(85)
         default_template = get_default_template()
         record = existing or {
             "id": uuid.uuid4().hex[:12],
@@ -1000,9 +1088,9 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
                 save_collection_json(record)
                 _save(_RECORDS_KEY, items[:500])
                 logpull.enqueue(job["id"])
-                logs.append(f"已创建日志收集任务 {job['id']}")
+                add_log(f"已创建日志收集任务 {job['id']}")
             except Exception as exc:  # noqa: BLE001 - 日志采集失败不影响系统配置结果
-                logs.append(f"日志收集任务创建失败：{exc}")
+                add_log(f"日志收集任务创建失败：{exc}")
         if previous_json_path and previous_json_path != record["json_path"]:
             try:
                 Path(previous_json_path).unlink(missing_ok=True)
@@ -1010,6 +1098,8 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
                 pass
         template = save_auto_template(record)
         record["template"] = template
+        add_log("系统配置与硬件信息采集完成")
+        progress(98)
         operation_logs.record("COLLECT", f"os-config:{host}", 200, int((time.time() - started) * 1000), "系统配置与硬件信息采集完成")
         return _public_record(record)
     except Exception as exc:
@@ -1019,7 +1109,8 @@ def collect_record(payload: dict[str, Any]) -> dict[str, Any]:
                 existing["connection_status"] = "disconnected"
                 existing["connection_message"] = str(exc)
                 existing["connection_checked_at"] = time.time()
-            existing["logs"] = logs + [f"采集失败：{exc}"]
+            add_log(f"采集失败：{exc}")
+            existing["logs"] = logs
             existing["updated_at"] = time.time()
             items = _load(_RECORDS_KEY)
             _save(_RECORDS_KEY, [existing if item.get("id") == existing["id"] else item for item in items])

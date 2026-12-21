@@ -226,6 +226,52 @@ def test_collect_creates_record_and_temporary_template(tmp_path, monkeypatch):
     assert filename.endswith(".md") and "Ubuntu 22.04" in content
 
 
+def test_collect_job_reports_progress_and_completion(monkeypatch):
+    monkeypatch.setattr(os_config, "_COLLECT_JOBS", {})
+
+    def fake_collect(payload, log=None, progress=None):
+        log("正在连接主机")
+        progress(25)
+        log("采集完成")
+        progress(90)
+        return {"id": "record-1", "status": "collected"}
+
+    monkeypatch.setattr(os_config, "collect_record", fake_collect)
+    started = os_config.start_collect_job({"name": "node-1", "host": "192.0.2.10"})
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        job = os_config.get_collect_job(started["job_id"])
+        if job["status"] != "running":
+            break
+        time.sleep(0.02)
+
+    assert job["status"] == "done"
+    assert job["progress"] == 100
+    assert job["logs"] == ["采集任务已启动", "正在连接主机", "采集完成"]
+    assert job["result"]["id"] == "record-1"
+    assert os_config.list_collect_jobs()[0]["id"] == started["job_id"]
+
+
+def test_collect_job_keeps_failure_details(monkeypatch):
+    monkeypatch.setattr(os_config, "_COLLECT_JOBS", {})
+
+    def fake_collect(payload, log=None, progress=None):
+        raise RuntimeError("SSH 连接失败")
+
+    monkeypatch.setattr(os_config, "collect_record", fake_collect)
+    started = os_config.start_collect_job({"name": "node-1", "host": "192.0.2.10"})
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        job = os_config.get_collect_job(started["job_id"])
+        if job["status"] != "running":
+            break
+        time.sleep(0.02)
+
+    assert job["status"] == "failed"
+    assert job["error"] == "SSH 连接失败"
+    assert job["logs"][-1] == "采集失败：SSH 连接失败"
+
+
 def test_ipmi_injection_requires_connection_and_returns_binary(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "ipmi.db")
     storage.init_db()
