@@ -10,7 +10,6 @@ htmlcov/
 data/
 logs/
 dist-package/
-_backup_pre_nbx/
 *.log
 *.pid
 

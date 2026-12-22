@@ -1,7 +1,7 @@
 """镜像库 REST 接口：本地目录配置 / 可用镜像 / 联网下载 / 手动下载。
 
-挂 ``/api`` 前缀。目录设置与「PXE 服务 → 镜像分发配置」共用同一个 settings
-键，登记复用 imaging.iso_catalog，前端页面是 ``/xibmc/images``。
+挂 ``/api`` 前缀。目录设置复用媒体设置，登记复用 imaging.iso_catalog，
+前端页面是 ``/xibmc/images``。
 """
 
 from __future__ import annotations

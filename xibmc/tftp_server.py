@@ -95,16 +95,10 @@ class TftpServerManager:
         storage.set_setting(SET_OPTION_NEGOTIATION, "1" if data.get("option_negotiation", current["option_negotiation"]) else "0")
         return {**self.config(), "needs_restart": self.running}
 
-    def pxe_conflict(self, bind_ip: str, port: int) -> str:
-        return ""
-
     def start(self) -> dict[str, Any]:
         if self.running:
             return {"ok": True, "message": "TFTP 服务已在运行"}
         cfg = self.config()
-        conflict = self.pxe_conflict(cfg["bind_ip"], cfg["port"])
-        if conflict:
-            return {"ok": False, "message": conflict}
         service = TFTPService(
             bind_ip=cfg["bind_ip"], port=cfg["port"], root=Path(cfg["root"]),
             log=self._log, allow_write=cfg["allow_write"],

@@ -1,4 +1,4 @@
-"""PXE ISO 目录管理：注册、导入、boot_strategy 决策。
+"""ISO 目录管理：注册、导入与安装介质策略。
 
 设计目标（对应架构方案 Phase 1）：
 
@@ -7,9 +7,9 @@
     - ubuntu        → full-iso（url= 官方完整 live ISO，casper 对官方结构必识别）
     - centos/rocky/alma/fedora/opensuse → http-dir（inst.repo 指向 HTTP 托管的 ISO）
     - debian        → http-dir  （preseed + HTTP 目录）
-    - windows*      → wimboot   （boot.wim 走 HTTP）
+    - windows*      → full-iso  （使用完整安装介质）
     - 其他/未知      → full-iso  （url=*.iso 回退，仅在前述策略不可用时使用）
-* 提取产物落在 IMAGES_ROOT/<os>，供菜单渲染与 HTTP 服务使用。
+* 镜像版本目录落在 IMAGES_ROOT/<os>，供镜像库与安装方案使用。
 
 所有路径均限制在 ISO 目录 / IMAGES_ROOT 内，防止目录穿越。
 """
@@ -29,41 +29,6 @@ from .. import storage
 from . import eiso, image_versions
 
 log = logging.getLogger("xibmc.imaging.iso_catalog")
-
-# boot_strategy 常量
-STRATEGY_CIFS = "cifs"
-STRATEGY_HTTP_DIR = "http-dir"
-STRATEGY_WIMBOOT = "wimboot"
-STRATEGY_ESXI = "esxi"
-STRATEGY_FULL_ISO = "full-iso"
-
-# OS 家族 → 引导策略
-_STRATEGY_BY_FAMILY: dict[str, str] = {
-    # Ubuntu 走 url=<官方完整 live ISO>：casper 对官方包的结构 100% 认。
-    # 曾经是 cifs（后来试过自建 casper 小 ISO），现场实测
-    # "Unable to find a live file system on the network"，都不通，见 menu._guess_iso。
-    "ubuntu": STRATEGY_FULL_ISO,
-    "ubuntu-desktop": STRATEGY_FULL_ISO,
-    "centos": STRATEGY_HTTP_DIR,
-    "centos-desktop": STRATEGY_HTTP_DIR,
-    "rocky": STRATEGY_HTTP_DIR,
-    "rocky-desktop": STRATEGY_HTTP_DIR,
-    "alma": STRATEGY_HTTP_DIR,
-    "alma-desktop": STRATEGY_HTTP_DIR,
-    "fedora": STRATEGY_HTTP_DIR,
-    "opensuse": STRATEGY_HTTP_DIR,
-    "debian": STRATEGY_HTTP_DIR,
-    "debian-desktop": STRATEGY_HTTP_DIR,
-    "windows": STRATEGY_WIMBOOT,
-    "windows-server": STRATEGY_WIMBOOT,
-    "windows-desktop": STRATEGY_WIMBOOT,
-    # RHEL 生态衍生版与国产发行版同样走 inst.stage2 HTTP 目录
-    "openeuler": STRATEGY_HTTP_DIR,
-    "kylin": STRATEGY_HTTP_DIR,
-    # ESXi 没有 vmlinuz：内核是 b.b00 + boot.cfg 列出的一堆驱动模块，
-    # 走 chain bootx64.efi / mboot.c32，与 Linux 那套完全不同
-    "esxi": STRATEGY_ESXI,
-}
 
 # 家族归一化：把带 -desktop/-server 后缀的变体归到主家族，用于策略查询
 _FAMILY_ALIASES: dict[str, str] = {
@@ -303,12 +268,6 @@ def validate_iso_file(path: str | Path) -> dict[str, Any]:
     return result
 
 
-def detect_boot_strategy(os_family: str) -> str:
-    """按 OS 家族决定引导策略；未知家族回退完整 ISO。"""
-    family = _FAMILY_ALIASES.get(os_family, os_family)
-    return _STRATEGY_BY_FAMILY.get(family, STRATEGY_FULL_ISO)
-
-
 class ISOCatalog:
     """ISO 目录：注册 / 导入 / 查询 / 删除。
 
@@ -381,7 +340,7 @@ class ISOCatalog:
             "size_bytes": path.stat().st_size,
             "sha256": _sha256_of(path),
             "source": source,
-            "boot_strategy": detect_boot_strategy(os_family),
+            "boot_strategy": "",
             # 直启架构：登记即就绪。内核/initrd 由 eiso 按需读，
             # 没有"等解包完成"这个中间态了。
             "status": "ready",
@@ -425,7 +384,7 @@ class ISOCatalog:
             "version": str(version or metadata["version"]),
             "arch": str(arch or metadata["arch"]).lower(),
             "size_bytes": source.stat().st_size,
-            "sha256": "", "source": "reference", "boot_strategy": "full-iso",
+            "sha256": "", "source": "reference", "boot_strategy": "",
             "status": "ready", "error_msg": "",
         }
         record = self.get(self.insert_new(data))
@@ -453,7 +412,7 @@ class ISOCatalog:
             "display_name": display_name or filename,
             "os_family": os_family, "os_variant": "", "version": version,
             "arch": arch, "size_bytes": int(size or 0), "sha256": "",
-            "source": "upload", "boot_strategy": "full-iso",
+            "source": "upload", "boot_strategy": "",
             "status": "uploading", "error_msg": "",
         }
         record = self.get(self.insert_new(data))
@@ -569,15 +528,7 @@ class ISOCatalog:
         """
         return storage.delete_pxe_iso(iso_id)
 
-    # ---------- 供菜单渲染使用的辅助 ----------
+    # ---------- 查询辅助 ----------
 
     def ready_isos(self) -> list[ISORecord]:
         return [r for r in self.list_isos() if r.status == "ready"]
-
-    def strategy_summary(self) -> dict[str, int]:
-        """按 boot_strategy 统计 ready ISO 数量，供前端展示。"""
-        out: dict[str, int] = {}
-        for rec in self.ready_isos():
-            key = rec.boot_strategy or STRATEGY_FULL_ISO
-            out[key] = out.get(key, 0) + 1
-        return out

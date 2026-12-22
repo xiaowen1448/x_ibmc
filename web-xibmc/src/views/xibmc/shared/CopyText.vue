@@ -6,7 +6,7 @@ import { TypographyLink, message } from 'ant-design-vue';
 
 /**
  * 可复制文本。
- * 旧版 PXE 页面大量「复制地址」按钮（kernel/initrd 地址、安装源地址、
+ * 旧版页面大量「复制地址」按钮（kernel/initrd 地址、安装源地址、
  * 应答文件地址、推送上传地址），这里收成一个组件。
  */
 interface Props {

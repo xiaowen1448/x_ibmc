@@ -28,7 +28,7 @@ if [ -f "$PIDFILE" ]; then
     rm -f "$PIDFILE"
 fi
 
-# 按端口兜底（主进程退出会带走 Go 引擎子进程，这里再兜一次）
+# 按端口兜底停止残留进程。
 if [ -n "$VENV_PY" ]; then
     "$VENV_PY" - "$PORT" <<'PY' || true
 import sys

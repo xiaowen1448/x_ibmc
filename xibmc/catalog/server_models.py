@@ -38,7 +38,7 @@ SERVER_MODELS: list[dict[str, Any]] = [
         "raid": {"controllers": ["LSI SAS3008", "LSI SAS3108", "华为 SP186"], "out_of_band": False},
         "network": {"onboard": "2xGE", "optional": ["Intel X710 10GE", "Intel 82599 10GE"]},
         "os_support": [_OS_WIN, _OS_RHEL, _OS_DEB, _OS_CN, _OS_ESXI],
-        "notes": "SAS3008 等老卡不支持 iBMC 带外 RAID，需降级为 PXE+storcli 或开机 Ctrl+R 配置；BIOS 由 FDM 接管错误上报",
+        "notes": "SAS3008 等老卡不支持 iBMC 带外 RAID，需降级为 LiveCD+storcli 或开机 Ctrl+R 配置；BIOS 由 FDM 接管错误上报",
     },
     {
         "key": "huawei-2288h-v6",
@@ -96,7 +96,7 @@ SERVER_MODELS: list[dict[str, Any]] = [
         "network": {"onboard": "2xGE（Intel I350）", "optional": ["PCIe 5.0 扩展槽 10 个，可加装 10GE/25GE"]},
         "os_support": [_OS_CN, _OS_DEB, _OS_RHEL],
         "notes": "飞腾 ARM64 信创机型：装机须用 aarch64 版系统镜像（银河麒麟 V10 / 统信 UOS / openEuler），"
-                "x86_64 镜像无法引导；PXE 需下发 arm64-efi 固件。iBMC 4.18.x 响应较慢，"
+                "x86_64 镜像无法引导；需使用匹配架构的安装介质。iBMC 4.18.x 响应较慢，"
                 "单个 Redfish 资源可达 10-17 秒，采集超时需放宽（见 XIBMC_READ_TIMEOUT）",
     },
     {

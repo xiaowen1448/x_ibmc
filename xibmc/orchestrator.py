@@ -287,11 +287,7 @@ async def _op_collect(adapter: Any) -> dict[str, Any]:
 
 
 def _op_provision(params: dict[str, Any]) -> OpFactory:
-    """装机：支持多种引导方式和 ISO 来源，集成无人值守自动安装。
-    
-    支持的引导方式：
-    - cd: 虚拟光驱引导（通过 iBMC 挂载 ISO）
-    - pxe: PXE 网络引导
+    """装机：通过虚拟光驱挂载 ISO，集成无人值守自动安装。
     
     支持的 ISO 来源：
     - iso_name: ISO 目录中的文件名
@@ -301,8 +297,7 @@ def _op_provision(params: dict[str, Any]) -> OpFactory:
     自动化安装：
     - 根据 os_id 自动生成无人值守配置（Windows Autounattend / Linux Kickstart/Preseed）
     - 通过 HTTP 服务提供配置文件
-    - PXE 引导时注入启动参数
-    - CD 引导时注入到 ISO 或通过内核参数传递
+    - CD 引导时注入启动参数
     
     完整流程：
     1. 准备 ISO（复制到服务目录或直接使用 URL）

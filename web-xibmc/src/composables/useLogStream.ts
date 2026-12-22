@@ -1,8 +1,7 @@
 /**
  * 终端风格日志流。
  *
- * 旧版原生前端有四套几乎相同的实现（接口测试 `#test-log`、GPU `#gpu-log`、
- * PXE 服务日志 `#lp-log-output` / `#pxe-log-output`），都是
+ * 接口测试、GPU 与服务日志页面共用终端风格输出，格式为
  * `[HH:MM:SS] [来源] 动作 ✅/❌ — 摘要` + 缩进 JSON 明细（截断 1500 字符），
  * 配色用 VS Code Dark+。这里统一成一份实现。
  */
@@ -94,7 +93,7 @@ export function useLogStream(
     });
   }
 
-  /** 把一段多行文本按行灌进去（PXE / 远端服务日志） */
+  /** 把一段多行文本按行灌进去（本地 / 远端服务日志） */
   function appendMany(lines: string[], source = '') {
     for (const line of lines) {
       if (!line.trim()) continue;

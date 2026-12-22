@@ -12,11 +12,7 @@ if "%PORT%"=="" set "PORT=%XIBMC_PORT%"
 if "%PORT%"=="" set "PORT=8787"
 
 REM 监听地址：与 start.bat / start-all.bat 保持一致，默认 0.0.0.0。
-REM 这里必须显式传 --host：不传则回落到 config.HOST，而它由
-REM _detect_lan_ip() 在多网卡机器上探测得出（本机有 6 张网卡：物理网卡 +
-REM VMware/VirtualBox/Hyper-V/TAP），结果很可能不是 PXE 部署网卡，导致
-REM 服务只监听错误地址——DHCP/TFTP 仍正常，但客户端经 HTTP 拉取
-REM menu.ipxe / vmlinuz / initrd 全部连不上，引导链在第二阶段静默断裂。
+REM 这里必须显式传 --host，避免多网卡环境下自动探测到错误的监听地址。
 set "HOST=%~2"
 if "%HOST%"=="" set "HOST=%XIBMC_HOST%"
 if "%HOST%"=="" set "HOST=0.0.0.0"

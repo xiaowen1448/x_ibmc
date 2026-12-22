@@ -57,14 +57,6 @@ CREATE TABLE IF NOT EXISTS stress_runs (
     finished_at  REAL DEFAULT 0,
     updated_at   REAL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS assets (
-    id         TEXT PRIMARY KEY,
-    kind       TEXT NOT NULL,     -- image | driver | tool
-    name       TEXT NOT NULL,
-    path       TEXT DEFAULT '',
-    meta       TEXT DEFAULT '{}',
-    created_at TEXT
-);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -81,15 +73,6 @@ CREATE TABLE IF NOT EXISTS gpu_credentials (
     created_at   TEXT,
     updated_at   TEXT
 );
-CREATE TABLE IF NOT EXISTS pxe_leases (
-    mac        TEXT PRIMARY KEY,        -- 小写冒号分隔 MAC
-    ip         TEXT DEFAULT '',
-    hostname   TEXT DEFAULT '',
-    arch       TEXT DEFAULT '',         -- bios / efi64 / efi32 / efiarm64
-    is_static  INTEGER DEFAULT 0,       -- 1 = MAC 静态绑定，不随租约过期回收
-    expires    INTEGER DEFAULT 0,       -- Unix 时间戳；0 表示不过期
-    seen_at    TEXT
-);
 CREATE TABLE IF NOT EXISTS pxe_isos (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     filename       TEXT UNIQUE NOT NULL,   -- 相对于 ISO 目录的文件名
@@ -101,37 +84,11 @@ CREATE TABLE IF NOT EXISTS pxe_isos (
     size_bytes     INTEGER DEFAULT 0,
     sha256         TEXT DEFAULT '',
     source         TEXT DEFAULT 'import',  -- upload / copy-local / import
-    boot_strategy  TEXT DEFAULT '',        -- eiso / wimboot / full-iso / esxi
+    boot_strategy  TEXT DEFAULT '',        -- 旧版兼容字段，新记录留空
     status         TEXT DEFAULT 'pending', -- pending / ready / error
     error_msg      TEXT DEFAULT '',
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS pxe_menu_templates (
-    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-    name                 TEXT UNIQUE NOT NULL,
-    description          TEXT DEFAULT '',
-    is_default           INTEGER DEFAULT 0,
-    entries_json         TEXT NOT NULL,     -- [{iso_id,label,kernel_args,order,group,enabled}]
-    global_settings_json TEXT DEFAULT '{}', -- {menu-timeout,default-target,title}
-    created_at           TEXT NOT NULL,
-    updated_at           TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS pxe_clients (
-    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-    mac                  TEXT UNIQUE NOT NULL,
-    hostname             TEXT DEFAULT '',
-    ip_address           TEXT DEFAULT '',
-    group_name           TEXT DEFAULT 'default',
-    assigned_iso_id      INTEGER,           -- 绑定 ISO，覆盖菜单选择
-    assigned_template_id INTEGER,           -- 绑定菜单模板
-    arch                 TEXT DEFAULT '',
-    boot_count           INTEGER DEFAULT 0,
-    last_boot_at         TEXT DEFAULT '',
-    install_status       TEXT DEFAULT 'unknown',  -- unknown/installing/installed/failed
-    notes                TEXT DEFAULT '',
-    first_seen_at        TEXT NOT NULL,
-    updated_at           TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS pxe_machines (
     serial_number   TEXT PRIMARY KEY,       -- DMI product_serial，anaconda 带 X-System-Serial-Number 上来
@@ -200,17 +157,6 @@ CREATE TABLE IF NOT EXISTS log_pull_jobs (
     updated_at     TEXT NOT NULL,
     finished_at    TEXT DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS support_cases (
-    id            TEXT PRIMARY KEY,
-    log_text      TEXT NOT NULL,            -- 日志（原始报错/日志片段）
-    machine_model TEXT DEFAULT '',          -- 机型（如 Lenovo ThinkSystem SR650 V3）
-    os_version    TEXT DEFAULT '',          -- 系统版本（如 Ubuntu 24.04 / Windows Server 2022）
-    fault_cause   TEXT NOT NULL,            -- 故障原因
-    resolution    TEXT NOT NULL,            -- 解决办法
-    attachments   TEXT DEFAULT '[]',        -- 附件元数据 JSON
-    created_at    TEXT NOT NULL,
-    updated_at    TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS implementation_records (
     id                  TEXT PRIMARY KEY,
     project_name        TEXT DEFAULT '',
@@ -268,9 +214,6 @@ def init_db() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(pxe_machines)").fetchall()}
         if "nics_json" not in cols:
             conn.execute("ALTER TABLE pxe_machines ADD COLUMN nics_json TEXT DEFAULT ''")
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(support_cases)").fetchall()}
-        if "attachments" not in cols:
-            conn.execute("ALTER TABLE support_cases ADD COLUMN attachments TEXT DEFAULT '[]'")
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(implementation_records)").fetchall()}
         if "hardware_json" not in cols:
             conn.execute("ALTER TABLE implementation_records ADD COLUMN hardware_json TEXT DEFAULT '{}'")
@@ -540,54 +483,6 @@ def list_tasks(limit: int = 100, kind: str | None = None) -> list[dict[str, Any]
     return [_to_task(r) for r in rows]
 
 
-# ----------------------------- Asset（镜像/驱动/工具库） -----------------------------
-
-def _to_asset(row: sqlite3.Row) -> dict[str, Any]:
-    return {
-        "id": row["id"],
-        "kind": row["kind"],
-        "name": row["name"],
-        "path": row["path"] or "",
-        "meta": json.loads(row["meta"] or "{}"),
-        "created_at": row["created_at"],
-    }
-
-
-def list_assets(kind: str | None = None) -> list[dict[str, Any]]:
-    with _db() as conn:
-        if kind:
-            rows = conn.execute(
-                "SELECT * FROM assets WHERE kind = ? ORDER BY created_at DESC", (kind,)
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM assets ORDER BY created_at DESC").fetchall()
-    return [_to_asset(r) for r in rows]
-
-
-def get_asset(asset_id: str) -> Optional[dict[str, Any]]:
-    with _db() as conn:
-        row = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
-    return _to_asset(row) if row else None
-
-
-def add_asset(kind: str, name: str, path: str = "", meta: dict[str, Any] | None = None) -> dict[str, Any]:
-    asset_id = str(uuid.uuid4())
-    with _db() as conn:
-        conn.execute(
-            "INSERT INTO assets(id, kind, name, path, meta, created_at) VALUES (?,?,?,?,?,?)",
-            (asset_id, kind, name, path, json.dumps(meta or {}, ensure_ascii=False), _now()),
-        )
-    result = get_asset(asset_id)
-    assert result is not None
-    return result
-
-
-def delete_asset(asset_id: str) -> bool:
-    with _db() as conn:
-        cur = conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
-    return cur.rowcount > 0
-
-
 # ----------------------------- 系统配置（key-value） -----------------------------
 
 def get_setting(key: str, default: str = "") -> str:
@@ -609,87 +504,6 @@ def list_settings() -> dict[str, str]:
     with _db() as conn:
         rows = conn.execute("SELECT key, value FROM settings").fetchall()
     return {r["key"]: r["value"] for r in rows}
-
-
-# ----------------------------- 本机 PXE 租约 -----------------------------
-
-def _to_pxe_lease(row: sqlite3.Row) -> dict[str, Any]:
-    return {
-        "mac": row["mac"],
-        "ip": row["ip"] or "",
-        "hostname": row["hostname"] or "",
-        "arch": row["arch"] or "",
-        "static": bool(row["is_static"]),
-        "expires": int(row["expires"] or 0),
-        "seen_at": row["seen_at"] or "",
-    }
-
-
-def list_pxe_leases() -> list[dict[str, Any]]:
-    """列出本机 PXE 服务记录的全部租约（含 MAC 静态绑定）。"""
-    with _db() as conn:
-        rows = conn.execute(
-            "SELECT * FROM pxe_leases ORDER BY is_static DESC, seen_at DESC"
-        ).fetchall()
-    return [_to_pxe_lease(r) for r in rows]
-
-
-def replace_pxe_leases(leases: list[dict[str, Any]]) -> None:
-    """用当前内存快照整表覆盖租约。
-
-    静态绑定（is_static=1）由本函数一并保留：调用方传入的快照已含 static 标记。
-    """
-    with _db() as conn:
-        conn.execute("DELETE FROM pxe_leases")
-        for item in leases or []:
-            mac = str(item.get("mac") or "").lower()
-            if not mac:
-                continue
-            conn.execute(
-                "INSERT INTO pxe_leases(mac, ip, hostname, arch, is_static, expires, seen_at) "
-                "VALUES (?,?,?,?,?,?,?) "
-                "ON CONFLICT(mac) DO UPDATE SET ip=excluded.ip, hostname=excluded.hostname, "
-                "arch=excluded.arch, is_static=excluded.is_static, expires=excluded.expires, "
-                "seen_at=excluded.seen_at",
-                (
-                    mac,
-                    str(item.get("ip") or ""),
-                    str(item.get("hostname") or ""),
-                    str(item.get("arch") or ""),
-                    1 if item.get("static") else 0,
-                    int(item.get("expires") or 0),
-                    _now(),
-                ),
-            )
-
-
-def get_pxe_static_bindings() -> dict[str, str]:
-    """返回 MAC → IP 的静态绑定表。"""
-    with _db() as conn:
-        rows = conn.execute(
-            "SELECT mac, ip FROM pxe_leases WHERE is_static = 1"
-        ).fetchall()
-    return {r["mac"]: r["ip"] for r in rows if r["ip"]}
-
-
-def upsert_pxe_static_binding(mac: str, ip: str, hostname: str = "") -> bool:
-    """新增或更新一条 MAC 静态绑定；ip 传空表示删除该绑定。"""
-    mac = str(mac or "").strip().lower()
-    ip = str(ip or "").strip()
-    if not mac:
-        return False
-    with _db() as conn:
-        if not ip:
-            conn.execute("DELETE FROM pxe_leases WHERE mac = ?", (mac,))
-            return True
-        conn.execute(
-            "INSERT INTO pxe_leases(mac, ip, hostname, arch, is_static, expires, seen_at) "
-            "VALUES (?,?,?,'',1,0,?) "
-            "ON CONFLICT(mac) DO UPDATE SET ip=excluded.ip, hostname=excluded.hostname, "
-            "is_static=1, expires=0, seen_at=excluded.seen_at",
-            (mac, ip, str(hostname or ""), _now()),
-        )
-    return True
 
 
 # ----------------------------- GPU SSH 凭据 -----------------------------
@@ -778,7 +592,7 @@ def delete_gpu_credential(cred_id: str) -> bool:
     return cur.rowcount > 0
 
 
-# ----------------------------- PXE ISO 目录 -----------------------------
+# ----------------------------- ISO 目录（沿用旧表名） -----------------------------
 
 def list_pxe_isos() -> list[dict[str, Any]]:
     with _db() as conn:
@@ -839,72 +653,6 @@ def update_pxe_iso(iso_id: int, data: dict[str, Any]) -> bool:
 def delete_pxe_iso(iso_id: int) -> bool:
     with _db() as conn:
         cur = conn.execute("DELETE FROM pxe_isos WHERE id = ?", (iso_id,))
-    return cur.rowcount > 0
-
-
-# ----------------------------- PXE 菜单模板 -----------------------------
-
-def list_pxe_menu_templates() -> list[dict[str, Any]]:
-    with _db() as conn:
-        rows = conn.execute(
-            "SELECT * FROM pxe_menu_templates ORDER BY is_default DESC, updated_at DESC"
-        ).fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_pxe_menu_template(tpl_id: int) -> Optional[dict[str, Any]]:
-    with _db() as conn:
-        row = conn.execute("SELECT * FROM pxe_menu_templates WHERE id = ?", (tpl_id,)).fetchone()
-    return dict(row) if row else None
-
-
-def get_default_pxe_menu_template() -> Optional[dict[str, Any]]:
-    with _db() as conn:
-        row = conn.execute(
-            "SELECT * FROM pxe_menu_templates WHERE is_default = 1 ORDER BY updated_at DESC"
-        ).fetchone()
-    return dict(row) if row else None
-
-
-def insert_pxe_menu_template(data: dict[str, Any]) -> int:
-    now = _now()
-    with _db() as conn:
-        if data.get("is_default"):
-            conn.execute("UPDATE pxe_menu_templates SET is_default = 0")
-        cur = conn.execute(
-            "INSERT INTO pxe_menu_templates(name, description, is_default, entries_json, "
-            "global_settings_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
-            (
-                data["name"],
-                data.get("description", ""),
-                1 if data.get("is_default") else 0,
-                data["entries_json"],
-                data.get("global_settings_json", "{}"),
-                now,
-                now,
-            ),
-        )
-    return int(cur.lastrowid or 0)
-
-
-def update_pxe_menu_template(tpl_id: int, data: dict[str, Any]) -> bool:
-    if not data:
-        return False
-    fields = dict(data)
-    fields["updated_at"] = _now()
-    with _db() as conn:
-        if fields.get("is_default"):
-            conn.execute("UPDATE pxe_menu_templates SET is_default = 0 WHERE id != ?", (tpl_id,))
-        cols = ", ".join(f"{k} = ?" for k in fields)
-        cur = conn.execute(
-            f"UPDATE pxe_menu_templates SET {cols} WHERE id = ?", (*fields.values(), tpl_id)
-        )
-    return cur.rowcount > 0
-
-
-def delete_pxe_menu_template(tpl_id: int) -> bool:
-    with _db() as conn:
-        cur = conn.execute("DELETE FROM pxe_menu_templates WHERE id = ?", (tpl_id,))
     return cur.rowcount > 0
 
 
@@ -1002,89 +750,7 @@ def set_default_pxe_install_plan(plan_id: int) -> bool:
     return cur.rowcount > 0
 
 
-# ----------------------------- PXE 客户端注册表 -----------------------------
-
-def list_pxe_clients(group: str = "") -> list[dict[str, Any]]:
-    sql = "SELECT * FROM pxe_clients"
-    args: tuple[Any, ...] = ()
-    if group:
-        sql += " WHERE group_name = ?"
-        args = (group,)
-    sql += " ORDER BY updated_at DESC"
-    with _db() as conn:
-        rows = conn.execute(sql, args).fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_pxe_client_by_mac(mac: str) -> Optional[dict[str, Any]]:
-    mac = str(mac or "").strip().lower()
-    if not mac:
-        return None
-    with _db() as conn:
-        row = conn.execute("SELECT * FROM pxe_clients WHERE mac = ?", (mac,)).fetchone()
-    return dict(row) if row else None
-
-
-def upsert_pxe_client(mac: str, data: dict[str, Any]) -> int:
-    """插入或更新客户端；首次出现时创建，之后按传入字段局部更新。"""
-    mac = str(mac or "").strip().lower()
-    if not mac:
-        return 0
-    existing = get_pxe_client_by_mac(mac)
-    now = _now()
-    with _db() as conn:
-        if existing is None:
-            cur = conn.execute(
-                "INSERT INTO pxe_clients(mac, hostname, ip_address, group_name, assigned_iso_id, "
-                "assigned_template_id, arch, boot_count, last_boot_at, install_status, notes, "
-                "first_seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    mac,
-                    data.get("hostname", ""),
-                    data.get("ip_address", ""),
-                    data.get("group_name", "default"),
-                    data.get("assigned_iso_id"),
-                    data.get("assigned_template_id"),
-                    data.get("arch", ""),
-                    int(data.get("boot_count") or 0),
-                    data.get("last_boot_at", ""),
-                    data.get("install_status", "unknown"),
-                    data.get("notes", ""),
-                    now,
-                    now,
-                ),
-            )
-            return int(cur.lastrowid or 0)
-        fields = {k: v for k, v in data.items() if k in (
-            "hostname", "ip_address", "group_name", "assigned_iso_id", "assigned_template_id",
-            "arch", "boot_count", "last_boot_at", "install_status", "notes",
-        )}
-        if not fields:
-            return int(existing["id"])
-        fields["updated_at"] = now
-        cols = ", ".join(f"{k} = ?" for k in fields)
-        conn.execute(f"UPDATE pxe_clients SET {cols} WHERE mac = ?", (*fields.values(), mac))
-    return int(existing["id"])
-
-
-def delete_pxe_client(mac: str) -> bool:
-    with _db() as conn:
-        cur = conn.execute("DELETE FROM pxe_clients WHERE mac = ?", (str(mac).lower(),))
-    return cur.rowcount > 0
-
-
-def delete_pxe_clients(macs: list[str]) -> int:
-    """批量删除客户端记录，返回实际删除的行数（供清理历史记录用）。"""
-    targets = [str(m or "").strip().lower() for m in (macs or []) if str(m or "").strip()]
-    if not targets:
-        return 0
-    with _db() as conn:
-        cur = conn.executemany("DELETE FROM pxe_clients WHERE mac = ?",
-                               [(m,) for m in targets])
-    return int(cur.rowcount or 0)
-
-
-# ----------------------------- PXE 物理机档案 -----------------------------
+# ----------------------------- 物理机档案（沿用旧表名） -----------------------------
 # 批量装机的"花名册"：序列号是 anaconda 请求应答文件时的唯一寻址键。
 
 _MACHINE_COLS = (
@@ -1339,133 +1005,6 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-
-
-# ----------------------------- 售后技术支持案例 -----------------------------
-#
-# 录入格式（前端「售后技术支持 → 案例录入」的五个字段）：
-#   日志 / 机型 / 系统版本 / 故障原因 / 解决
-# 日志与解决过程往往很长，查询页按关键字在这五列里做 LIKE 全匹配，
-# 机型与系统版本另外提供精确筛选项（数据源是库里已出现过的值）。
-
-_SUPPORT_CASE_COLS = ("id, log_text, machine_model, os_version, fault_cause, "
-                      "resolution, attachments, created_at, updated_at")
-
-
-def _to_support_case(row: sqlite3.Row) -> dict[str, Any]:
-    return {
-        "id": row["id"],
-        "log_text": row["log_text"] or "",
-        "machine_model": row["machine_model"] or "",
-        "os_version": row["os_version"] or "",
-        "fault_cause": row["fault_cause"] or "",
-        "resolution": row["resolution"] or "",
-        "attachments": json.loads(row["attachments"] or "[]"),
-        "created_at": row["created_at"],
-        "updated_at": row["updated_at"],
-    }
-
-
-def list_support_cases(keyword: str = "", machine_model: str = "",
-                       os_version: str = "", limit: int = 200,
-                       offset: int = 0) -> dict[str, Any]:
-    """按关键字 / 机型 / 系统版本查案例，返回 {items, total}。
-
-    关键字在日志、机型、系统版本、故障原因、解决五列里 OR LIKE，
-    避免运维记不清该去哪一列搜。
-    """
-    where: list[str] = []
-    params: list[Any] = []
-    kw = (keyword or "").strip()
-    if kw:
-        like = f"%{kw}%"
-        where.append("(" + " OR ".join(
-            f"{col} LIKE ?" for col in
-            ("log_text", "machine_model", "os_version", "fault_cause", "resolution")
-        ) + ")")
-        params.extend([like] * 5)
-    model = (machine_model or "").strip()
-    if model:
-        where.append("machine_model = ?")
-        params.append(model)
-    osv = (os_version or "").strip()
-    if osv:
-        where.append("os_version = ?")
-        params.append(osv)
-    clause = (" WHERE " + " AND ".join(where)) if where else ""
-    limit = max(1, min(int(limit or 200), 1000))
-    offset = max(0, int(offset or 0))
-    with _db() as conn:
-        total = conn.execute(
-            f"SELECT COUNT(*) AS n FROM support_cases{clause}", params).fetchone()["n"]
-        rows = conn.execute(
-            f"SELECT {_SUPPORT_CASE_COLS} FROM support_cases{clause} "
-            f"ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?",
-            (*params, limit, offset)).fetchall()
-    return {"items": [_to_support_case(r) for r in rows], "total": total}
-
-
-def get_support_case(case_id: str) -> Optional[dict[str, Any]]:
-    with _db() as conn:
-        row = conn.execute(
-            f"SELECT {_SUPPORT_CASE_COLS} FROM support_cases WHERE id = ?",
-            (case_id,)).fetchone()
-    return _to_support_case(row) if row else None
-
-
-def add_support_case(data: dict[str, Any]) -> dict[str, Any]:
-    case_id = str(uuid.uuid4())
-    now = _now()
-    with _db() as conn:
-        conn.execute(
-            "INSERT INTO support_cases(id, log_text, machine_model, os_version, "
-            "fault_cause, resolution, attachments, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            (
-                case_id,
-                data["log_text"],
-                data.get("machine_model", ""),
-                data.get("os_version", ""),
-                data["fault_cause"],
-                data["resolution"],
-                json.dumps(data.get("attachments") or [], ensure_ascii=False),
-                now,
-                now,
-            ),
-        )
-    result = get_support_case(case_id)
-    assert result is not None
-    return result
-
-
-def update_support_case(case_id: str, data: dict[str, Any]) -> Optional[dict[str, Any]]:
-    fields: dict[str, Any] = {"updated_at": _now()}
-    for key in ("log_text", "machine_model", "os_version", "fault_cause", "resolution", "attachments"):
-        if key in data:
-            fields[key] = json.dumps(data[key], ensure_ascii=False) if key == "attachments" else data[key]
-    cols = ", ".join(f"{k} = ?" for k in fields)
-    with _db() as conn:
-        conn.execute(f"UPDATE support_cases SET {cols} WHERE id = ?",
-                     (*fields.values(), case_id))
-    return get_support_case(case_id)
-
-
-def delete_support_case(case_id: str) -> bool:
-    with _db() as conn:
-        cur = conn.execute("DELETE FROM support_cases WHERE id = ?", (case_id,))
-    return cur.rowcount > 0
-
-
-def support_case_filters() -> dict[str, list[str]]:
-    """机型 / 系统版本的筛选项：库里已出现过的值（去重、排序、去掉空值）。"""
-    out: dict[str, list[str]] = {"machine_model": [], "os_version": []}
-    with _db() as conn:
-        for key, col in (("machine_model", "machine_model"), ("os_version", "os_version")):
-            rows = conn.execute(
-                f"SELECT DISTINCT {col} AS v FROM support_cases "
-                f"WHERE {col} IS NOT NULL AND TRIM({col}) <> '' "
-                f"ORDER BY {col}").fetchall()
-            out[key] = [r["v"] for r in rows]
-    return out
 
 
 # ----------------------------- 实施信息表 -----------------------------

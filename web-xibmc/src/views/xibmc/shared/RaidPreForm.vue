@@ -7,7 +7,7 @@ import { previewPlanRaidApi, previewRaidScriptApi } from '#/api/core/installPlan
 
 /**
  * RAID %pre 表单 + 预览（装机方案用）。
- * 与旧版「PXE 服务 → 安装镜像方案」里的 RAID 预览等价。
+ * 与装机方案中的 RAID 预览等价。
  */
 
 export interface RaidModel {

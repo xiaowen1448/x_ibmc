@@ -1,18 +1,7 @@
-/** 资产库 / 系统配置 / 知识库接口（/api/assets、/api/settings、/api/models、/api/os-catalog、/api/images、/api/unattended、/api/preos）。 */
+/** 系统配置 / 知识库接口（/api/settings、/api/models、/api/os-catalog、/api/images、/api/unattended）。 */
 
 import { requestClient } from '#/api/request';
 import { uploadFile } from '#/api/upload';
-
-export type AssetKind = 'image' | 'driver' | 'tool';
-
-export interface AssetItem {
-  id: string;
-  kind: AssetKind;
-  name: string;
-  path: string;
-  meta: Record<string, any>;
-  created_at: string;
-}
 
 export interface MediaSettings {
   iso_dir: string;
@@ -84,25 +73,6 @@ export async function updateAccountApi(accountId: string, data: {
 export async function resolveAccountApi(accountId: string): Promise<{ username: string; password: string; note: string }> {
   const result = await requestClient.get<{ credential: { username: string; password: string; note: string } }>(`/settings/accounts/${encodeURIComponent(accountId)}/resolve`);
   return result.credential;
-}
-
-// ---------------- 资产 ----------------
-
-export async function listAssetsApi(kind?: AssetKind): Promise<AssetItem[]> {
-  return requestClient.get<AssetItem[]>('/assets', { params: { kind } });
-}
-
-export async function createAssetApi(data: {
-  kind: AssetKind;
-  name: string;
-  path: string;
-  meta?: Record<string, any>;
-}): Promise<AssetItem> {
-  return requestClient.post<AssetItem>('/assets', data);
-}
-
-export async function deleteAssetApi(assetId: string): Promise<{ deleted: boolean }> {
-  return requestClient.delete<{ deleted: boolean }>(`/assets/${assetId}`);
 }
 
 // ---------------- 媒体配置 ----------------
@@ -225,7 +195,7 @@ export async function copyLocalImageApi(localPath: string): Promise<any> {
   return requestClient.post('/images/copy-local', { local_path: localPath });
 }
 
-// ---------------- 无人值守 / preos ----------------
+// ---------------- 无人值守 ----------------
 
 export async function createUnattendedApi(data: any): Promise<any> {
   return requestClient.post('/unattended/configs', data);
@@ -241,27 +211,6 @@ export async function getUnattendedApi(taskId: string): Promise<string> {
 
 export async function deleteUnattendedApi(taskId: string): Promise<{ ok: boolean }> {
   return requestClient.delete<{ ok: boolean }>(`/unattended/${taskId}`);
-}
-
-export async function createRaidScriptApi(data: any): Promise<any> {
-  return requestClient.post('/preos/raid-scripts', data);
-}
-
-export async function createBootScriptApi(data: any): Promise<any> {
-  return requestClient.post('/preos/boot-scripts', data);
-}
-
-
-export async function listPreosScriptsApi(): Promise<any> {
-  return requestClient.get('/preos/scripts');
-}
-
-export async function getPreosScriptApi(taskId: string): Promise<string> {
-  return requestClient.get<string>(`/preos/scripts/${taskId}`);
-}
-
-export async function deletePreosScriptApi(taskId: string): Promise<{ ok: boolean }> {
-  return requestClient.delete<{ ok: boolean }>(`/preos/scripts/${taskId}`);
 }
 
 // ---------------- 界面品牌（左上角 logo / 名称 / 标题） ----------------

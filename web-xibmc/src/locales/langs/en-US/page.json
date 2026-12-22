@@ -5,16 +5,10 @@
     "tasks": "Tasks",
     "config": "Settings",
     "cred": "Default Passwords",
-    "records": "Records",
-    "logpull": "Logs",
-    "apitest": "API Test",
     "gpu": "GPU Drivers",
     "implementation": "Implementation Records",
     "tftp": "tftpd Service",
     "images": "Image Library",
-    "support": "Support Cases",
-    "supportQuery": "Case Search",
-    "supportEntry": "New Case",
     "servers": "Servers",
     "stress": "Stress Test"
   }

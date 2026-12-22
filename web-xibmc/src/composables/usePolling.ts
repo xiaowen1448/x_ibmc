@@ -1,8 +1,7 @@
 /**
  * 统一轮询。
  *
- * 旧版原生前端散落 5 处 setInterval（tasks/records 3s、GPU 2s、logpull 3s、
- * pxe-local 日志 2s、provision 5s），且都要靠 `currentView` 手动判断。
+ * 任务、GPU 与日志页面按各自节奏轮询，并由 `currentView` 控制启停。
  * 这里收敛成一个 composable：组件卸载自动清理，`enabled` 可响应式开关。
  */
 import { onUnmounted, ref, watch, type Ref } from 'vue';

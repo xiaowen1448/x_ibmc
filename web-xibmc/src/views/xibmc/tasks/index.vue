@@ -44,7 +44,6 @@ const KIND_LABELS: Record<string, string> = {
   provision: '装机',
   raid: '配置 RAID',
   collect: '获取机器配置',
-  pxe_install: 'PXE安装',
   power: '电源',
   boot: '启动项',
   media: '虚拟媒体',
@@ -57,7 +56,6 @@ const filters = [
   { label: '装机', value: 'provision' },
   { label: '配置 RAID', value: 'raid' },
   { label: '获取机器配置', value: 'collect' },
-  { label: 'PXE安装', value: 'pxe_install' },
 ];
 
 const rows = ref<TaskItem[]>([]);
@@ -268,20 +266,6 @@ loadBmcs();
 
         <JsonPreview :data="detail.params" title="任务参数" />
         <JsonPreview :data="detail.result" title="执行结果" />
-
-        <Card
-          v-if="detail.result?.pxe"
-          size="small"
-          title="PXE 引导配置"
-        >
-          <Descriptions bordered :column="1" size="small">
-            <DescriptionsItem label="ISO">{{ detail.result.pxe.iso || '—' }}</DescriptionsItem>
-            <DescriptionsItem label="ISO URL">{{ detail.result.pxe.iso_url || '—' }}</DescriptionsItem>
-            <DescriptionsItem label="配置文件">{{ detail.result.pxe.config_path || '—' }}</DescriptionsItem>
-            <DescriptionsItem label="媒体基址">{{ detail.result.pxe.media_base_url || '—' }}</DescriptionsItem>
-          </Descriptions>
-          <JsonPreview :data="detail.result.pxe.pxe_content" title="引导配置内容" />
-        </Card>
 
         <JsonPreview
           v-if="detail.result?.per_bmc"

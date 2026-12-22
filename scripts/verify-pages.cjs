@@ -34,19 +34,17 @@ const BASE = process.argv[2] ?? 'http://127.0.0.1:8787';
 
 const ROUTES = [
   'overview',
+  'servers',
+  'servers/os-config',
+  'images',
+  'gpu',
+  'tftp',
   'tasks',
   'config',
-  'cred',
-  'pxe/workbench',
-  'pxe/service',
-  'pxe/menu',
-  'pxe/clients',
-  'pxe/remote',
-  'images',
-  'records',
-  'logpull',
-  'apitest',
-  'gpu',
+  'stress',
+  'implementation',
+  'execution',
+  'users',
 ];
 
 (async () => {

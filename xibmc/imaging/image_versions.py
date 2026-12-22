@@ -1,18 +1,15 @@
-"""PXE 镜像目录的「OS 家族 + 版本」寻址体系。
+"""镜像版本目录的「OS 家族 + 版本」寻址体系。
 
 背景：解压目录原来只有一层 ``IMAGES_ROOT/<os_type>``（``ubuntu`` / ``centos`` …），
 同家族不同版本的 ISO 解压后会**互相覆盖**，现场想同时保留 22.04 与 24.04
 是不可能的。本模块把版本收进目录名：
 
-    data/pxe/images/ubuntu-24.04/vmlinuz      # 新布局（带版本）
-    data/pxe/images/ubuntu/vmlinuz            # 旧布局（无版本，仍被识别）
+    data/image_versions/ubuntu-24.04/vmlinuz   # 新布局（带版本）
+    data/image_versions/ubuntu/vmlinuz         # 旧布局（无版本，仍被识别）
 
-``image_key`` 就是菜单里引用的那一层目录名（``os_key``），因此
-``menu.default_menu`` / ``menu_template`` / HTTP 分发三处共用同一套寻址规则。
+``image_key`` 就是镜像版本目录名，供镜像库与安装方案共同定位版本。
 
-设计取舍：用一层扁平目录而不是 ``<os_type>/<version>`` 两层，因为 iPXE 菜单里
-的路径是 ``${base}/pxe/images/<key>/vmlinuz``，扁平 key 可以直接嵌入，
-不需要在渲染时再拼两层；同时也兼容历史数据与手工整理的目录。
+目录采用一层扁平 key，同时兼容 ``<os_type>/<version>`` 两层布局和手工整理目录。
 """
 
 from __future__ import annotations
@@ -25,7 +22,7 @@ from .. import config
 
 # 镜像根目录。这里直接按 config 推导而不是 `from .service import IMAGES_ROOT`：
 # service 本身要 import 本模块（渲染菜单时列镜像），反向导入会构成循环。
-IMAGES_ROOT = config.DATA_DIR / "pxe" / "images"
+IMAGES_ROOT = config.DATA_DIR / "image_versions"
 
 # 与 iso_catalog.detect_os_type 的返回值保持一致；额外的 pe/soft 是
 # 工具盘与工具包目录，也按同样规则寻址。

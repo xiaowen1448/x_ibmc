@@ -264,7 +264,7 @@ class HuaweiOemStorageMixin:
                 C_RAID,
                 f"无法获取物理盘的数字 DriveID：{'；'.join(missing)}。"
                 f"建卷必须用 Oem.{self.oem_namespace}.DriveID，"
-                "请确认固件版本，或改用 PXE 引导执行 storcli 配置",
+                "请确认固件版本，或改用 LiveCD 环境执行 storcli 配置",
             )
         return ids
 
@@ -427,7 +427,7 @@ class HuaweiOemStorageMixin:
                     C_RAID,
                     f"华为/超聚变不支持在线变更 RAID 级别（当前 {current} → 请求 {wanted}）。"
                     "官方 Redfish 未暴露迁移接口，需删除阵列后按新级别重建，"
-                    "或用 PXE 引导执行 storcli 在线迁移。删除会永久销毁数据，请确认已备份。",
+                    "或用 LiveCD 环境执行 storcli 在线迁移。删除会永久销毁数据，请确认已备份。",
                 )
         await super().update_volume(spec)
 
@@ -594,7 +594,7 @@ class HuaweiAdapter(HuaweiOemStorageMixin, RedfishAdapter):
             raise NotSupported(
                 C_RAID,
                 "华为老卡（如 LSI SAS3008）不暴露 Redfish Volumes，无法带外建卷；"
-                "新卡（SP186/SP196）走 Oem.Huawei 建卷。降级：PXE 引导进 Linux 微系统执行 storcli，"
+                "新卡（SP186/SP196）走 Oem.Huawei 建卷。降级：LiveCD 进 Linux 微系统执行 storcli，"
                 f"或开机 Ctrl+R 手工配置。（{exc.hint or '无 Volumes 资源'}）",
             ) from exc
 
@@ -861,7 +861,7 @@ class InspurAdapter(RedfishAdapter):
                 "raid",
                 "浪潮部分机型 RAID 卡未暴露 Redfish Volumes（NF5280M5 老固件 Storages 成员"
                 "在主机下电时返回 500），需按机型确认；"
-                f"降级：PXE 引导执行 storcli 或开机 Ctrl+R 配置。（{exc.hint or '无 Volumes 资源'}）",
+                f"降级：LiveCD 执行 storcli 或开机 Ctrl+R 配置。（{exc.hint or '无 Volumes 资源'}）",
             ) from exc
 
 
@@ -977,5 +977,5 @@ class XfusionAdapter(HuaweiOemStorageMixin, RedfishAdapter):
                 C_RAID,
                 "超聚变新卡（SR450C-M 等 MegaRAID）支持 Redfish 带外建卷；"
                 "SAS3008 等 HBA 直通卡不暴露 Volumes，无法带外配置。"
-                f"降级：PXE 引导执行 storcli 或开机 Ctrl+R。（{exc.hint or '无 Volumes 资源'}）",
+                f"降级：LiveCD 执行 storcli 或开机 Ctrl+R。（{exc.hint or '无 Volumes 资源'}）",
             ) from exc

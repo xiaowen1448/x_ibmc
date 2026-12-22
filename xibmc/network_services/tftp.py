@@ -1,6 +1,6 @@
 """独立 TFTP 服务（纯标准库实现）。
 
-不依赖 tftpd-hpa：在本进程内监听 UDP 69，仅实现 PXE 引导所需的只读传输
+不依赖 tftpd-hpa：在本进程内监听 UDP 69，提供文件读写传输
 （RRQ），支持 blksize 选项协商（RFC 2347 / RFC 2348）。
 
 安全约束：所有请求的文件名都会解析后校验必须位于 tftp_root 之内，
@@ -78,27 +78,6 @@ def safe_resolve(root: Path, filename: str) -> Optional[Path]:
     except (OSError, ValueError):
         return None
     return target
-
-
-def looks_like_traversal(filename: str) -> bool:
-    """判断文件名是否像一次目录穿越尝试（用于决定要不要做别名兜底）。
-
-    穿越请求一律拒绝、绝不用别名兜底去"抢救"——那会把攻击请求掩盖成
-    正常的引导文件请求，日志就看不出来了。
-
-    注意 **单独的前导斜杠不算穿越**：UEFI 规范的"可移动媒体默认路径"
-    就是 ``\\EFI\\BOOT\\BOOTX64.EFI``，联想/浪潮/超聚变的固件都这么发。
-    这类名字要靠别名兜底映射到实际部署的固件，而不是当成攻击拒绝。
-    真正要拦的是：``..`` 上跳、Windows 盘符、UNC 前缀。
-    """
-    raw = (filename or "").strip().replace("\\", "/")
-    if not raw:
-        return True
-    if len(raw) >= 2 and raw[1] == ":":
-        return True          # 盘符：C:/bootx64.efi
-    if raw.startswith("//"):
-        return True          # UNC：//server/share/...
-    return ".." in raw.split("/")
 
 
 def readable_file(path: Optional[Path]) -> bool:
@@ -179,7 +158,7 @@ class TFTPService:
 
         self._sock = sock
         self._stop.clear()
-        self._thread = threading.Thread(target=self._serve, name="local-pxe-tftp", daemon=True)
+        self._thread = threading.Thread(target=self._serve, name="tftp-server", daemon=True)
         self.running = True
         self._thread.start()
         self._log("info", f"TFTP 已启动：{self.bind_ip}:{self.port}（根目录 {self.root}）")
@@ -235,7 +214,7 @@ class TFTPService:
                 continue
             self.stats["requests"] += 1
             threading.Thread(target=self._handle_rrq, args=(pkt, addr),
-                             name="local-pxe-tftp-xfer", daemon=True).start()
+                             name="tftp-transfer", daemon=True).start()
 
     # ---------- 传输处理 ----------
     def _handle_rrq(self, pkt: bytes, addr: tuple[str, int]) -> None:
@@ -251,27 +230,12 @@ class TFTPService:
             self._send_error(addr, ERR_ILLEGAL_OP, f"不支持的传输模式：{mode}")
             self.stats["denied"] += 1
             return
-        # PXE 引导一律按二进制处理，netascii 的换行转换会破坏固件
+        # 文件传输统一按二进制处理，避免 netascii 换行转换破坏内容。
         if mode != "octet":
             self._log("warn", f"{addr[0]} 请求 {filename} 使用 {mode} 模式，已按 octet 处理")
 
         target = safe_resolve(self.root, filename)
         served = filename
-        if target is None or not readable_file(target):
-            # 精确命中失败。两种可能：
-            #   1) 固件按硬编码名字请求（\EFI\BOOT\BOOTX64.EFI、pxelinux.0），
-            #      与我们部署的文件名不同 → 按别名兜底；
-            #   2) 真的是目录穿越 → 仍然拒绝，不用别名把攻击请求掩盖掉。
-            if target is None and looks_like_traversal(filename):
-                self._send_error(addr, ERR_ACCESS_VIOLATION, "非法文件名")
-                self.stats["denied"] += 1
-                self._log("warn", f"拒绝越界文件名：{filename!r} 来自 {addr[0]}")
-                return
-            alias = self._resolve_alias(filename)
-            if alias is not None:
-                target, served = alias
-                self._log("info", f"按固件别名提供 {filename!r} → {served}"
-                                  f"（来自 {addr[0]}）")
         if target is None:
             self._send_error(addr, ERR_ACCESS_VIOLATION, "非法文件名")
             self.stats["denied"] += 1
@@ -302,9 +266,7 @@ class TFTPService:
                     continue
                 blksize = max(_MIN_BLKSIZE, min(requested, _MAX_BLKSIZE))
             elif name == "tsize":
-                # RFC 2348：客户端发 tsize=0 询问文件大小，服务端在 OACK 里
-                # 回实际值。部分 UEFI PXE 栈（浪潮/超聚变旧款）拿不到 tsize
-                # 就认为协商失败直接放弃，所以这个选项必须应答。
+                # 客户端发 tsize=0 询问文件大小，服务端在 OACK 里回实际值。
                 pass
         if requested_opts:
             self._log("info", f"TFTP 请求 {served} ← {addr[0]}（"
@@ -335,7 +297,7 @@ class TFTPService:
             oack = self._build_oack(want_opts, blksize, size)
             if oack:
                 # RFC 2347：OACK 之后**直接开始传数据**，不等 ACK 0。
-                # 实测 PXE ROM 拿 tsize=0 探体积时，收到 OACK 就坐着等
+                # 实测部分客户端拿 tsize=0 探体积时，收到 OACK 会等待应答
                 # DATA 1、永远不发 ACK 0——等它就把传输卡死（超时重传也
                 # 于事无补），客户端只能重发 RRQ 再来一遍；实时动态里的
                 # 「OACK 协商失败」就是这一步。发完 OACK 直接进 _send_file，
@@ -430,43 +392,6 @@ class TFTPService:
                         return True
                     continue                    # 别的块号：忽略，继续等
         return False
-
-    def _resolve_alias(self, filename: str) -> Optional[tuple[Path, str]]:
-        """按固件硬编码的文件名找替代文件，返回 ``(路径, 实际文件名)``。
-
-        两类兜底：
-
-        1. **别名表**：``\\EFI\\BOOT\\BOOTX64.EFI`` / ``pxelinux.0`` 这类
-           固件写死的名字 → 本服务实际部署的 iPXE 固件（见
-           ``bootfiles.TFTP_NAME_ALIASES``）。只认基名，固件找的是
-           "这个架构的引导程序"，与目录无关。
-        2. **大小写**：Linux 上 ``IPXE.EFI`` 与 ``ipxe.efi`` 不是同一个
-           文件，但固件确实会改成大写请求同一份文件。只扫根目录一层，
-           带子目录的请求交给别名表处理，避免整树扫描。
-
-        找不到返回 None，由调用方按"文件不存在"处理。
-        """
-        from .bootfiles import alias_candidates, normalize_tftp_name
-
-        for cand in alias_candidates(filename):
-            path = safe_resolve(self.root, cand)
-            if readable_file(path):
-                return path, cand
-
-        key = normalize_tftp_name(filename)
-        if not key or "/" in key:
-            return None
-        try:
-            entries = list(os.scandir(self.root))
-        except OSError:
-            return None
-        for entry in entries:
-            try:
-                if entry.is_file() and entry.name.lower() == key:
-                    return self.root / entry.name, entry.name
-            except OSError:
-                continue
-        return None
 
     def _build_oack(self, want: set[str], blksize: int, size: int) -> bytes:
         """按客户端请求的选项构造 OACK；没有可应答选项时返回空串。

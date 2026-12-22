@@ -321,7 +321,7 @@ def render_autoinstall(plan: PartitionPlan) -> str:
     早年这里用 ``disk: sda`` 且把每个分区的键平铺在同一层级，YAML 解析出来
     是字典（还是重复键），subiquity 遍历 ``config`` 时拿到字符串键，现场报
     ``finish: subiquity/apply_autoinstall_config: string indices must be
-    integers`` 并掉进调试 shell——即「PXE 引导 Ubuntu Server 24.04 后
+    integers`` 并掉进调试 shell——即「无人值守安装 Ubuntu Server 24.04 后
     没有自动安装」的那类崩溃。
     """
     if not plan.is_structured:

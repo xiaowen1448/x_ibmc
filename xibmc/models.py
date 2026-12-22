@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic import BaseModel, Field
 
@@ -252,21 +252,3 @@ class TaskOut(BaseModel):
     result: Optional[dict] = None
     created_at: str
     updated_at: str
-
-
-# --------------------------- 资产库（镜像/驱动/工具） ---------------------------
-
-class AssetIn(BaseModel):
-    kind: Literal["image", "driver", "tool"]
-    name: str
-    path: str = ""
-    meta: dict = Field(default_factory=dict)
-
-
-class AssetOut(BaseModel):
-    id: str
-    kind: str
-    name: str
-    path: str = ""
-    meta: dict = Field(default_factory=dict)
-    created_at: str

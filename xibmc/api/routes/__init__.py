@@ -4,13 +4,11 @@
   discovery.py 本机网卡 / iBMC 扫描
   bmcs.py      BMC 资产 / 状态 / 识别 / 电源 / 启动项 / 虚拟媒体
   tasks.py     RAID / 装机 / 采集任务 + 任务查询与启停
-  assets.py    镜像 / 驱动 / 工具资产库
   reports.py   硬件配置 / SN 报表导出（.xlsx）
   install_plans.py 装机方案、默认参数与安装脚本预览
   media.py     ISO 文件服务（挂到根路径）
   imagelib.py  镜像库：本地目录 / 可用镜像 / 联网与手动下载
-  log_pull.py  远端 Linux/Windows 日志拉取与推送上传
-  support.py   售后技术支持案例查询与录入（日志/机型/系统版本/故障原因/解决）
+  log_pull.py  操作系统配置中的日志采集与推送接口
   stress.py    压力测试：CPU / 内存 / GPU，客户端（本机）与远程（SSH / WinRM）两种方式
 """
 
@@ -18,13 +16,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from . import (assets, auth, bmcs, discovery, dism_client, gpu, imagelib, implementation, ipmi_client, os_config,
-               install_plans, log_pull, media, reports,
-               stress, support, system, tasks, test, tftp, tftpd64, users)
+from . import (auth, bmcs, discovery, dism_client, gpu, imagelib, implementation, ipmi_client, os_config,
+               install_plans, log_pull, media, reports, stress, system, tasks, test, tftp, tftpd64, users)
 
 router = APIRouter()
-for _sub in (system, auth, discovery, bmcs, tasks, assets, test, gpu, reports, install_plans,
-             imagelib, log_pull, stress, support,
+for _sub in (system, auth, discovery, bmcs, tasks, test, gpu, reports, install_plans,
+             imagelib, log_pull, stress,
              implementation, ipmi_client, dism_client, os_config, tftp, tftpd64, users):
     router.include_router(_sub.router)
 

@@ -9,7 +9,7 @@ import { usePolling } from '#/composables/usePolling';
 
 /**
  * 终端风格日志面板。
- * 对应旧版 PXE 服务日志（`#lp-log-output`）与远端服务日志（`#pxe-log-output`）：
+ * 对应本地服务日志（`#lp-log-output`）与远端服务日志（`#service-log-output`）：
  * 行数控制 + 实时刷新开关 + 深色等宽渲染。
  */
 interface Props {

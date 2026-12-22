@@ -2,15 +2,14 @@
 
 背景（对应"抛弃解包、按需直读 ISO 内部文件"的重构）：
 
-老链路把每个 ISO 整盘解到 ``data/pxe/trees``（现场 8 个镜像占了 30GB），
-再把 vmlinuz/initrd 抽到 ``data/pxe/images``，anaconda/casper 靠
-``inst.repo=<目录树>`` / ``netboot=nfs:<目录树>`` 读安装源。磁盘与
+老链路把每个 ISO 整盘解包，再把 vmlinuz/initrd 抽到独立目录，anaconda/casper 靠
+``inst.repo=<目录树>`` / ``nfs:<目录树>`` 读安装源。磁盘与
 一次性提取时间都是 ISO 大小的量级。
 
-思路与 netboot.xyz 一致：**ISO 保持原样，服务端按需读出内部文件**。
+实现思路：**ISO 保持原样，服务端按需读出内部文件**。
 pycdlib 的 ``get_file_byte_extents()`` 能给出文件在 ISO 里的连续字节区间，
 于是读 ``<ISO>/casper/vmlinuz`` 就是一次 ``seek+read``——不解压、不占盘、
-Range 请求天然支持（iPXE 的 httpblock 按 512 字节块随机读，正好命中）。
+Range 请求天然支持按块随机读取。
 
 对外寻址用虚拟路径（``/eiso/id/<n>``、``/eiso/pmd5/<md5>``），
 应答文件里也能直接写 ``$$VT_IMG_ID_HTTP_URL$$`` 当安装源。
@@ -49,7 +48,7 @@ _NAMESPACES: tuple[tuple[str, bool], ...] = (
 # 单个 ISO 句柄池上限：pycdlib open 要解析整张 ISO 的目录结构，
 # 大 ISO（Windows 6.6GB）实测 0.1~0.3s，池太小会让每次请求都重新打开。
 _MAX_OPEN_HANDLES = 6
-# 句柄空闲多久后关闭（秒）：PXE 装机是突发流量，保持几分钟足够覆盖
+# 句柄空闲多久后关闭（秒）：装机是突发流量，保持几分钟足够覆盖
 # 一台机器的整个安装过程（内核→initrd→squashfs→repodata）。
 _HANDLE_IDLE_TTL = 300
 
@@ -120,7 +119,7 @@ class EisoFile:
     def read_range(self, start: int, length: int) -> bytes:
         """读 ``[start, start+length)`` 区间，跨区间自动拼接。
 
-        iPXE 的 httpblock 用 512 字节块随机读，Range 请求可能落在任意
+        客户端按块随机读时，Range 请求可能落在任意
         区间边界上，所以这里不能假设"一次 read 覆盖一个区间"。
         """
         if start < 0 or length <= 0 or start >= self._size:
@@ -597,7 +596,7 @@ _INDEX_LOCK = threading.Lock()
 def iso_dir() -> Path:
     """ISO 服务目录（原版 ISO 的存放处，``data/images``）。
 
-    走 ``xibmc.pxe.iso_dir()`` 而不是自己拼 ``config.DATA_DIR``：那是
+    走 ``xibmc.media.iso_dir()`` 而不是自己拼 ``config.DATA_DIR``：那是
     全项目唯一的 ISO 目录访问点（尊重 settings 里的自定义目录），
     两处各算一份必然漂移。
     """
@@ -632,6 +631,6 @@ def housekeep() -> int:
 
 
 def housekeep_all() -> int:
-    """强制关闭全部句柄（PXE 服务停止时调用，避免占着 ISO 文件句柄）。"""
+    """强制关闭全部句柄，避免占着 ISO 文件句柄。"""
     _POOL.close_all()
     return 0

@@ -350,7 +350,7 @@ RHEL_KICKSTART_TEMPLATE = r"""# Kickstart file for ${os_name}
 # Install OS instead of upgrade
 install
 
-# 安装源：由内核命令行的 inst.repo= 提供（PXE 场景没有光驱）。
+# 安装源：由内核命令行的 inst.repo= 提供（无人值守场景没有光驱）。
 # 这里**不能**写 cdrom/url --url=：kickstart 的源会覆盖内核行，anaconda 于是
 # 去找不存在的光盘，报 "Error setting up base repository" 后退回交互安装
 # （2026-11-13 现场：CentOS 能进自己的图形安装页，但无人值守不生效）。
@@ -473,10 +473,10 @@ d-i finish-install/reboot_in_progress note
 def _default_base_url(target_ip: str = "") -> str:
     """无人值守配置里控制台对外基址的兜底推断。
 
-    优先用 **PXE 服务的 media_base_url**（监听网卡地址）：PXE 客户端既然
-    能从这儿取到菜单，就一定能访问到它——装机完成回呼（late-commands /
+    优先用 **媒体服务的 media_base_url**（监听网卡地址）：装机客户端既然
+    能从这儿取到安装资源，就一定能访问到它——装机完成回呼（late-commands /
     %post）指向它才有效。不能再兜底到 ``config.HOST``：那是主机的主网卡
-    地址（可能是 WiFi / 办公网），PXE 客户端路由不到，回呼会带着
+    地址（可能是 WiFi / 办公网），装机客户端路由不到，回呼会带着
     ``|| true`` 静默失败，控制台永远等不到"已装机"。
     """
     from .media import media_base_url
@@ -529,7 +529,7 @@ def generate_unattended_config(
     install_method = os_info["install_method"]
     family = os_info["family"]
     
-    # 根据目标 IP 动态选择服务地址：优先 PXE 服务地址（客户端必然可达），
+    # 根据目标 IP 动态选择服务地址：优先媒体服务地址（客户端必然可达），
     # 见 _default_base_url 的说明
     base_url = base_url.strip().rstrip("/") or _default_base_url(target_ip)
     
@@ -692,7 +692,7 @@ part / --fstype=xfs --size=1 --grow"""
     template = Template(RHEL_KICKSTART_TEMPLATE)
     content = template.safe_substitute(
         os_name=os_info["name"],
-        # PXE 场景安装源在内核行 inst.repo= 上；写 cdrom 会让 anaconda 覆盖它
+        # 无人值守场景安装源在内核行 inst.repo= 上；写 cdrom 会让 anaconda 覆盖它
         media_cmd=extra.get(
             "media_cmd",
             "# install source comes from inst.repo= on the kernel command line"),
@@ -917,7 +917,7 @@ def _security_mirror(extra: dict[str, Any], base_url: str = "") -> str:
 def _cdrom_fstab_cleanup_command() -> str:
     """清掉 casper live 安装带进目标系统的 ``/cdrom`` fstab 项。
 
-    现场实证（2026-11-12）：live-server PXE 装机成功后重启，systemd 卡在
+    现场实证（2026-11-12）：live-server 装机成功后重启，systemd 卡在
     ``[FAILED] Failed unmounting cdrom.mount - /cdrom``——casper 的 live
     环境把安装介质挂在 ``/cdrom``，这个挂载项被带进目标系统的
     ``/etc/fstab``，之后每次关机/重启 systemd 都要尝试卸载它；机器上没有
@@ -959,7 +959,7 @@ def _live_env_cdrom_mask_command() -> str:
 def _live_env_snapd_mask_command() -> str:
     """live 环境屏蔽 ``snapd.seeded`` / ``snapd.apparmor``，避免装机结束关机卡死。
 
-    现场实证（2026-11-13，Ubuntu Desktop 24.04 netboot ISO 装机）：装完关机时
+    现场实证（2026-11-13，Ubuntu Desktop 24.04 装机）：装完关机时
     屏幕停在
 
         Starting sysstat-collect.service ...
@@ -1066,7 +1066,7 @@ def _desktop_install_command(base_url: str) -> str:
     """在 late-commands 里从控制台 apt 代理装 ubuntu-desktop。
 
     **为什么不放在 ``packages:`` 里**（2026-11-12 崩溃报告实证）：
-    netboot=NFS 的 live 环境里，subiquity 的 ``apt.mirror-selection`` 只
+    NFS live 环境里，subiquity 的 ``apt.mirror-selection`` 只
     写进了**探测用的临时 overlay**（``/tmp/tmp*/mount``），真正的 ``/target``
     的 apt 源始终是 ``file:/cdrom``（live-server ISO）。ubuntu-desktop 不在
     ISO 里 → ``E: Unable to locate package ubuntu-desktop`` →
@@ -1337,7 +1337,7 @@ def _generate_autoinstall_config(
     #   live-server ISO 的 casper/install-sources.yaml 里默认源是
     #   ``ubuntu-server``，``type: fsimage-layered``——curtin 要在只读的 NFS
     #   树上把基础 squashfs 和增量层做 overlay 再抽出来，这一步在
-    #   ``netboot=nfs`` 现场会直接崩（表现：curtin extract 之后
+    #   NFS live 现场会直接崩（表现：curtin extract 之后
     #   "An error occurred. Press enter to start a shell"）。
     #   ``ubuntu-server-minimal`` 是 ``type: fsimage`` 的单层镜像，cp + 解包
     #   一条路走到黑，570MB（未压缩）也比默认的 1GB 小一半，NFS 流量和内存
@@ -1367,7 +1367,7 @@ def _generate_autoinstall_config(
     # source_id 优先取 source_id，兼容早先文档里的 desktop_source_id。
     # 2026-11-14：桌面条目改走 live-server 引导层（菜单 ubuntu_live_source
     # 重写），安装源与服务器条目同源，默认同样取 ubuntu-server-minimal
-    # （单层 fsimage，netboot=nfs 现场不会崩，见上方注释）；桌面栈由
+    # （单层 fsimage，NFS live 现场不会崩，见上方注释）；桌面栈由
     # late-commands 经 apt 装。确实要用桌面 ISO 引导时才显式传
     # source_id=ubuntu-desktop / ubuntu-desktop-minimal。
     source_id = (str(extra.get("source_id") or "").strip()
@@ -1390,7 +1390,7 @@ def _generate_autoinstall_config(
                                     for p in custom_packages if str(p).strip()))
     elif is_desktop:
         # 桌面版**不列 ubuntu-desktop 元包**：它不在 live-server ISO 里，而
-        # netboot=NFS 环境下目标系统的 apt 源是 file:/cdrom（subiquity 的
+        # NFS live 环境下目标系统的 apt 源是 file:/cdrom（subiquity 的
         # mirror-selection 只写进探测用的临时 overlay，没写进 /target），
         # 列了必报 "Unable to locate package" 退 100、装机失败。
         # 桌面改由 late-commands 从控制台 apt 代理显式安装，
@@ -1417,7 +1417,7 @@ def _generate_autoinstall_config(
     # 现场表现就是装机前停在 "Continue with autoinstall? (yes|no)"。
     # 目标系统的 snapd 屏蔽仍由 late-commands（target_snapd_block）负责。
     bootcmd_block = ""
-    # 桌面包显式安装（仅桌面版）：绕开 netboot=NFS 下 mirror 只写临时
+        # 桌面包显式安装（仅桌面版）：绕开 NFS live 下 mirror 只写临时
     # overlay 导致 "Unable to locate package ubuntu-desktop" 的坑
     desktop_install_line = (f"    - {_desktop_install_command(base_url)}\n"
                             if is_desktop else "")
@@ -1434,16 +1434,16 @@ def _generate_autoinstall_config(
   # 自动更新：只认 security / all（**没有 none**，传 none 会以
   # "Malformed autoinstall in 'updates' section" 直接失败）。
   # 默认 security，同时用 apt 段把「自动下载安装更新」关掉、late-commands
-  # 里禁掉 unattended-upgrades——否则内网 PXE 装机时 subiquity 的
+  # 里禁掉 unattended-upgrades——否则内网装机时 subiquity 的
   # run_unattended_upgrades 会去 security.ubuntu.com 拉更新，取不到就长时间
   # 卡在最后一步（现场表现：装完不重启、屏幕停在 downloading and installing
   # security updates）。要真的装安全更新就把下面两项去掉。
   updates: {_updates_value(extra)}
-  # apt：内网/离线 PXE 装机。
+  # apt：内网/离线装机。
   #
   # 1) mirror-selection.primary 显式列镜像，subiquity 会依次探测、选第一个
   #    可用的。**第一候选是控制台自己的 apt 反向代理**（``<基址>/apt/``）：
-  #    PXE 网段通常没有外网出口，而 packages 里的包（桌面版必有
+  #    内网装机网段通常没有外网出口，而 packages 里的包（桌面版必有
   #    ubuntu-desktop，约 2GB）不在 live-server ISO 里，客户端出不去网时
   #    ``curtin system-install --download-only`` 会退 100、装机直接失败；
   #    控制台代取后客户端只要可达控制台就行（代理已缓存该元包及依赖）。
@@ -1465,7 +1465,7 @@ def _generate_autoinstall_config(
     # 传给 curtin 的 apt 配置原样落进 target 的
     # /etc/apt/apt.conf.d/94curtin-config（curtin apt_config 的 conf 键），
     # 在 configure_apt 阶段生效——正好在装包之前。
-    # 为什么需要：装包走控制台 apt 代理（PXE 客户端没有外网出口），大包
+    # 为什么需要：装包走控制台 apt 代理（装机客户端没有外网出口），大包
     # （linux-firmware 464MB、内核模块 108MB）要下一两分钟；apt 默认
     # Acquire::http::Timeout 120s，慢一点就 "Timeout reached" 退 100。
     conf: |

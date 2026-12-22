@@ -1794,7 +1794,7 @@ class RedfishAdapter(BmcAdapter):
             raise NoVolumesResource(
                 C_RAID,
                 "该 RAID 卡未暴露 Volumes 资源（多为老卡/HBA 直通卡），"
-                "需 PXE 引导执行 storcli 或开机 Ctrl+R 降级配置",
+                "需 LiveCD 执行 storcli 或开机 Ctrl+R 降级配置",
             )
         drives = self._select_drives(target.get("drives", []), list(getattr(spec, "drives", []) or []))
         if not drives:

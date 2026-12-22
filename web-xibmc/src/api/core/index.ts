@@ -5,7 +5,6 @@ export * from './discovery';
 export * from './installPlans';
 export * from './imageLib';
 export * from './logPull';
-export * from './support';
 export * from './apiTest';
 export * from './gpu';
 export * from './ipmiClient';

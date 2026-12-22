@@ -5,7 +5,7 @@ import { Button, Checkbox, Input, InputNumber, Select, Table, message } from 'an
 
 /**
  * 分区定义编辑器（装机方案用）。
- * 与旧版「PXE 服务 → 安装镜像方案」里的分区定义等价，抽出来供配置页复用。
+ * 与装机方案中的分区定义等价，抽出来供配置页复用。
  */
 
 export interface PartitionRow {

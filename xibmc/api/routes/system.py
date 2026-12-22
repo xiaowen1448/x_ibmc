@@ -18,7 +18,7 @@ from typing import Any
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 
-from ... import config, credentials, discovery, media as media_svc, registry, storage, unattended, preos
+from ... import config, credentials, discovery, media as media_svc, registry, storage, unattended
 from ...catalog import OS_CATALOG, by_family, delete_custom_model, family_list, get_model, model_list, save_custom_model
 
 router = APIRouter()
@@ -453,7 +453,7 @@ async def get_os_password() -> dict[str, Any]:
     if configured:
         source = "credentials"
     elif effective and effective != credentials.DEFAULT_OS_PASSWORD:
-        source = "pxe_profile"
+        source = "profile"
     else:
         source = "builtin"
     return {
@@ -736,76 +736,6 @@ async def delete_unattended_config(task_id: str) -> dict[str, Any]:
     return {"ok": True, "deleted": task_id}
 
 
-# ------------------------------ 预启动环境脚本 ------------------------------
-
-@router.post("/preos/raid-scripts")
-async def create_raid_script(payload: dict[str, Any]) -> dict[str, Any]:
-    """创建 RAID 配置脚本。
-    
-    Request Body:
-        hostname: 服务器主机名
-        raid_config: RAID 配置
-            - level: RAID 级别 (0, 1, 5, 6, 10, 50, 60)
-            - drives: 磁盘列表，如 ["0:0", "0:1", "0:2"]
-            - volume_name: 卷名称
-            - jbod_mode: 是否先设置为 JBOD 模式
-    """
-    hostname = payload.get("hostname", "server")
-    raid_config = payload.get("raid_config", {})
-    
-    try:
-        result = preos.generate_raid_script(
-            hostname=hostname,
-            raid_level=raid_config.get("level", "5"),
-            drives=raid_config.get("drives", []),
-            volume_name=raid_config.get("volume_name", "RAID_Volume"),
-            jbod_mode=raid_config.get("jbod_mode", False),
-        )
-        return {
-            "script_id": result["task_id"],
-            "script_url": result["script_url"],
-            "script_path": result["script_path"],
-        }
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"创建 RAID 脚本失败：{exc}") from exc
-
-
-@router.post("/preos/boot-scripts")
-async def create_boot_script(payload: dict[str, Any]) -> dict[str, Any]:
-    """创建预启动环境引导脚本。
-    
-    Request Body:
-        hostname: 服务器主机名
-        remote_scripts_url: 远程脚本 URL
-        network_config: 网络配置
-        wait_for_raid_init: 是否等待 RAID 初始化
-        set_boot_to_disk: 是否设置下次启动为硬盘
-    """
-    hostname = payload.get("hostname", "server")
-    remote_scripts_url = payload.get("remote_scripts_url", "")
-    network_config = payload.get("network_config", {})
-    
-    try:
-        result = preos.generate_preos_boot_script(
-            hostname=hostname,
-            remote_scripts_url=remote_scripts_url,
-            network_dhcp=network_config.get("dhcp", True),
-            ip_address=network_config.get("ip", ""),
-            subnet_mask=network_config.get("mask", ""),
-            gateway=network_config.get("gateway", ""),
-            dns_server=network_config.get("dns", ""),
-            wait_for_init=payload.get("wait_for_raid_init", False),
-            set_boot_to_disk=payload.get("set_boot_to_disk", True),
-        )
-        return {
-            "script_id": result["task_id"],
-            "script_url": result["script_url"],
-            "script_path": result["script_path"],
-        }
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"创建引导脚本失败：{exc}") from exc
-
-
 @router.post("/unattended/configs")
 async def create_unattended_config(payload: dict[str, Any]) -> dict[str, Any]:
     """创建无人值守安装配置。
@@ -836,45 +766,5 @@ async def create_unattended_config(payload: dict[str, Any]) -> dict[str, Any]:
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"创建无人值守配置失败：{exc}") from exc
-
-
-@router.get("/preos/scripts/{task_id}")
-async def get_preos_script(task_id: str):
-    """获取预启动环境脚本文件。
-    
-    根据脚本类型返回相应的内容：
-    - raid_setup: RAID 配置脚本
-    - boot: 引导脚本
-    """
-    # 尝试获取 RAID 脚本
-    script = preos.get_raid_script(task_id)
-    if script:
-        return PlainTextResponse(content=script["script_content"])
-    
-    # 尝试获取引导脚本
-    script = preos.get_boot_script(task_id)
-    if script:
-        return PlainTextResponse(content=script["script_content"])
-    
-    raise HTTPException(status_code=404, detail=f"未找到脚本: {task_id}")
-
-
-@router.get("/preos/scripts")
-async def list_preos_scripts() -> dict[str, Any]:
-    """列出所有预启动环境脚本。"""
-    scripts = preos.list_scripts()
-    return {
-        "count": len(scripts),
-        "scripts": scripts,
-    }
-
-
-@router.delete("/preos/scripts/{task_id}")
-async def delete_preos_script(task_id: str) -> dict[str, Any]:
-    """删除预启动环境脚本。"""
-    deleted = preos.delete_script(task_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail=f"未找到脚本: {task_id}")
-    return {"ok": True, "deleted": task_id}
 
 

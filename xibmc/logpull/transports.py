@@ -8,8 +8,7 @@
 - ``WinrmTransport``：内置极简 WS-Man 客户端（``requests`` + SOAP，Basic 认证）。
   服务器版默认开 ``Enable-PSRemoting`` 即可用，不引入第三方依赖。
 
-为什么不给 Windows 单独做一个常驻客户端：三条通道全部复用系统自带能力，
-见 agent_script.py 的推送脚本（计划任务调度、跑完即退）。
+两种通道都复用系统自带能力，不引入常驻客户端。
 """
 
 from __future__ import annotations

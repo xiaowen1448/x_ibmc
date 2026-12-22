@@ -75,11 +75,11 @@ echo.
 echo [OK] x_ibmc 已在后台运行
 if "!BIND!"=="0.0.0.0" (
     echo      本机访问 : http://127.0.0.1:%PORT%/
-    echo      局域网   : http://^<本机IP^>:%PORT%/  ^（PXE / 虚拟媒体可被 BMC 与客户端访问^）
+    echo      局域网   : http://^<本机IP^>:%PORT%/  ^（BMC 与客户端可访问^）
 ) else (
     echo      本机访问 : http://!BIND!:%PORT%/
     echo      提示     : 当前仅绑定 !BIND!，其他机器无法访问；
-    echo                 如需 PXE 引导，请把 xibmc.env 的 XIBMC_HOST 改为 0.0.0.0
+    echo                 如需局域网访问，请把 xibmc.env 的 XIBMC_HOST 改为 0.0.0.0
 )
 echo      日志     : %LOGFILE%
 echo      停止     : stop.bat
