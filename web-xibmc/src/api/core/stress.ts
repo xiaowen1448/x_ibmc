@@ -632,6 +632,8 @@ export interface GpuPackage {
 }
 
 export interface GpuPackageProgress {
+  component?: string;
+  phase?: 'download_progress' | 'upload_progress';
   file: string;
   remote_path?: string;
   status: 'downloading' | 'verifying' | 'uploading' | 'done' | 'skipped';
@@ -641,6 +643,13 @@ export interface GpuPackageProgress {
   total: number;
   sha256?: string;
   message?: string;
+}
+
+export interface GpuStepPackageProgress {
+  component?: string;
+  file: string;
+  download_progress?: GpuPackageProgress;
+  upload_progress?: GpuPackageProgress;
 }
 
 export interface GpuJob {
@@ -653,11 +662,16 @@ export interface GpuJob {
   steps: {
     key: string;
     title: string;
-    status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+    status: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'warning';
     started_at: number;
     finished_at: number;
+    error?: string;
+    version?: string;
+    warning?: string;
+    output?: string;
     download_progress?: GpuPackageProgress;
     upload_progress?: GpuPackageProgress;
+    package_progress?: Record<string, GpuStepPackageProgress>;
   }[];
   error: string;
   created_at: number;

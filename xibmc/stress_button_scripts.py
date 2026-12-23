@@ -239,6 +239,8 @@ log "installing NVIDIA driver ${DRIVER_VERSION}"
 log "installing CUDA Toolkit ${CUDA_VERSION}"
 "$CUDA_RUN" --silent --toolkit --override
 
+mkdir -p /usr/local/bin
+ln -sfn /usr/local/cuda/bin/nvcc /usr/local/bin/nvcc
 cat >/etc/profile.d/xibmc-cuda.sh <<'EOF'
 export PATH=/usr/local/cuda/bin${PATH:+:$PATH}
 export LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
@@ -249,7 +251,8 @@ rm -f "$DRIVER_RUN" "$CUDA_RUN"
 touch /tmp/xibmc-gpu-reboot-required
 
 command -v nvidia-smi >/dev/null 2>&1 || { log "nvidia-smi is missing after installation"; exit 5; }
-[ -x /usr/local/cuda/bin/nvcc ] || { log "nvcc is missing after installation"; exit 6; }
+command -v nvcc >/dev/null 2>&1 || { log "nvcc is missing from PATH after installation"; exit 6; }
+nvcc --version >/dev/null 2>&1 || { log "nvcc is not executable after installation"; exit 7; }
 log "NVIDIA driver and CUDA installed; reboot may be required"
 """
 
@@ -272,6 +275,7 @@ elif command -v yum >/dev/null 2>&1; then
   yum remove -y 'nvidia*' 'cuda*' || true
 fi
 rm -rf /usr/local/cuda*
+rm -f /usr/local/bin/nvcc
 rm -f /etc/profile.d/xibmc-cuda.sh /tmp/xibmc-gpu-reboot-required
 ldconfig || true
 log "NVIDIA driver and CUDA removed; reboot may be required"
@@ -308,7 +312,7 @@ install_packages() {
   fi
 }
 
-install_packages curl wget tar gzip bash python3
+install_packages curl wget tar gzip bash python3 net-tools pciutils
 mkdir -p /tmp/xibmc-ascend
 fetch_run() {
   local url="$1" local_path="$2" target="$3"
@@ -336,6 +340,19 @@ verify_driver() {
   npu-smi info
 }
 
+require_ascend_device() {
+  command -v lspci >/dev/null 2>&1 || { log "lspci is missing"; return 1; }
+  if ! lspci -nn 2>/dev/null | grep -qiE 'ascend|npu|19e5'; then
+    log "未检测到昇腾 NPU 设备（lspci 无 Ascend/NPU 设备），停止安装"
+    return 1
+  fi
+}
+
+require_ascend_driver() {
+  command -v npu-smi >/dev/null 2>&1 || { log "Ascend driver is not installed (npu-smi missing)"; return 1; }
+  npu-smi info >/dev/null 2>&1 || { log "Ascend NPU is not ready"; return 1; }
+}
+
 install_cann_ops() {
   local index url local_path filename target
   local -a ops_urls ops_locals
@@ -350,12 +367,16 @@ install_cann_ops() {
     target="/tmp/xibmc-ascend/$filename"
     log "installing Ascend CANN operator package: $filename"
     fetch_run "$url" "$local_path" "$target"
-    "$target" --install
+    "$target" --install --quiet
   done
 }
 
 case ",$COMPONENTS," in
   *,driver,*|*,firmware,*) ensure_ascend_user ;;
+esac
+
+case ",$COMPONENTS," in
+  *,driver,*|*,firmware,*|*,cann,*) require_ascend_device ;;
 esac
 
 case ",$COMPONENTS," in
@@ -376,9 +397,10 @@ case ",$COMPONENTS," in
 esac
 case ",$COMPONENTS," in
   *,cann,*)
+    require_ascend_driver
     log "installing Ascend CANN Toolkit and operators"
     fetch_run "$CANN_URL" "$CANN_LOCAL" /tmp/xibmc-ascend/cann.run
-    /tmp/xibmc-ascend/cann.run --install
+    /tmp/xibmc-ascend/cann.run --install --quiet
     install_cann_ops
     ;;
 esac
@@ -470,6 +492,19 @@ verify_driver() {
   npu-smi info
 }
 
+require_ascend_device() {
+  command -v lspci >/dev/null 2>&1 || { log "lspci is missing"; return 1; }
+  if ! lspci -nn 2>/dev/null | grep -qiE 'ascend|npu|19e5'; then
+    log "未检测到昇腾 NPU 设备（lspci 无 Ascend/NPU 设备），停止安装"
+    return 1
+  fi
+}
+
+require_ascend_driver() {
+  command -v npu-smi >/dev/null 2>&1 || { log "Ascend driver is not installed (npu-smi missing)"; return 1; }
+  npu-smi info >/dev/null 2>&1 || { log "Ascend NPU is not ready"; return 1; }
+}
+
 install_cann_ops() {
   local index url local_path filename target
   local -a ops_urls ops_locals
@@ -484,7 +519,7 @@ install_cann_ops() {
     target="/tmp/xibmc-ascend/$filename"
     log "installing Ascend CANN operator package: $filename"
     fetch_run "$url" "$local_path" "$target"
-    "$target" --install
+    "$target" --install --quiet
   done
 }
 """
@@ -507,10 +542,55 @@ log "Ascend driver and firmware packages ready"
 """
 
 ASCEND_CONFIGURE_USER_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+install_packages net-tools pciutils
 ensure_ascend_user
 """
 
+ASCEND_INSTALL_DRIVER_DEPENDENCIES_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+log "checking Ascend driver dependencies"
+missing=0
+for cmd in ifconfig lspci gcc make dkms; do
+  if command -v "$cmd" >/dev/null 2>&1; then
+    log "[OK] $cmd: $(command -v "$cmd")"
+  else
+    log "[MISSING] $cmd"
+    missing=1
+  fi
+done
+if [ -d "/lib/modules/$(uname -r)/build" ]; then
+  log "[OK] kernel headers: /lib/modules/$(uname -r)/build"
+else
+  log "[MISSING] kernel headers: /lib/modules/$(uname -r)/build"
+  missing=1
+fi
+if [ "$missing" -ne 0 ]; then
+  log "installing missing Ascend driver dependencies"
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y net-tools pciutils build-essential dkms "linux-headers-$(uname -r)" curl wget tar gzip bash python3 python3-pip
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y net-tools pciutils gcc gcc-c++ make dkms "kernel-devel-$(uname -r)" "kernel-headers-$(uname -r)" elfutils-libelf-devel curl wget tar gzip bash python3 python3-pip
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y net-tools pciutils gcc gcc-c++ make dkms "kernel-devel-$(uname -r)" "kernel-headers-$(uname -r)" elfutils-libelf-devel curl wget tar gzip bash python3 python3-pip
+  else
+    log "no supported package manager"
+    exit 2
+  fi
+else
+  log "all Ascend driver dependencies are already installed"
+fi
+log "verifying Ascend driver dependencies"
+for cmd in ifconfig lspci gcc make dkms; do
+  command -v "$cmd" >/dev/null 2>&1 || { log "dependency still missing after installation: $cmd"; exit 1; }
+done
+[ -d "/lib/modules/$(uname -r)/build" ] || { log "kernel headers still missing after installation"; exit 1; }
+log "Ascend driver dependencies are ready"
+"""
+
 ASCEND_INSTALL_DRIVER_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+install_packages net-tools pciutils
+require_ascend_device
 ensure_ascend_user
 mkdir -p /tmp/xibmc-ascend
 [ -f /tmp/xibmc-ascend/driver.run ] || fetch_run "$DRIVER_URL" "$DRIVER_LOCAL" /tmp/xibmc-ascend/driver.run
@@ -525,14 +605,16 @@ verify_driver
 
 ASCEND_INSTALL_DEPENDENCIES_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
 log "installing Ascend CANN dependencies"
-install_packages curl wget tar gzip bash python3 python3-pip
+install_packages curl wget tar gzip bash python3 python3-pip net-tools pciutils
 """
 
 ASCEND_INSTALL_CANN_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+require_ascend_device
+require_ascend_driver
 mkdir -p /tmp/xibmc-ascend
 log "installing Ascend CANN Toolkit and operators"
 fetch_run "$CANN_URL" "$CANN_LOCAL" /tmp/xibmc-ascend/cann.run
-/tmp/xibmc-ascend/cann.run --install
+/tmp/xibmc-ascend/cann.run --install --quiet
 install_cann_ops
 """
 
@@ -548,6 +630,7 @@ log "Ascend CANN verified"
 """
 
 INSTALL_ASCEND_ORCHESTRATOR_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+install_packages net-tools pciutils
 log "phase: fetch driver and firmware"
 mkdir -p /tmp/xibmc-ascend
 case ",$COMPONENTS," in
@@ -559,6 +642,7 @@ esac
 case ",$COMPONENTS," in
   *,driver,*|*,firmware,*) ensure_ascend_user ;;
 esac
+require_ascend_device
 case ",$COMPONENTS," in
   *,driver,*)
     log "phase: install driver"
@@ -578,11 +662,12 @@ case ",$COMPONENTS," in
 esac
 case ",$COMPONENTS," in
   *,cann,*)
+    require_ascend_driver
     log "phase: install CANN dependencies"
-    install_packages curl wget tar gzip bash python3 python3-pip
+    install_packages curl wget tar gzip bash python3 python3-pip net-tools pciutils
     log "phase: install CANN Toolkit and operators"
     fetch_run "$CANN_URL" "$CANN_LOCAL" /tmp/xibmc-ascend/cann.run
-    /tmp/xibmc-ascend/cann.run --install
+    /tmp/xibmc-ascend/cann.run --install --quiet
     install_cann_ops
     [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ] && . /usr/local/Ascend/ascend-toolkit/set_env.sh 2>/dev/null || true
     [ -f /usr/local/Ascend/cann/set_env.sh ] && . /usr/local/Ascend/cann/set_env.sh 2>/dev/null || true
@@ -905,6 +990,14 @@ ACTIONS = {
         "placeholders": "{host} {port} {username} {ascend_user} {ascend_group}",
         "default_script": ASCEND_CONFIGURE_USER_SCRIPT,
     },
+    "ascend_install_driver_dependencies": {
+        "label": "安装昇腾驱动依赖环境", "target": "远端 Linux 昇腾测试主机",
+        "hidden": True,
+        "mode": "检测并安装昇腾驱动系统依赖",
+        "description": "检测 net-tools、pciutils、编译工具、DKMS 和内核头文件，缺失时自动安装并复查。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": ASCEND_INSTALL_DRIVER_DEPENDENCIES_SCRIPT,
+    },
     "ascend_install_driver": {
         "label": "安装昇腾驱动（含固件）", "target": "压力测试 / 测试主机 / GPU 驱动 / 昇腾驱动",
         "mode": "安装昇腾驱动和固件并验证",
@@ -1008,7 +1101,7 @@ _DEFAULT_ENABLED_ACTIONS = {
     "install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia",
     "install_ascend", "uninstall_ascend", "check_ascend", "check_nvidia_driver", "check_nvidia_cuda",
     "check_ascend_driver", "check_ascend_cann", "ascend_fetch_packages", "ascend_configure_user",
-    "ascend_install_driver", "ascend_install_dependencies", "ascend_install_cann", "ascend_verify_cann",
+    "ascend_install_driver_dependencies", "ascend_install_driver", "ascend_install_dependencies", "ascend_install_cann", "ascend_verify_cann",
     "ascend_uninstall_cann", "ascend_uninstall_driver", "ascend_verify_uninstall",
 }
 
@@ -1049,7 +1142,7 @@ def definition_timeout(action: str) -> int:
         "install_nvidia": 7200, "uninstall_nvidia": 1800,
         "install_ascend": 7200, "uninstall_ascend": 1800, "check_ascend": 120,
         "ascend_fetch_packages": 3600, "ascend_configure_user": 120,
-        "ascend_install_driver": 5400,
+        "ascend_install_driver_dependencies": 1800, "ascend_install_driver": 5400,
         "ascend_install_dependencies": 1800, "ascend_install_cann": 7200, "ascend_verify_cann": 120,
         "ascend_uninstall_cann": 1800, "ascend_uninstall_driver": 3600, "ascend_verify_uninstall": 120,
         "check_nvidia_driver": 120, "check_nvidia_cuda": 120,
@@ -1228,11 +1321,13 @@ def _upload_local_ascend_packages(
     transport.run(f"mkdir -p {shlex.quote(remote_root)}", timeout=30)
     uploaded: dict[str, str] = {}
 
-    def report(package: dict[str, Any], status: str, percent: int, sent: int, total: int, sha256: str, message: str) -> None:
+    def report(component: str, package: dict[str, Any], status: str, percent: int, sent: int, total: int, sha256: str, message: str, phase: str) -> None:
         if progress_callback:
             progress_callback({
+                "component": component,
                 "file": Path(package["path"]).name,
                 "remote_path": f"{remote_root}/{Path(package['path']).name}",
+                "phase": phase,
                 "status": status,
                 "percent": percent,
                 "uploaded": sent,
@@ -1241,21 +1336,21 @@ def _upload_local_ascend_packages(
                 "message": message,
             })
 
-    def upload(package: dict[str, Any]) -> str:
+    def upload(component: str, package: dict[str, Any]) -> str:
         local_path = str(package["path"])
         filename = Path(local_path).name
         remote = f"{remote_root}/{filename}"
         total = Path(local_path).stat().st_size
         local_hash = _file_sha256(local_path)
-        report(package, "verifying", 0, 0, total, local_hash, f"校验本地文件 SHA-256：{filename} {local_hash}")
+        report(component, package, "verifying", 0, 0, total, local_hash, f"校验本地文件 SHA-256：{filename} {local_hash}", "upload_progress")
         remote_hash = _remote_sha256(transport, remote)
         if remote_hash and remote_hash == local_hash:
-            report(package, "skipped", 100, total, total, local_hash, f"文件已存在且 SHA-256 一致，跳过上传：{filename}")
+            report(component, package, "skipped", 100, total, total, local_hash, f"文件已存在且 SHA-256 一致，跳过上传：{filename}", "upload_progress")
             return remote
         if remote_hash:
-            report(package, "uploading", 0, 0, total, local_hash, f"远端文件 SHA-256 不一致，重新上传：{filename}")
+            report(component, package, "uploading", 0, 0, total, local_hash, f"远端文件 SHA-256 不一致，重新上传：{filename}", "upload_progress")
         else:
-            report(package, "uploading", 0, 0, total, local_hash, f"开始上传安装包文件：{filename}（{total / 1048576:.1f} MiB）")
+            report(component, package, "uploading", 0, 0, total, local_hash, f"开始上传安装包文件：{filename}（{total / 1048576:.1f} MiB）", "upload_progress")
         last_report = [time.monotonic(), -1]
 
         def callback(sent: int, total_bytes: int) -> None:
@@ -1263,8 +1358,9 @@ def _upload_local_ascend_packages(
             now = time.monotonic()
             if percent - last_report[1] >= 2 or now - last_report[0] >= 1 or percent >= 100:
                 report(
-                    package, "uploading", percent, sent, total_bytes, local_hash,
+                    component, package, "uploading", percent, sent, total_bytes, local_hash,
                     f"上传安装包文件：{filename} {sent / 1048576:.1f}/{total_bytes / 1048576:.1f} MiB（{percent}%）",
+                    "upload_progress",
                 )
                 last_report[:] = [now, percent]
 
@@ -1272,12 +1368,26 @@ def _upload_local_ascend_packages(
         uploaded_hash = _remote_sha256(transport, remote)
         if uploaded_hash != local_hash:
             raise RuntimeError(f"安装包上传后 SHA-256 校验失败：{filename}")
-        report(package, "done", 100, total, total, local_hash, f"安装包上传完成，SHA-256 校验一致：{filename}")
+        report(component, package, "done", 100, total, total, local_hash, f"安装包上传完成，SHA-256 校验一致：{filename}", "upload_progress")
         return remote
 
     def ensure_package(component: str, kind: str, url: str, filename: str) -> dict[str, Any] | None:
         package = next((item for item in gpu_profiles.list_packages() if item.get("kind") == kind and item.get("name") == filename and item.get("valid")), None)
         if package:
+            if progress_callback:
+                total = Path(package["path"]).stat().st_size
+                progress_callback({
+                    "component": component,
+                    "file": Path(package["path"]).name,
+                    "remote_path": "",
+                    "phase": "download_progress",
+                    "status": "done",
+                    "percent": 100,
+                    "downloaded": total,
+                    "total": total,
+                    "sha256": "",
+                    "message": f"本地{component}安装包已存在，无需下载：{Path(package['path']).name}",
+                })
             return package
         if not url.endswith(".run"):
             raise RuntimeError(f"未找到本地 {component} 安装包，且下载地址不是有效的 .run 文件")
@@ -1288,8 +1398,10 @@ def _upload_local_ascend_packages(
         job = domestic_gpu_packages.start_download(profile, component, url=url)
         if progress_callback:
             progress_callback({
+                "component": component,
                 "file": filename,
                 "remote_path": "",
+                "phase": "download_progress",
                 "status": "downloading",
                 "percent": job.get("progress") or 0,
                 "uploaded": job.get("downloaded_bytes") or 0,
@@ -1306,8 +1418,10 @@ def _upload_local_ascend_packages(
             percent = int(job.get("progress") or 0)
             if percent != last_percent and progress_callback:
                 progress_callback({
+                    "component": component,
                     "file": filename,
                     "remote_path": "",
+                    "phase": "download_progress",
                     "status": "downloading",
                     "percent": percent,
                     "uploaded": job.get("downloaded_bytes") or 0,
@@ -1318,7 +1432,22 @@ def _upload_local_ascend_packages(
             last_percent = percent
         if job.get("status") != "success":
             raise RuntimeError(f"{component} 安装包下载失败：{job.get('error') or job.get('status')}")
-        return next((item for item in gpu_profiles.list_packages() if item.get("kind") == kind and item.get("name") == filename and item.get("valid")), None)
+        package = next((item for item in gpu_profiles.list_packages() if item.get("kind") == kind and item.get("name") == filename and item.get("valid")), None)
+        if package and progress_callback:
+            total = Path(package["path"]).stat().st_size
+            progress_callback({
+                "component": component,
+                "file": Path(package["path"]).name,
+                "remote_path": "",
+                "phase": "download_progress",
+                "status": "done",
+                "percent": 100,
+                "downloaded": total,
+                "total": total,
+                "sha256": "",
+                "message": f"{component}安装包下载完成：{Path(package['path']).name}",
+            })
+        return package
 
     for component, kind in (("firmware", "ascend_firmware"), ("driver", "ascend_driver"), ("cann", "ascend_cann")):
         if component not in selected:
@@ -1328,7 +1457,7 @@ def _upload_local_ascend_packages(
         package = ensure_package(component, kind, url, filename) if filename else None
         if not package:
             raise RuntimeError(f"本地 {component} 安装包不可用：{filename or '未配置文件名'}")
-        uploaded[f"{component}_local_path"] = upload(package)
+        uploaded[f"{component}_local_path"] = upload(component, package)
     ops_locals: list[str] = []
     if "cann" not in selected:
         uploaded["cann_ops_local_path"] = ""
@@ -1345,7 +1474,7 @@ def _upload_local_ascend_packages(
         package = ensure_package("cann", "ascend_cann", url, filename)
         if not package:
             raise RuntimeError(f"本地 CANN 算子包不可用：{filename}")
-        ops_locals.append(upload(package))
+        ops_locals.append(upload("cann", package))
     uploaded["cann_ops_local_path"] = "\n".join(ops_locals)
     return uploaded
 
@@ -1380,7 +1509,15 @@ def execute(
                     script_extra["components"] = "driver,firmware"
                 else:
                     script_extra["components"] = "driver,firmware,cann"
-            script_extra.update(_upload_local_ascend_packages(transport, host, script_extra, progress_callback))
+            if action == "ascend_install_driver":
+                values = context_for(host, script_extra)
+                for component in ("driver", "firmware"):
+                    url = values.get(f"{component}_url") or ""
+                    filename = unquote(Path(urlparse(url).path).name) if url else ""
+                    if filename:
+                        script_extra[f"{component}_local_path"] = f"/tmp/xibmc-ascend-packages/{filename}"
+            else:
+                script_extra.update(_upload_local_ascend_packages(transport, host, script_extra, progress_callback))
         script, timeout = render_script(action, host, script_extra, use_default=use_default)
         remote = f"/tmp/xibmc-button-{action}-{uuid.uuid4().hex[:8]}.sh"
         transport.put_text(remote, script)

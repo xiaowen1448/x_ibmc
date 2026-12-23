@@ -53,9 +53,14 @@ def test_all_host_buttons_have_default_function_scripts(client):
     assert by_action["ascend_install_driver"]["script"].index("ensure_ascend_user") < by_action["ascend_install_driver"]["script"].index("driver.run --full")
     assert "firmware.run --full" in by_action["ascend_install_driver"]["script"]
     assert by_action["ascend_install_driver"]["script"].index("driver.run --full") < by_action["ascend_install_driver"]["script"].index("firmware.run --full")
+    assert "net-tools" in by_action["ascend_install_driver"]["script"]
+    assert "pciutils" in by_action["ascend_install_driver"]["script"]
+    assert "require_ascend_device" in by_action["ascend_install_driver"]["script"]
     assert "npu-smi info" in stress_button_scripts.get_config("check_ascend_driver")["script"]
     assert "python3-pip" in stress_button_scripts.get_config("ascend_install_dependencies")["script"]
     assert "install_cann_ops" in by_action["ascend_install_cann"]["script"]
+    assert "--install --quiet" in by_action["ascend_install_cann"]["script"]
+    assert "require_ascend_driver" in by_action["ascend_install_cann"]["script"]
     assert "import acl" in stress_button_scripts.get_config("ascend_verify_cann")["script"]
     assert "uninstall.sh" in by_action["ascend_uninstall_driver"]["script"]
     assert "npu-firmware/uninstall.sh" in by_action["ascend_uninstall_driver"]["script"]
@@ -108,6 +113,8 @@ def test_gpu_button_scripts_use_profile_versions_and_urls(client, monkeypatch):
     script, timeout = stress_button_scripts.render_script("install_nvidia", host)
     assert "620.85.02" in script and "13.4" in script
     assert "https://example.test/driver.run" in script and "https://example.test/cuda.run" in script
+    assert "ln -sfn /usr/local/cuda/bin/nvcc /usr/local/bin/nvcc" in script
+    assert "command -v nvcc" in script
     assert timeout == 7200
     gpu_script, _ = stress_button_scripts.render_script("install_gpu_burn", host)
     assert "github.com/gpu-burn/gpu_burn.git" in gpu_script
@@ -126,15 +133,63 @@ def test_ascend_install_script_installs_driver_before_firmware():
     assert script.index("useradd") < script.index('log "phase: install driver"')
     assert script.count("verify_driver") >= 4
     assert "installing Ascend CANN operator package" in script
+    assert "net-tools" in script and "pciutils" in script
+    assert "require_ascend_device" in script
+    assert "require_ascend_driver" in script
+    assert script.count("--install --quiet") >= 2
     assert "import acl" in script
     assert "{cann_url}" not in script
     assert "{cann_ops_url}" not in script
 
 
+def test_ascend_driver_script_checks_device_and_installs_tools():
+    host = {"host": "10.0.0.8", "port": 22, "username": "root", "tools": {}}
+    script, _ = stress_button_scripts.render_script("ascend_install_driver", host, {
+        "components": "driver,firmware",
+    })
+    assert "install_packages net-tools pciutils" in script
+    assert script.index("require_ascend_device") < script.index("driver.run --full")
+    assert "未检测到昇腾 NPU 设备" in script
+
+
+def test_ascend_driver_dependencies_script_detects_and_installs():
+    host = {"host": "10.0.0.8", "port": 22, "username": "root", "tools": {}}
+    script, _ = stress_button_scripts.render_script("ascend_install_driver_dependencies", host)
+    assert "checking Ascend driver dependencies" in script
+    assert "for cmd in ifconfig lspci gcc make dkms" in script
+    assert "net-tools pciutils build-essential dkms" in script
+    assert "kernel-devel-$(uname -r)" in script
+    assert "verifying Ascend driver dependencies" in script
+    assert "Ascend driver dependencies are ready" in script
+
+
+def test_ascend_cann_script_uses_quiet_mode_and_driver_preflight():
+    host = {"host": "10.0.0.8", "port": 22, "username": "root", "tools": {}}
+    script, _ = stress_button_scripts.render_script("ascend_install_cann", host, {
+        "components": "cann",
+        "cann_url": "https://example.test/Ascend-cann-toolkit.run",
+        "cann_ops_url": "https://example.test/Ascend-cann-ops.run",
+    })
+    assert script.index("require_ascend_driver") < script.index("cann.run --install --quiet")
+    assert '"$target" --install --quiet' in script
+
+
+def test_ascend_hardware_preflight_only_runs_in_install_steps():
+    host = {"host": "10.0.0.8", "port": 22, "username": "root", "tools": {}}
+    configure_script, _ = stress_button_scripts.render_script("ascend_configure_user", host)
+    dependencies_script, _ = stress_button_scripts.render_script("ascend_install_dependencies", host)
+    driver_script, _ = stress_button_scripts.render_script("ascend_install_driver", host, {"components": "driver,firmware"})
+    cann_script, _ = stress_button_scripts.render_script("ascend_install_cann", host, {"components": "cann"})
+    assert "\nrequire_ascend_device\n" not in configure_script
+    assert "\nrequire_ascend_device\n" not in dependencies_script
+    assert "\nrequire_ascend_device\n" in driver_script
+    assert "\nrequire_ascend_device\n" in cann_script
+
+
 def test_ascend_stage_scripts_are_independent_and_shell_quoted():
     host = {"host": "10.0.0.8", "port": 22, "username": "root", "tools": {}}
     for action in (
-        "ascend_fetch_packages", "ascend_configure_user", "ascend_install_driver",
+        "ascend_fetch_packages", "ascend_install_driver_dependencies", "ascend_configure_user", "ascend_install_driver",
         "ascend_install_dependencies", "ascend_install_cann", "ascend_verify_cann",
         "ascend_uninstall_cann", "ascend_uninstall_driver", "ascend_verify_uninstall",
     ):
@@ -200,6 +255,10 @@ def test_ascend_upload_skips_file_with_matching_sha256(tmp_path, monkeypatch):
     )
     assert result["driver_local_path"] == f"/tmp/xibmc-ascend-packages/{driver.name}"
     assert uploads == []
+    assert progress[0]["phase"] == "download_progress"
+    assert progress[0]["status"] == "done"
+    assert progress[0]["percent"] == 100
+    assert progress[-1]["phase"] == "upload_progress"
     assert progress[-1]["status"] == "skipped"
     assert progress[-1]["sha256"] == driver_hash
 
@@ -237,6 +296,61 @@ def test_ascend_upload_reports_progress_and_verifies_hash(tmp_path, monkeypatch)
     assert [item["status"] for item in progress][-1] == "done"
     assert any(item["status"] == "uploading" and item["percent"] == 50 for item in progress)
     assert progress[-1]["percent"] == 100
+    assert progress[0]["phase"] == "download_progress"
+    assert progress[0]["status"] == "done"
+    assert progress[-1]["phase"] == "upload_progress"
+
+
+def test_ascend_upload_processes_firmware_and_driver(tmp_path, monkeypatch):
+    from xibmc import gpu_profiles
+
+    firmware = tmp_path / "Ascend-firmware.run"
+    driver = tmp_path / "Ascend-driver.run"
+    firmware.write_bytes(b"firmware-package")
+    driver.write_bytes(b"driver-package")
+    hashes = {
+        firmware.name: stress_button_scripts._file_sha256(str(firmware)),
+        driver.name: stress_button_scripts._file_sha256(str(driver)),
+    }
+    monkeypatch.setattr(gpu_profiles, "list_packages", lambda: [
+        {"kind": "ascend_firmware", "name": firmware.name, "valid": True, "path": str(firmware)},
+        {"kind": "ascend_driver", "name": driver.name, "valid": True, "path": str(driver)},
+    ])
+    remote_hashes = {}
+    uploads = []
+    progress = []
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            if command.startswith("sha256sum"):
+                filename = command.split()[-1].rsplit("/", 1)[-1]
+                value = remote_hashes.get(filename)
+                return SimpleNamespace(exit_code=0 if value else 1, stdout=f"{value}  {filename}\n" if value else "", stderr="")
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+        def put_file(self, remote_path, local_path, callback=None):
+            filename = remote_path.rsplit("/", 1)[-1]
+            uploads.append(filename)
+            remote_hashes[filename] = hashes[filename]
+            if callback:
+                callback(100, 100)
+
+    result = stress_button_scripts._upload_local_ascend_packages(
+        FakeTransport(),
+        {"host": "10.0.0.8", "tools": {}},
+        {
+            "components": "driver,firmware",
+            "driver_url": f"https://example.test/{driver.name}",
+            "firmware_url": f"https://example.test/{firmware.name}",
+        },
+        progress.append,
+    )
+
+    assert uploads == [firmware.name, driver.name]
+    assert result["firmware_local_path"].endswith(firmware.name)
+    assert result["driver_local_path"].endswith(driver.name)
+    assert {item["component"] for item in progress} == {"firmware", "driver"}
+    assert {item["file"] for item in progress} == {firmware.name, driver.name}
 
 
 def test_ascend_upload_only_processes_selected_components(tmp_path, monkeypatch):
@@ -318,6 +432,58 @@ def test_ascend_upload_downloads_missing_local_package(tmp_path, monkeypatch):
     )
     assert result["cann_local_path"].endswith(cann.name)
     assert any(item["status"] == "downloading" for item in progress)
+    assert any(item["phase"] == "download_progress" and item["status"] == "done" for item in progress)
+
+
+def test_ascend_install_driver_reuses_remote_packages_without_upload(client, monkeypatch):
+    from xibmc.logpull import transports
+
+    scripts = []
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def put_text(self, path, content):
+            scripts.append(content)
+
+        def run_privileged(self, command, timeout):
+            return SimpleNamespace(exit_code=0, stdout="ok", stderr="")
+
+        def run(self, command, timeout):
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    monkeypatch.setattr(
+        stress_button_scripts,
+        "_upload_local_ascend_packages",
+        lambda *args, **kwargs: pytest.fail("安装驱动步骤不应重复上传安装包"),
+    )
+
+    result = stress_button_scripts.execute(
+        "ascend_install_driver",
+        {
+            "id": "node", "host": "10.0.0.8", "port": 22, "username": "root", "password": "pw",
+            "tools": {}, "transport": "ssh", "system_type": "linux",
+        },
+        {
+            "components": "driver,firmware",
+            "driver_url": "https://example.test/Ascend-driver.run",
+            "firmware_url": "https://example.test/Ascend-firmware.run",
+        },
+    )
+
+    assert result["ok"] is True
+    assert "DRIVER_LOCAL=/tmp/xibmc-ascend-packages/Ascend-driver.run" in scripts[0]
+    assert "FIRMWARE_LOCAL=/tmp/xibmc-ascend-packages/Ascend-firmware.run" in scripts[0]
 
 
 def test_nvidia_install_uploads_local_packages_first(client, monkeypatch, tmp_path):

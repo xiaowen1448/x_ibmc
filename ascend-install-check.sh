@@ -30,7 +30,7 @@ install_packages() {
   fi
 }
 
-install_packages curl wget tar gzip bash python3
+install_packages curl wget tar gzip bash python3 net-tools pciutils
 mkdir -p /tmp/xibmc-ascend
 fetch_run() {
   local url="$1" local_path="$2" target="$3"
@@ -58,6 +58,19 @@ verify_driver() {
   npu-smi info
 }
 
+require_ascend_device() {
+  command -v lspci >/dev/null 2>&1 || { log "lspci is missing"; return 1; }
+  if ! lspci -nn 2>/dev/null | grep -qiE 'ascend|npu|19e5'; then
+    log "未检测到昇腾 NPU 设备（lspci 无 Ascend/NPU 设备），停止安装"
+    return 1
+  fi
+}
+
+require_ascend_driver() {
+  command -v npu-smi >/dev/null 2>&1 || { log "Ascend driver is not installed (npu-smi missing)"; return 1; }
+  npu-smi info >/dev/null 2>&1 || { log "Ascend NPU is not ready"; return 1; }
+}
+
 install_cann_ops() {
   local index url local_path filename target
   local -a ops_urls ops_locals
@@ -72,12 +85,15 @@ install_cann_ops() {
     target="/tmp/xibmc-ascend/$filename"
     log "installing Ascend CANN operator package: $filename"
     fetch_run "$url" "$local_path" "$target"
-    "$target" --install
+    "$target" --install --quiet
   done
 }
 
 case ",$COMPONENTS," in
   *,driver,*|*,firmware,*) ensure_ascend_user ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*|*,firmware,*|*,cann,*) require_ascend_device ;;
 esac
 
 case ",$COMPONENTS," in
@@ -98,9 +114,10 @@ case ",$COMPONENTS," in
 esac
 case ",$COMPONENTS," in
   *,cann,*)
+    require_ascend_driver
     log "installing Ascend CANN Toolkit and operators"
     fetch_run "$CANN_URL" "$CANN_LOCAL" /tmp/xibmc-ascend/cann.run
-    /tmp/xibmc-ascend/cann.run --install
+    /tmp/xibmc-ascend/cann.run --install --quiet
     install_cann_ops
     ;;
 esac

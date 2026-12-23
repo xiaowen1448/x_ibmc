@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Alert, Button, Card, Dropdown, Menu, Modal, Popconfirm, Progress, Space, Spin, Table, Tabs, Tag, message } from 'ant-design-vue';
+import { Button, Card, Dropdown, Menu, Modal, Popconfirm, Progress, Space, Spin, Table, Tabs, Tag, message } from 'ant-design-vue';
 
 import { usePolling } from '#/composables/usePolling';
 
@@ -35,6 +35,7 @@ import {
   type TaskItem,
 } from '#/api';
 import LogpullPage from '../logpull/index.vue';
+import GpuJobDetail from '../shared/GpuJobDetail.vue';
 
 defineOptions({ name: 'XibmcExecutionLogs' });
 
@@ -83,6 +84,9 @@ const detailTitle = ref('');
 const detailData = ref<any>(null);
 const detailKind = ref<'gpu' | 'install' | 'platform' | 'run' | 'collect' | 'ipmi' | ''>('');
 const detailId = ref('');
+const stepErrorOpen = ref(false);
+const stepErrorTitle = ref('');
+const stepErrorDetail = ref('');
 
 const statusMeta: Record<string, { label: string; color: string }> = {
   pending: { label: '等待中', color: 'processing' },
@@ -234,6 +238,21 @@ function installStepTitle(step: any) {
   return step?.title || step?.key || '安装步骤';
 }
 
+function showStepError(step: any) {
+  stepErrorTitle.value = `${installStepTitle(step)} · 错误详情`;
+  stepErrorDetail.value = stepDetail(step);
+  stepErrorOpen.value = true;
+}
+
+function stepDetail(step: any) {
+  const sections: string[] = [];
+  if (step.error) sections.push(`错误信息：\n${step.error}`);
+  if (step.warning) sections.push(`检查提示：\n${step.warning}`);
+  if (step.version) sections.push(`版本：${step.version}`);
+  if (step.output) sections.push(`执行输出：\n${step.output}`);
+  return sections.join('\n\n') || '该步骤已执行完成，暂无更多详细信息。';
+}
+
 function installStepStatus(step: any) {
   if (step?.status === 'done') return '已完成';
   if (step?.status === 'failed') return '失败';
@@ -260,10 +279,130 @@ const detailModalTitle = computed(() => {
   return `${detailTitle.value}${phase}`;
 });
 
+function packageComponentLabel(component?: string) {
+  return ({ firmware: '固件', driver: '驱动', cann: 'CANN', cuda: 'CUDA' } as Record<string, string>)[component || ''] || component || '安装包';
+}
+
+function packageProgressEntries(step: any): any[] {
+  const entries = step?.package_progress;
+  if (entries && typeof entries === 'object' && Object.keys(entries).length) return Object.values(entries);
+  if (step?.download_progress || step?.upload_progress) {
+    return [{
+      file: step.download_progress?.file || step.upload_progress?.file || '',
+      component: step.download_progress?.component || step.upload_progress?.component,
+      download_progress: step.download_progress,
+      upload_progress: step.upload_progress,
+    }];
+  }
+  return [];
+}
+
+function legacyAscendPackageProgress(logs: any): Record<string, any> {
+  const entries: Record<string, any> = {};
+  const lines = Array.isArray(logs) ? logs.map(String) : [];
+  const start = lines.findIndex((line) => line.includes('开始执行：获取固件与驱动'));
+  const end = lines.findIndex((line, index) => index > start && line.includes('开始执行：'));
+  const relevant = start >= 0 ? lines.slice(start, end >= 0 ? end : undefined) : lines;
+  const ensure = (file: string, component = '') => {
+    const key = file || component;
+    const inferred = component || (/firmware/i.test(file) ? 'firmware' : /driver/i.test(file) ? 'driver' : /cann/i.test(file) ? 'cann' : '');
+    return entries[key] ||= { file, component: inferred };
+  };
+  for (const line of relevant) {
+    let match = line.match(/本地(.+?)安装包已存在，无需下载：(.+)$/);
+    if (match) {
+      const entry = ensure(match[2] || '', match[1] || '');
+      entry.download_progress = { file: match[2], component: match[1], status: 'done', percent: 100, total: 0 };
+      continue;
+    }
+    match = line.match(/(.+?)安装包下载完成：(.+)$/);
+    if (match) {
+      const entry = ensure(match[2] || '', match[1] || '');
+      entry.download_progress = { file: match[2], component: match[1], status: 'done', percent: 100, total: 0 };
+      continue;
+    }
+    match = line.match(/下载本地(.+?)安装包：(.+?)（(\d+)%）/);
+    if (match) {
+      const entry = ensure(match[2] || '', match[1] || '');
+      entry.download_progress = { file: match[2], component: match[1], status: 'downloading', percent: Number(match[3]), total: 0 };
+      continue;
+    }
+    match = line.match(/文件已存在且 SHA-256 一致，跳过上传：(.+)$/);
+    if (match) {
+      const entry = ensure(match[1] || '');
+      entry.upload_progress = { file: match[1], component: entry.component, status: 'skipped', percent: 100, total: 0 };
+      continue;
+    }
+    match = line.match(/安装包上传完成，SHA-256 校验一致：(.+)$/);
+    if (match) {
+      const entry = ensure(match[1] || '');
+      entry.upload_progress = { file: match[1], component: entry.component, status: 'done', percent: 100, total: 0 };
+      continue;
+    }
+    match = line.match(/开始上传安装包文件：(.+?)（/);
+    if (match) {
+      const entry = ensure(match[1] || '');
+      entry.upload_progress = { file: match[1], component: entry.component, status: 'uploading', percent: 0, total: 0 };
+      continue;
+    }
+    match = line.match(/上传安装包文件：(.+?) .*?（(\d+)%）/);
+    if (match) {
+      const entry = ensure(match[1] || '');
+      entry.upload_progress = { file: match[1], component: entry.component, status: 'uploading', percent: Number(match[2]), total: 0 };
+    }
+  }
+  for (const entry of Object.values(entries)) {
+    if (entry.upload_progress && !entry.download_progress) {
+      entry.download_progress = { file: entry.file, component: entry.component, status: 'done', percent: 100, total: 0 };
+    }
+  }
+  return entries;
+}
+
 const detailSteps = computed<any[]>(() => {
   let steps: any[] = (detailData.value?.steps ?? []).map((step: any) => ({ ...step }));
   const components = detailData.value?.components;
   const vendor = detailData.value?.vendor || detailData.value?.profile?.vendor;
+  if (detailKind.value === 'gpu' && detailData.value?.kind === 'install' && vendor === 'ascend') {
+    const fetchStep = steps.find((step) => step.key === 'fetch_packages');
+    const installStep = steps.find((step) => step.key === 'install_driver');
+    if (fetchStep) {
+      const merged: Record<string, any> = {
+        ...legacyAscendPackageProgress(detailData.value?.logs),
+        ...(fetchStep.package_progress || {}),
+        ...(installStep?.package_progress || {}),
+      };
+      const mergeSingle = (state: any, phase: string) => {
+        if (!state?.file) return;
+        const entry = merged[state.file] ||= { file: state.file, component: state.component || '' };
+        entry[phase] = state;
+      };
+      for (const phase of ['download_progress', 'upload_progress']) {
+        mergeSingle(fetchStep[phase], phase);
+        mergeSingle(installStep?.[phase], phase);
+        mergeSingle(detailData.value?.[phase], phase);
+      }
+      for (const entry of Object.values(merged)) {
+        if (entry.upload_progress && !entry.download_progress) {
+          entry.download_progress = {
+            file: entry.upload_progress.file || entry.file || '',
+            component: entry.component,
+            status: 'done',
+            percent: 100,
+            downloaded: entry.upload_progress.uploaded ?? entry.upload_progress.total ?? 0,
+            total: entry.upload_progress.total ?? 0,
+          };
+        }
+      }
+      if (Object.keys(merged).length) fetchStep.package_progress = merged;
+      if (installStep) {
+        delete installStep.download_progress;
+        delete installStep.upload_progress;
+        delete installStep.package_progress;
+      }
+    }
+    return steps;
+  }
   if (detailKind.value !== 'gpu' || detailData.value?.kind !== 'install' || vendor === 'ascend' || !Array.isArray(components) || !components.length) {
     return steps;
   }
@@ -330,11 +469,6 @@ const detailCurrentStepTitle = computed(() => {
 
 const detailDoneCount = computed(() => detailSteps.value.filter((step) => step.status === 'done').length);
 const showDetailSteps = computed(() => ['install', 'gpu'].includes(detailKind.value) && detailSteps.value.length > 0);
-
-const failedStepMessage = computed(() => {
-  const step = (detailData.value?.steps ?? []).find((item: any) => item.key === detailData.value?.failed_step);
-  return step ? `安装失败：${installStepTitle(step)}` : '任务执行失败';
-});
 
 async function load() {
   loading.value = true;
@@ -492,6 +626,10 @@ load();
                 <Tag :color="statusMeta[record.status]?.color || 'default'">{{ statusMeta[record.status]?.label || record.status }}</Tag>
                 <Progress v-if="['pending', 'running'].includes(record.status)" :percent="record.progress || 0" size="small" class="mt-1 w-24" />
               </template>
+              <template v-else-if="column.dataIndex === 'error'">
+                <span v-if="record.error" class="text-xs text-red-600">失败</span>
+                <span v-else class="text-gray-400">-</span>
+              </template>
               <template v-else-if="column.dataIndex === 'startedAt'">{{ formatTime(record.startedAt) }}</template>
               <template v-else-if="column.key === 'action'">
                 <Space :size="4">
@@ -545,8 +683,9 @@ load();
 
     <Modal v-model:open="detailOpen" :title="detailModalTitle" width="960px" :footer="null">
       <Spin :spinning="detailLoading">
-        <Alert v-if="detailData?.error" class="mb-3" type="error" show-icon :message="failedStepMessage" :description="detailData.error" />
-        <template v-if="Array.isArray(detailData?.logs)">
+        <GpuJobDetail v-if="detailKind === 'gpu'" :job="detailData" />
+        <template v-else>
+          <template v-if="Array.isArray(detailData?.logs)">
           <Card v-if="showDetailSteps" size="small" class="mb-3" :title="`${detailData.name || detailTitle} · 执行进度`">
             <div class="mb-3 flex flex-wrap items-center gap-3 text-xs text-gray-600 dark:text-gray-300">
               <span>当前步骤：<strong>{{ detailCurrentStepTitle }}</strong></span>
@@ -554,32 +693,42 @@ load();
               <Progress :percent="detailData.progress || 0" class="w-56" size="small" />
               <span>{{ detailData.progress || 0 }}%</span>
             </div>
-            <Table row-key="key" size="small" :pagination="false" :data-source="detailSteps" :row-class-name="(record: any) => record.status === 'done' ? 'bg-green-50 dark:bg-green-950/30' : record.status === 'failed' ? 'bg-red-50 dark:bg-red-950/30' : record.status === 'paused' ? 'bg-orange-50 dark:bg-orange-950/30' : ''" :columns="[{ title: '安装步骤', dataIndex: 'title' }, { title: '状态', dataIndex: 'status' }, { title: '下载 / 上传进度', dataIndex: 'package_progress' }, { title: '错误详情', dataIndex: 'error' }]">
+            <Table row-key="key" size="small" :pagination="false" :data-source="detailSteps" :row-class-name="(record: any) => record.status === 'done' ? 'bg-green-50 dark:bg-green-950/30' : record.status === 'failed' ? 'bg-red-50 dark:bg-red-950/30' : record.status === 'paused' ? 'bg-orange-50 dark:bg-orange-950/30' : ''" :columns="[{ title: '安装步骤', dataIndex: 'title' }, { title: '状态', dataIndex: 'status' }, { title: '下载 / 上传进度', dataIndex: 'package_progress' }]">
               <template #bodyCell="{ column, record }">
                 <template v-if="column.dataIndex === 'title'">
                   <span :class="record.status === 'done' ? 'font-medium text-green-700 dark:text-green-400' : record.status === 'failed' ? 'font-medium text-red-700 dark:text-red-400' : ''">{{ installStepTitle(record) }}</span>
                 </template>
                 <template v-else-if="column.dataIndex === 'status'">
                   <Tag :color="record.status === 'done' ? 'success' : record.status === 'failed' ? 'error' : record.status === 'paused' ? 'warning' : record.status === 'running' ? 'processing' : 'default'">{{ installStepStatus(record) }}</Tag>
+                  <Button v-if="['done', 'failed', 'warning', 'skipped'].includes(record.status)" type="link" size="small" aria-label="查看详细信息" title="查看详细信息" @click="showStepError(record)">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0Z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                    详情
+                  </Button>
                 </template>
                 <template v-else-if="column.dataIndex === 'package_progress'">
-                  <div v-if="record.download_progress || record.upload_progress" class="min-w-48 space-y-1 text-xs">
-                    <div v-if="record.download_progress" class="flex items-center gap-2">
-                      <span class="shrink-0 text-blue-600">下载</span>
-                      <Progress :percent="record.download_progress.percent || 0" size="small" class="w-24" />
-                      <span class="shrink-0">{{ record.download_progress.percent || 0 }}%</span>
-                      <span class="truncate font-mono text-gray-400" :title="record.download_progress.file">{{ record.download_progress.file }}</span>
-                    </div>
-                    <div v-if="record.upload_progress" class="flex items-center gap-2">
-                      <span class="shrink-0 text-orange-600">{{ record.upload_progress.status === 'skipped' ? '跳过' : '上传' }}</span>
-                      <Progress :percent="record.upload_progress.percent || 0" size="small" class="w-24" />
-                      <span class="shrink-0">{{ record.upload_progress.percent || 0 }}%</span>
-                      <span class="truncate font-mono text-gray-400" :title="record.upload_progress.file">{{ record.upload_progress.file }}</span>
+                  <div v-if="packageProgressEntries(record).length" class="min-w-48 space-y-2 text-xs">
+                    <div v-for="entry in packageProgressEntries(record)" :key="entry.file" class="space-y-1 rounded border border-gray-100 p-2 dark:border-gray-700">
+                      <div class="flex items-center gap-2">
+                        <span class="shrink-0 font-medium text-gray-600 dark:text-gray-300">{{ packageComponentLabel(entry.component) }}</span>
+                        <span class="truncate font-mono text-gray-400" :title="entry.file">{{ entry.file }}</span>
+                      </div>
+                      <div v-if="entry.download_progress" class="flex items-center gap-2">
+                        <span class="shrink-0 text-blue-600">下载</span>
+                        <Progress :percent="entry.download_progress.percent || 0" size="small" class="w-24" />
+                        <span class="shrink-0">{{ entry.download_progress.percent || 0 }}%</span>
+                      </div>
+                      <div v-if="entry.upload_progress" class="flex items-center gap-2">
+                        <span class="shrink-0 text-orange-600">{{ entry.upload_progress.status === 'skipped' ? '跳过' : '上传' }}</span>
+                        <Progress :percent="entry.upload_progress.percent || 0" size="small" class="w-24" />
+                        <span class="shrink-0">{{ entry.upload_progress.percent || 0 }}%</span>
+                      </div>
                     </div>
                   </div>
                   <span v-else class="text-gray-400">-</span>
                 </template>
-                <span v-else-if="column.dataIndex === 'error'" class="whitespace-pre-wrap break-words text-xs text-red-600">{{ record.error || '-' }}</span>
               </template>
             </Table>
           </Card>
@@ -622,7 +771,14 @@ load();
               <div class="mt-2 text-xs text-gray-500">说明：顺序测试使用 1M 块大小时，IOPS 与 MiB/s 数值相同属于正常结果。</div>
             </div>
           </Card>
-          <div class="mb-3 grid grid-cols-2 gap-2 rounded bg-gray-50 p-3 text-xs dark:bg-gray-900">
+          <Card v-if="detailData.error" size="small" class="mb-3" title="任务结果">
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div>状态：<strong class="text-red-600">{{ statusMeta[detailData.status]?.label || detailData.status || '-' }}</strong></div>
+              <div>开始时间：{{ formatTime(detailData.startedAt || detailData.started_at) }}</div>
+            </div>
+            <div class="mt-2 whitespace-pre-wrap break-words rounded bg-red-50 p-2 text-xs text-red-600 dark:bg-red-950/30">{{ detailData.error }}</div>
+          </Card>
+          <div v-else class="mb-3 grid grid-cols-2 gap-2 rounded bg-gray-50 p-3 text-xs dark:bg-gray-900">
             <div>状态：<strong>{{ statusMeta[detailData.status]?.label || detailData.status || '-' }}</strong></div>
             <div>开始时间：{{ formatTime(detailData.startedAt || detailData.started_at) }}</div>
           </div>
@@ -636,9 +792,13 @@ load();
           </Table>
           <div class="mb-2 font-medium">执行过程日志</div>
           <pre class="max-h-[65vh] min-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]"><span v-for="(line, index) in detailData.logs" :key="index" class="block whitespace-pre-wrap">{{ line }}</span><span v-if="!detailData.logs.length" class="text-gray-500">暂无执行日志</span></pre>
+          </template>
+          <pre v-else class="max-h-[65vh] min-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]">{{ JSON.stringify(detailData, null, 2) }}</pre>
         </template>
-        <pre v-else class="max-h-[65vh] min-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]">{{ JSON.stringify(detailData, null, 2) }}</pre>
       </Spin>
+    </Modal>
+    <Modal v-model:open="stepErrorOpen" :title="stepErrorTitle" width="800px" :footer="null">
+      <pre class="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded bg-red-50 p-3 font-mono text-xs leading-5 text-red-600 dark:bg-red-950/30">{{ stepErrorDetail }}</pre>
     </Modal>
   </Page>
 </template>

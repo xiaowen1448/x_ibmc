@@ -305,6 +305,11 @@ async function restoreGpuJobs() {
   try {
     await Promise.all(records.value.map(async (record) => {
       let hostId = record.gpu_info?.stress_host_id;
+      const lastJobId = record.gpu_info?.last_job_id;
+      if (!lastJobId) {
+        delete gpuJobs.value[record.id];
+        return;
+      }
       if (!hostId && record.gpu_info?.last_job_id) {
         try {
           const allJobs = await listGpuJobsApi();
@@ -317,9 +322,9 @@ async function restoreGpuJobs() {
       try {
         const result = await listGpuJobsApi(hostId);
         const jobs = result.jobs || [];
-        const job = jobs.find((item) => ['running', 'paused'].includes(item.status))
-          || jobs[0];
+        const job = jobs.find((item) => item.id === lastJobId);
         if (job) gpuJobs.value[record.id] = job;
+        else delete gpuJobs.value[record.id];
       } catch {
         /* 保留已有任务状态 */
       }
@@ -332,7 +337,6 @@ async function restoreGpuJobs() {
 function gpuJobFor(record: OsConfigRecord, component: { key: string; vendor: string }) {
   const job = gpuJobs.value[record.id];
   if (!job) return null;
-  if (record.connection_status !== 'connected' && ['running', 'paused'].includes(job.status)) return null;
   const components = job.components || [];
   const jobVendor = job.vendor || job.profile?.vendor
     || (components.some((key: string) => ['firmware', 'cann'].includes(key)) ? 'ascend' : 'nvidia');
@@ -851,6 +855,11 @@ async function runGpuAction(
     const result = action === 'install'
       ? await installOsConfigGpuApi(record.id, selectedProfileId, selectedComponents, vendor)
       : await uninstallOsConfigGpuApi(record.id, selectedComponents, vendor);
+    record = {
+      ...record,
+      gpu_info: { ...(record.gpu_info || {}), ...(result.gpu_info || {}) },
+    };
+    updateGpuRecord(record);
     gpuJobs.value[record.id] = { id: result.job_id, kind: action, action, vendor, components: selectedComponents, status: 'running', progress: 0, logs: [], error: '' };
     message.success({ content: action === 'install' ? 'GPU 驱动 / CUDA 安装任务已启动' : 'GPU 驱动 / CUDA 卸载任务已启动', key: `os-gpu-${record.id}`, duration: 0 });
     const deadline = Date.now() + 2 * 60 * 60 * 1000;
@@ -1177,12 +1186,12 @@ onMounted(async () => {
                     <ToolAction v-if="component.vendor !== 'ascend' || component.key === 'driver'" icon="detect" :label="component.vendor === 'ascend' ? '检测昇腾环境' : `检测${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:detect`" @click="component.vendor === 'ascend' ? detectAscendEnvironment(record as OsConfigRecord) : detectGpu(record as OsConfigRecord, component.key, component.vendor)" />
                     <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key, component.vendor)" />
                     <ToolAction icon="config" :label="`选择${component.vendor === 'ascend' ? '昇腾驱动 / CANN' : 'NVIDIA 驱动 / CUDA'}版本`" icon-only @click="openGpuSettings(record as OsConfigRecord, component.vendor)" />
-                    <ToolAction v-if="gpuJobFor(record as OsConfigRecord, component)" icon="info" label="查看安装日志" icon-only @click="router.push('/xibmc/execution')" />
+                    <ToolAction v-if="gpuJobFor(record as OsConfigRecord, component)" icon="info" label="查看执行任务" icon-only @click="router.push('/xibmc/execution')" />
                     <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300" :title="component.label">{{ component.label }}</span>
                     <span class="shrink-0" :class="component.installed ? 'text-green-600' : 'text-orange-500'">{{ component.installed ? '已安装' : '未安装' }}</span>
                     <span v-if="!gpuProfileMismatch(record as OsConfigRecord)" class="min-w-0 flex-1 truncate text-left font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
                   </div>
-                  <div v-if="record.connection_status === 'connected' && ['running', 'paused'].includes(gpuJobFor(record as OsConfigRecord, component)?.status)" class="mt-1 flex w-32 max-w-full items-center gap-2 pl-5">
+                  <div v-if="['running', 'paused'].includes(gpuJobFor(record as OsConfigRecord, component)?.status)" class="mt-1 flex w-32 max-w-full items-center gap-2 pl-5">
                     <Progress class="min-w-0 flex-1" :percent="gpuJobFor(record as OsConfigRecord, component)?.progress || 0" size="small" :show-info="false" />
                     <span class="shrink-0 text-xs" :class="gpuJobFor(record as OsConfigRecord, component)?.status === 'paused' ? 'text-orange-600' : 'text-blue-600'">{{ gpuJobFor(record as OsConfigRecord, component)?.progress || 0 }}%</span>
                   </div>

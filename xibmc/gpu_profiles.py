@@ -669,7 +669,7 @@ def detect_host_gpu(host_id: str) -> dict[str, Any]:
         commands = [
             ("GPU 设备", "lspci -nn 2>/dev/null | grep -iE 'vga|3d|display|nvidia'", True),
             ("NVIDIA 驱动", "nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", True),
-            ("CUDA Toolkit", "command -v nvcc || test -x /usr/local/cuda/bin/nvcc", True),
+            ("CUDA Toolkit", "command -v nvcc", True),
             ("CUDA 运行库", "find /usr/local -path '*/lib64/libcuda.so.1' -print -quit 2>/dev/null", False),
             ("Ascend 驱动 / 固件", "command -v npu-smi && npu-smi info", False),
             ("Ascend CANN", "command -v ccec || test -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec", False),
@@ -679,7 +679,7 @@ def detect_host_gpu(host_id: str) -> dict[str, Any]:
             result = transport.run(command, timeout=30)
             detail = (result.stdout or result.stderr).strip()
             if name == "CUDA Toolkit" and result.exit_code == 0:
-                version = transport.run("nvcc --version 2>/dev/null || /usr/local/cuda/bin/nvcc --version", timeout=20)
+                version = transport.run("nvcc --version", timeout=20)
                 if version.stdout.strip():
                     detail = version.stdout.strip().splitlines()[-1]
             checks.append({"name": name, "ok": result.exit_code == 0, "required": required, "detail": detail or ("已检测" if result.exit_code == 0 else "未检测到")})
@@ -710,14 +710,44 @@ class GpuJobManager:
         self._active_downloads: set[str] = set()
         self._restored = False
 
+    def _reset_interrupted_install(self, job: dict[str, Any]) -> None:
+        job.update(
+            status="running",
+            progress=0,
+            current_step="",
+            error="",
+            finished_at=0,
+            pause_requested=False,
+            stop_requested=False,
+        )
+        for field in ("paused_phase", "download_progress", "upload_progress", "download_job_id", "download_component"):
+            job.pop(field, None)
+        job["component_progress"] = {}
+        for step in job.get("steps", []):
+            step.update(status="pending", started_at=0, finished_at=0)
+            for field in ("error", "warning", "version", "output", "download_progress", "upload_progress", "package_progress"):
+                step.pop(field, None)
+        job.setdefault("logs", []).append(f"[{time.strftime('%H:%M:%S')}] 平台重启，安装任务已清零并重新开始")
+        job["logs"] = job["logs"][-1500:]
+
+    def _start_install_worker(self, job: dict[str, Any]) -> None:
+        if job.get("vendor") == "ascend" or (job.get("profile") or {}).get("vendor") == "ascend":
+            threading.Thread(target=self._run_ascend_script, args=(job, "install_ascend"), daemon=True).start()
+        else:
+            threading.Thread(target=self._install, args=(job,), daemon=True).start()
+
     def restore(self) -> None:
         if self._restored:
             return
         self._restored = True
+        interrupted_installs = []
         for item in _setting("jobs", []):
             if not isinstance(item, dict) or not item.get("id"):
                 continue
-            if item.get("status") == "running" and item.get("kind") == "download":
+            if item.get("kind") == "install" and item.get("status") in ("running", "paused"):
+                self._reset_interrupted_install(item)
+                interrupted_installs.append(item)
+            elif item.get("status") == "running" and item.get("kind") == "download":
                 item.update(status="paused", error="服务重启，下载已暂停，可继续", finished_at=0)
                 for state in (item.get("component_progress") or {}).values():
                     if state.get("status") == "downloading":
@@ -736,6 +766,43 @@ class GpuJobManager:
                     )
                     if mismatched:
                         item.pop(phase, None)
+                if item.get("kind") == "install":
+                    fetch_step = next((step for step in item.get("steps", []) if step.get("key") == "fetch_packages"), None)
+                    install_step = next((step for step in item.get("steps", []) if step.get("key") == "install_driver"), None)
+                    if selected.intersection({"driver", "firmware"}) and not any(step.get("key") == "install_driver_dependencies" for step in item.get("steps", [])):
+                        dependency_step = {
+                            "key": "install_driver_dependencies",
+                            "title": "安装依赖环境",
+                            "status": "done" if item.get("status") == "done" or (install_step or {}).get("status") == "done" else "pending",
+                        }
+                        insert_at = next((index + 1 for index, step in enumerate(item.get("steps", [])) if step.get("key") == "fetch_packages"), 0)
+                        item["steps"].insert(insert_at, dependency_step)
+                    if fetch_step and install_step:
+                        for phase in ("download_progress", "upload_progress"):
+                            if not fetch_step.get(phase) and install_step.get(phase):
+                                fetch_step[phase] = install_step[phase]
+                            install_step.pop(phase, None)
+                        if install_step.get("package_progress"):
+                            fetch_step.setdefault("package_progress", {}).update(install_step.pop("package_progress"))
+                        upload_progress = fetch_step.get("upload_progress") or {}
+                        if upload_progress and not fetch_step.get("download_progress"):
+                            fetch_step["download_progress"] = {
+                                "file": upload_progress.get("file") or "",
+                                "status": "done",
+                                "percent": 100,
+                                "downloaded": upload_progress.get("uploaded") or upload_progress.get("total") or 0,
+                                "total": upload_progress.get("total") or 0,
+                            }
+                        for progress in (fetch_step.get("package_progress") or {}).values():
+                            upload = progress.get("upload_progress") or {}
+                            if upload and not progress.get("download_progress"):
+                                progress["download_progress"] = {
+                                    "file": upload.get("file") or progress.get("file") or "",
+                                    "status": "done",
+                                    "percent": 100,
+                                    "downloaded": upload.get("uploaded") or upload.get("total") or 0,
+                                    "total": upload.get("total") or 0,
+                                }
             elif item.get("kind") == "install":
                 selected = set(item.get("components") or [])
                 if selected:
@@ -759,6 +826,14 @@ class GpuJobManager:
                         if not progress:
                             progress = item.get(phase)
                         if progress:
+                            if isinstance(progress, (int, float)):
+                                percent = int(progress)
+                                progress = {
+                                    "file": str(item.get("filename") or ""),
+                                    "percent": percent,
+                                    "status": "done" if percent >= 100 else "downloading" if phase == "download_progress" else "uploading",
+                                    "total": 0,
+                                }
                             prepare_step[phase] = progress
                         for step in steps:
                             if step.get("key") in ("driver", "cuda"):
@@ -782,6 +857,9 @@ class GpuJobManager:
                     else:
                         step.update(status="paused", finished_at=0)
             self._jobs[item["id"]] = item
+        for job in interrupted_installs:
+            self._persist(job)
+            self._start_install_worker(job)
 
     def list(self, host_id: str = "") -> list[dict[str, Any]]:
         self.restore()
@@ -804,6 +882,9 @@ class GpuJobManager:
         self._jobs.pop(job_id, None)
         items = [dict(item) for item in self._jobs.values()]
         _save_setting("jobs", sorted(items, key=lambda item: item.get("created_at", 0))[-100:])
+        from . import os_config
+
+        os_config.clear_gpu_job_reference(job_id)
         operation_logs.record("GPU_DELETE", job_id, 200, 0, "GPU 任务记录已删除")
         return True
 
@@ -986,6 +1067,7 @@ class GpuJobManager:
         if any(component in components for component in ("driver", "firmware")):
             job["steps"].extend([
                 {"key": "fetch_packages", "title": "获取固件与驱动", "status": "pending"},
+                {"key": "install_driver_dependencies", "title": "安装依赖环境", "status": "pending"},
                 {"key": "configure_user", "title": "配置用户属组", "status": "pending"},
                 {"key": "install_driver", "title": "安装驱动（含固件）", "status": "pending"},
                 {"key": "verify_driver", "title": "安装后验证", "status": "pending"},
@@ -1028,6 +1110,7 @@ class GpuJobManager:
     def _run_ascend_script(self, job: dict[str, Any], action: str) -> None:
         from . import stress_button_scripts
 
+        started = time.time()
         host = stress_hosts.get_host(job["host_id"])
         components = job.get("components") or []
         extra = {
@@ -1039,6 +1122,7 @@ class GpuJobManager:
             if any(component in components for component in ("driver", "firmware")):
                 plan.extend([
                     ("fetch_packages", "ascend_fetch_packages", "获取固件与驱动"),
+                    ("install_driver_dependencies", "ascend_install_driver_dependencies", "安装依赖环境"),
                     ("configure_user", "ascend_configure_user", "配置用户属组"),
                 ])
                 if "driver" in components:
@@ -1075,7 +1159,9 @@ class GpuJobManager:
                 self.step(job, key, "running")
                 self.log(job, f"开始执行：{title}", int(5 + 90 * (index - 1) / max(total, 1)))
                 def report_upload(state: dict[str, Any]) -> None:
-                    phase = "download_progress" if state.get("status") == "downloading" else "upload_progress"
+                    phase = state.get("phase") or ("download_progress" if state.get("status") == "downloading" else "upload_progress")
+                    if phase not in ("download_progress", "upload_progress"):
+                        phase = "upload_progress"
                     job[phase] = state
                     if phase == "download_progress":
                         job.pop("upload_progress", None)
@@ -1084,10 +1170,14 @@ class GpuJobManager:
                     self.package_progress(job, key, phase, state)
                     self.log(job, state.get("message") or "驱动文件上传中")
 
-                result = stress_button_scripts.execute(script_action, host, extra, progress_callback=report_upload)
+                progress_callback = report_upload if key in ("fetch_packages", "install_cann") else None
+                result = stress_button_scripts.execute(script_action, host, extra, progress_callback=progress_callback)
                 self.log(job, result.get("output") or f"{title}执行完成", int(5 + 90 * index / max(total, 1)))
                 if not result.get("ok"):
-                    raise RuntimeError(f"{title}失败（退出码 {result.get('exit_code')}）")
+                    output = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", str(result.get("output") or "")).strip()
+                    detail = output[-2000:].strip()
+                    message = f"{title}失败（退出码 {result.get('exit_code')}）"
+                    raise RuntimeError(f"{message}：{detail}" if detail else message)
                 self.step(job, key, "done")
             job["current_step"] = ""
             job.pop("upload_progress", None)
@@ -1099,6 +1189,7 @@ class GpuJobManager:
                 tools[f"ascend_{component}"] = installed
             stress_hosts.update_status(job["host_id"], "connected", "昇腾脚本执行完成", tools)
             stress_hosts.update_task_status(job["host_id"], "已就绪")
+            operation_logs.record("GPU_INSTALL", job["host_id"], 200, int((time.time() - started) * 1000), "昇腾驱动 / CANN 安装完成")
         except Exception as exc:
             failed_step = next((step for step in reversed(job.get("steps", [])) if step["status"] == "running"), None)
             if failed_step:
@@ -1107,6 +1198,7 @@ class GpuJobManager:
             job.update(status="failed", error=str(exc), finished_at=time.time())
             self.log(job, str(exc))
             stress_hosts.update_task_status(job["host_id"], "安装失败")
+            operation_logs.record("GPU_INSTALL", job["host_id"], 500, int((time.time() - started) * 1000), str(exc))
         self._persist(job)
 
     def download(self, profile_id: str, component: str, system_version: str = "generic",
@@ -1218,6 +1310,7 @@ class GpuJobManager:
             step.pop("error", None)
             step.pop("download_progress", None)
             step.pop("upload_progress", None)
+            step.pop("package_progress", None)
         job.update(
             status="running",
             current_step="",
@@ -1297,7 +1390,11 @@ class GpuJobManager:
 
     def log(self, job: dict[str, Any], text: str, progress: int | None = None) -> None:
         with self._lock:
-            job["logs"].append(f"[{time.strftime('%H:%M:%S')}] {str(text)[-6000:]}")
+            message = str(text)[-6000:]
+            job["logs"].append(f"[{time.strftime('%H:%M:%S')}] {message}")
+            current_step = next((step for step in job.get("steps", []) if step.get("key") == job.get("current_step")), None)
+            if current_step is not None:
+                current_step["output"] = f"{current_step.get('output', '')}\n{message}".strip()[-12000:]
             job["logs"] = job["logs"][-1500:]
             if progress is not None:
                 job["progress"] = progress
@@ -1310,7 +1407,7 @@ class GpuJobManager:
         now = time.time()
         item["status"] = status
         item.setdefault("started_at", now if status == "running" else 0)
-        item["finished_at"] = now if status in ("done", "failed", "skipped") else 0
+        item["finished_at"] = now if status in ("done", "failed", "skipped", "warning") else 0
         if status == "running":
             job["current_step"] = key
         self._persist(job)
@@ -1320,6 +1417,14 @@ class GpuJobManager:
         if step:
             field = phase if phase.endswith("_progress") else f"{phase}_progress"
             step[field] = dict(state)
+            file_key = str(state.get("file") or state.get("component") or field)
+            entry = step.setdefault("package_progress", {}).setdefault(file_key, {
+                "file": str(state.get("file") or file_key),
+                "component": str(state.get("component") or ""),
+            })
+            entry["file"] = str(state.get("file") or entry.get("file") or file_key)
+            entry["component"] = str(state.get("component") or entry.get("component") or "")
+            entry[field] = dict(state)
         self._persist(job)
 
     def _wait_if_paused(self, job: dict[str, Any]) -> None:
@@ -1759,32 +1864,52 @@ class GpuJobManager:
                 self.step(job, "cuda", "done")
             else:
                 self.step(job, "cuda", "skipped")
+            detected_driver_version = ""
             verify_done = next((step for step in job.get("steps", []) if step.get("key") == "verify"), {}).get("status") == "done"
             if verify_done:
                 self.log(job, "跳过已成功步骤：验证 NVIDIA 驱动与 CUDA 环境")
             else:
                 self.step(job, "verify", "running")
                 self.log(job, "开始验证 NVIDIA 驱动与 CUDA 环境", 97)
+                verify_step = next((step for step in job.get("steps", []) if step.get("key") == "verify"), {})
+                driver_warning = ""
                 if "driver" in job["components"]:
                     verification = transport.run("nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", timeout=60)
                     self.log(job, verification.stdout or verification.stderr)
+                    if verification.exit_code == 0:
+                        match = re.search(r",\s*([0-9.]+)\s*$", (verification.stdout or "").strip())
+                        detected_driver_version = match.group(1) if match else ""
+                    else:
+                        detected_driver_version = self._installed_nvidia_driver_version(transport)
+                        expected_version = job["profile"]["driver_version"]
+                        if not detected_driver_version:
+                            raise RuntimeError("驱动安装后无法确认版本，请检查 NVIDIA 驱动安装日志")
+                        if detected_driver_version != expected_version:
+                            raise RuntimeError(f"驱动版本不匹配：期望 {expected_version}，实际 {detected_driver_version}")
+                        driver_warning = f"驱动 {detected_driver_version} 已安装，但未检测到 NVIDIA GPU 硬件设备"
+                        self.log(job, driver_warning)
                 if "cuda" in job["components"]:
-                    verification = transport.run("/usr/local/cuda/bin/nvcc --version", timeout=60)
-                    self.log(job, verification.stdout or verification.stderr)
-                    if verification.exit_code != 0:
+                    cuda_verification = transport.run("nvcc --version", timeout=60)
+                    self.log(job, cuda_verification.stdout or cuda_verification.stderr)
+                    if cuda_verification.exit_code != 0:
                         raise RuntimeError("CUDA nvcc verification failed")
-                if "driver" in job["components"] and verification.exit_code != 0:
-                    raise RuntimeError("驱动安装后 nvidia-smi 仍不可用；如刚禁用 nouveau，请重启主机后重试")
-                self.step(job, "verify", "done")
+                if detected_driver_version:
+                    verify_step["version"] = detected_driver_version
+                if driver_warning:
+                    verify_step["warning"] = driver_warning
+                    self.step(job, "verify", "warning")
+                else:
+                    self.step(job, "verify", "done")
             tools = dict(stress_hosts.get_host(job["host_id"]).get("tools") or {})
+            driver_version = detected_driver_version or job["profile"]["driver_version"]
             tools["gpu_environment"] = {
                 "profile_id": job["profile"]["id"], "profile": job["profile"]["name"],
-                "driver_version": job["profile"]["driver_version"],
+                "driver_version": driver_version,
                 "cuda_version": job["profile"]["cuda_version"],
                 "installed_at": time.time(), "job_id": job["id"],
             }
             tools["cuda_driver"] = True
-            tools["cuda_driver_version"] = job["profile"]["driver_version"]
+            tools["cuda_driver_version"] = driver_version
             if "cuda" in job["components"]:
                 tools["cuda_toolkit"] = True
                 tools["cuda_toolkit_version"] = job["profile"]["cuda_version"]
@@ -1864,6 +1989,7 @@ rm -f /etc/modprobe.d/blacklist-nouveau.conf /etc/modprobe.d/nvidia-drm-nomodese
                 self.step(job, "cuda", "running")
                 cuda_script = """set -euo pipefail
 rm -f /usr/local/cuda
+rm -f /usr/local/bin/nvcc
 rm -f /etc/profile.d/xibmc-cuda-*.sh
 for directory in /usr/local/cuda-*; do
   [ -f "$directory/.xibmc-installed" ] && rm -rf "$directory"
@@ -1905,6 +2031,20 @@ done
             self._persist(job)
 
     @staticmethod
+    def _installed_nvidia_driver_version(transport: Any) -> str:
+        checks = [
+            ("nvidia-smi --version 2>/dev/null || true", r"NVIDIA-SMI version\s*:\s*([0-9.]+)"),
+            ("modinfo nvidia 2>/dev/null || true", r"^version:\s*([0-9.]+)"),
+            ("cat /proc/driver/nvidia/version 2>/dev/null || true", r"Kernel Module\s+([0-9.]+)"),
+        ]
+        for command, pattern in checks:
+            result = transport.run(command, timeout=30)
+            match = re.search(pattern, result.stdout or "", re.MULTILINE)
+            if match:
+                return match.group(1)
+        return ""
+
+    @staticmethod
     def _driver_script(remote: str, version: str) -> str:
         return f"""set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -1928,14 +2068,24 @@ restore_desktop() {{ systemctl isolate graphical.target 2>/dev/null || true; }}
 trap restore_desktop EXIT
 systemctl isolate multi-user.target 2>/dev/null || true
 sh {shlex.quote(remote)} --silent --accept-license --no-questions --dkms --no-x-check --no-nouveau-check
-modprobe nvidia
-modprobe nvidia_uvm
-modprobe nvidia_modeset
+modprobe nvidia || echo "WARNING: nvidia module could not be loaded; a GPU device may be absent" >&2
+modprobe nvidia_uvm || echo "WARNING: nvidia_uvm module could not be loaded; a GPU device may be absent" >&2
+modprobe nvidia_modeset || echo "WARNING: nvidia_modeset module could not be loaded; a GPU device may be absent" >&2
 cat > /etc/modprobe.d/nvidia-drm-nomodeset.conf <<'EOF'
 options nvidia-drm modeset=0
 EOF
-nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
-test "$(nvidia-smi --query-gpu=driver_version --format=csv,noheader,nounits | head -1)" = "{version}"
+DRIVER_VERSION="$(nvidia-smi --version 2>/dev/null | sed -n 's/.*NVIDIA-SMI version[[:space:]]*:[[:space:]]*//p' | head -1 || true)"
+if [ -z "$DRIVER_VERSION" ]; then
+  DRIVER_VERSION="$(modinfo nvidia 2>/dev/null | sed -n 's/^version:[[:space:]]*//p' | head -1 || true)"
+fi
+if [ -z "$DRIVER_VERSION" ]; then
+  DRIVER_VERSION="$(awk '/Kernel Module/ {{for (i = 1; i <= NF; i++) if ($i == "Module") {{print $(i + 1); exit}}}}' /proc/driver/nvidia/version 2>/dev/null | head -1 || true)"
+fi
+test "$DRIVER_VERSION" = "{version}" || {{ echo "Installed NVIDIA driver version mismatch: expected {version}, got ${{DRIVER_VERSION:-unknown}}" >&2; exit 1; }}
+echo "Installed NVIDIA driver version: $DRIVER_VERSION"
+if ! nvidia-smi --query-gpu=name,driver_version --format=csv,noheader; then
+  echo "WARNING: NVIDIA driver installed but no GPU hardware device detected"
+fi
 """
 
     @staticmethod
@@ -1945,11 +2095,13 @@ test "$(nvidia-smi --query-gpu=driver_version --format=csv,noheader,nounits | he
 mkdir -p {shlex.quote(prefix)}
 sh {shlex.quote(remote)} --silent --toolkit --toolkitpath={shlex.quote(prefix)} --no-opengl-libs
 ln -sfn {shlex.quote(prefix)} /usr/local/cuda
+mkdir -p /usr/local/bin
+ln -sfn /usr/local/cuda/bin/nvcc /usr/local/bin/nvcc
 cat > /etc/profile.d/xibmc-cuda-{version}.sh <<'EOF'
 export PATH={prefix}/bin${{PATH:+:${{PATH}}}}
 export LD_LIBRARY_PATH={prefix}/lib64${{LD_LIBRARY_PATH:+:${{LD_LIBRARY_PATH}}}}
 EOF
-{prefix}/bin/nvcc --version
+/usr/local/bin/nvcc --version
 touch {shlex.quote(prefix)}/.xibmc-installed
 """
 

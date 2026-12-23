@@ -1328,6 +1328,21 @@ def _save_gpu_info(record_id: str, gpu_info: dict[str, Any]) -> dict[str, Any]:
     return _public_record(record)
 
 
+def clear_gpu_job_reference(job_id: str) -> bool:
+    items = _load(_RECORDS_KEY)
+    changed = False
+    for record in items:
+        gpu_info = record.get("gpu_info")
+        if not isinstance(gpu_info, dict) or gpu_info.get("last_job_id") != job_id:
+            continue
+        gpu_info.pop("last_job_id", None)
+        record["updated_at"] = time.time()
+        changed = True
+    if changed:
+        _save(_RECORDS_KEY, items)
+    return changed
+
+
 def _detect_gpu_component(host: dict[str, Any], vendor: str, component: str) -> dict[str, Any]:
     from . import stress_button_scripts
 
