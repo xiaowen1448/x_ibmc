@@ -660,7 +660,14 @@ def pause_gpu_download(job_id: str) -> dict[str, Any]:
 @router.post("/gpu/jobs/{job_id}/pause")
 def pause_gpu_install(job_id: str) -> dict[str, Any]:
     if not gpu_profiles.manager.pause_install(job_id):
-        raise HTTPException(status_code=400, detail="当前没有可暂停的 GPU 安装任务")
+        raise HTTPException(status_code=400, detail="安装任务不支持暂停，可等待完成或重试失败步骤")
+    return {"ok": True, "job_id": job_id}
+
+
+@router.post("/gpu/jobs/{job_id}/retry")
+def retry_gpu_install(job_id: str) -> dict[str, Any]:
+    if not gpu_profiles.manager.retry_install(job_id):
+        raise HTTPException(status_code=400, detail="当前没有可重试的 GPU 安装任务")
     return {"ok": True, "job_id": job_id}
 
 

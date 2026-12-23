@@ -239,6 +239,11 @@ function installStepStatus(step: any) {
   if (step?.status === 'failed') return '失败';
   if (step?.status === 'paused') return '已暂停';
   if (step?.status === 'running') {
+    if (step.key === 'prepare_packages') {
+      if (step.upload_progress?.status === 'uploading') return '上传中';
+      if (step.download_progress?.status === 'downloading') return '下载中';
+      return '准备中';
+    }
     if (step.key === 'connect') return '连接服务器';
     if (step.key === 'source_upload') return '上传中';
     if (step.key === 'compile') return '正在编译';
@@ -255,7 +260,55 @@ const detailModalTitle = computed(() => {
   return `${detailTitle.value}${phase}`;
 });
 
-const detailSteps = computed<any[]>(() => detailData.value?.steps ?? []);
+const detailSteps = computed<any[]>(() => {
+  let steps: any[] = (detailData.value?.steps ?? []).map((step: any) => ({ ...step }));
+  const components = detailData.value?.components;
+  const vendor = detailData.value?.vendor || detailData.value?.profile?.vendor;
+  if (detailKind.value !== 'gpu' || detailData.value?.kind !== 'install' || vendor === 'ascend' || !Array.isArray(components) || !components.length) {
+    return steps;
+  }
+  const selected = new Set(components);
+  steps = steps.filter((step) => !['driver', 'cuda'].includes(step.key) || selected.has(step.key));
+  let prepareStep = steps.find((step) => step.key === 'prepare_packages');
+  if (!prepareStep) {
+    const progress: Record<string, any> = {};
+    for (const phase of ['download_progress', 'upload_progress']) {
+      progress[phase] = steps.find((step) => ['driver', 'cuda'].includes(step.key) && step[phase])?.[phase]
+        || detailData.value?.[phase];
+    }
+    const progressStates = [progress.download_progress?.status, progress.upload_progress?.status];
+    const installStarted = steps.some((step) => selected.has(step.key) && ['running', 'done', 'failed', 'paused'].includes(step.status));
+    const status = detailData.value?.status === 'done'
+      ? 'done'
+      : progressStates.some((state) => ['uploading', 'downloading'].includes(state))
+        ? 'running'
+        : progressStates.some((state) => ['done', 'skipped'].includes(state)) && installStarted
+          ? 'done'
+          : 'pending';
+    prepareStep = { key: 'prepare_packages', title: '安装文件进度', status, ...progress };
+    const insertAt = steps.findIndex((step) => step.key === 'connect') + 1;
+    steps.splice(insertAt > 0 ? insertAt : 0, 0, prepareStep);
+  }
+  prepareStep.title = '安装文件进度';
+  for (const phase of ['download_progress', 'upload_progress']) {
+    if (!prepareStep[phase]) {
+      prepareStep[phase] = steps.find((step) => ['driver', 'cuda'].includes(step.key) && step[phase])?.[phase]
+        || detailData.value?.[phase];
+    }
+    for (const step of steps) {
+      if (['driver', 'cuda'].includes(step.key)) delete step[phase];
+    }
+  }
+  return steps.map((step) => {
+    if (step.key !== 'verify') return step;
+    const title = selected.size === 1 && selected.has('driver')
+      ? '验证 NVIDIA 驱动并记录版本'
+      : selected.size === 1 && selected.has('cuda')
+        ? '验证 nvcc 并记录版本'
+        : step.title;
+    return { ...step, title };
+  });
+});
 
 const detailCurrentStep = computed<any | null>(() => {
   const steps = detailSteps.value;
@@ -501,13 +554,30 @@ load();
               <Progress :percent="detailData.progress || 0" class="w-56" size="small" />
               <span>{{ detailData.progress || 0 }}%</span>
             </div>
-            <Table row-key="key" size="small" :pagination="false" :data-source="detailSteps" :row-class-name="(record: any) => record.status === 'done' ? 'bg-green-50 dark:bg-green-950/30' : record.status === 'failed' ? 'bg-red-50 dark:bg-red-950/30' : record.status === 'paused' ? 'bg-orange-50 dark:bg-orange-950/30' : ''" :columns="[{ title: '安装步骤', dataIndex: 'title' }, { title: '状态', dataIndex: 'status' }, { title: '错误详情', dataIndex: 'error' }]">
+            <Table row-key="key" size="small" :pagination="false" :data-source="detailSteps" :row-class-name="(record: any) => record.status === 'done' ? 'bg-green-50 dark:bg-green-950/30' : record.status === 'failed' ? 'bg-red-50 dark:bg-red-950/30' : record.status === 'paused' ? 'bg-orange-50 dark:bg-orange-950/30' : ''" :columns="[{ title: '安装步骤', dataIndex: 'title' }, { title: '状态', dataIndex: 'status' }, { title: '下载 / 上传进度', dataIndex: 'package_progress' }, { title: '错误详情', dataIndex: 'error' }]">
               <template #bodyCell="{ column, record }">
                 <template v-if="column.dataIndex === 'title'">
                   <span :class="record.status === 'done' ? 'font-medium text-green-700 dark:text-green-400' : record.status === 'failed' ? 'font-medium text-red-700 dark:text-red-400' : ''">{{ installStepTitle(record) }}</span>
                 </template>
                 <template v-else-if="column.dataIndex === 'status'">
                   <Tag :color="record.status === 'done' ? 'success' : record.status === 'failed' ? 'error' : record.status === 'paused' ? 'warning' : record.status === 'running' ? 'processing' : 'default'">{{ installStepStatus(record) }}</Tag>
+                </template>
+                <template v-else-if="column.dataIndex === 'package_progress'">
+                  <div v-if="record.download_progress || record.upload_progress" class="min-w-48 space-y-1 text-xs">
+                    <div v-if="record.download_progress" class="flex items-center gap-2">
+                      <span class="shrink-0 text-blue-600">下载</span>
+                      <Progress :percent="record.download_progress.percent || 0" size="small" class="w-24" />
+                      <span class="shrink-0">{{ record.download_progress.percent || 0 }}%</span>
+                      <span class="truncate font-mono text-gray-400" :title="record.download_progress.file">{{ record.download_progress.file }}</span>
+                    </div>
+                    <div v-if="record.upload_progress" class="flex items-center gap-2">
+                      <span class="shrink-0 text-orange-600">{{ record.upload_progress.status === 'skipped' ? '跳过' : '上传' }}</span>
+                      <Progress :percent="record.upload_progress.percent || 0" size="small" class="w-24" />
+                      <span class="shrink-0">{{ record.upload_progress.percent || 0 }}%</span>
+                      <span class="truncate font-mono text-gray-400" :title="record.upload_progress.file">{{ record.upload_progress.file }}</span>
+                    </div>
+                  </div>
+                  <span v-else class="text-gray-400">-</span>
                 </template>
                 <span v-else-if="column.dataIndex === 'error'" class="whitespace-pre-wrap break-words text-xs text-red-600">{{ record.error || '-' }}</span>
               </template>

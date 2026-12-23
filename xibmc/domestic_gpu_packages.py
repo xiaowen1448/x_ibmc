@@ -70,9 +70,9 @@ def _run_job(job: dict[str, Any], url: str, destination: Path, temporary: Path, 
             job.update({"status": "error", "finished_at": time.time(), "error": str(exc)})
 
 
-def start_download(profile: dict[str, Any], component: str) -> dict[str, Any]:
+def start_download(profile: dict[str, Any], component: str, url: str = "") -> dict[str, Any]:
     urls = {"driver": profile.get("driver_url"), "firmware": profile.get("firmware_url"), "cann": profile.get("cann_url")}
-    url = str(urls.get(component) or "")
+    url = str(url or urls.get(component) or "")
     if not url or not url.endswith(".run"):
         raise ValueError("该组件没有可下载的 Runfile 地址")
     destination, temporary = _paths(profile, url)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import concurrent.futures
@@ -723,6 +724,55 @@ class GpuJobManager:
                         state["status"] = "paused"
             elif item.get("status") == "running":
                 item.update(status="paused", paused_phase="download", error="服务重启，GPU 安装任务已暂停，可继续", finished_at=0)
+            if item.get("vendor") == "ascend" or (item.get("profile") or {}).get("vendor") == "ascend":
+                selected = set(item.get("components") or [])
+                for phase in ("download_progress", "upload_progress"):
+                    progress = item.get(phase) or {}
+                    filename = str(progress.get("file") or "").lower()
+                    mismatched = (
+                        selected == {"cann"} and ("npu-driver" in filename or "npu-firmware" in filename)
+                    ) or (
+                        "cann" not in selected and "cann" in filename
+                    )
+                    if mismatched:
+                        item.pop(phase, None)
+            elif item.get("kind") == "install":
+                selected = set(item.get("components") or [])
+                if selected:
+                    steps = []
+                    for step in item.get("steps") or []:
+                        key = step.get("key")
+                        if key in ("driver", "cuda") and key not in selected:
+                            continue
+                        if key == "verify":
+                            step["title"] = self._nvidia_verify_title(selected)
+                        steps.append(step)
+                    prepare_step = next((step for step in steps if step.get("key") == "prepare_packages"), None)
+                    if not prepare_step:
+                        prepare_step = {"key": "prepare_packages", "title": "安装文件进度", "status": "pending"}
+                        insert_at = next((index + 1 for index, step in enumerate(steps) if step.get("key") == "connect"), 0)
+                        steps.insert(insert_at, prepare_step)
+                    for phase in ("download_progress", "upload_progress"):
+                        progress = prepare_step.get(phase)
+                        if not progress:
+                            progress = next((step.get(phase) for step in steps if step.get("key") in ("driver", "cuda") and step.get(phase)), None)
+                        if not progress:
+                            progress = item.get(phase)
+                        if progress:
+                            prepare_step[phase] = progress
+                        for step in steps:
+                            if step.get("key") in ("driver", "cuda"):
+                                step.pop(phase, None)
+                    if prepare_step.get("status") == "pending":
+                        progress_states = [prepare_step.get(phase, {}).get("status") for phase in ("download_progress", "upload_progress")]
+                        install_started = any(step.get("key") in selected and step.get("status") in ("running", "done", "failed", "paused") for step in steps)
+                        if item.get("status") == "done":
+                            prepare_step["status"] = "done"
+                        elif any(state in ("uploading", "downloading") for state in progress_states):
+                            prepare_step["status"] = "paused" if item.get("status") == "paused" else "failed" if item.get("status") == "failed" else "running"
+                        elif any(state in ("done", "skipped") for state in progress_states) and install_started:
+                            prepare_step["status"] = "done"
+                    item["steps"] = steps
             if item.get("status") in ("running", "paused", "failed"):
                 for step in item.get("steps") or []:
                     if step.get("status") != "running":
@@ -812,6 +862,28 @@ class GpuJobManager:
             return f"NVIDIA {version}".strip() if component == "driver" else f"CUDA {version}".strip()
         return str(profile.get("name") or job.get("filename") or "GPU 安装包")
 
+    @staticmethod
+    def _nvidia_verify_title(components: list[str] | set[str]) -> str:
+        selected = set(components)
+        if selected == {"driver"}:
+            return "验证 NVIDIA 驱动并记录版本"
+        if selected == {"cuda"}:
+            return "验证 nvcc 并记录版本"
+        return "验证 nvidia-smi / nvcc 并记录版本"
+
+    def _nvidia_install_steps(self, profile: dict[str, Any], components: list[str]) -> list[dict[str, Any]]:
+        selected = set(components)
+        steps = [
+            {"key": "connect", "title": "连接主机并检查系统 / GPU", "status": "pending"},
+            {"key": "prepare_packages", "title": "安装文件进度", "status": "pending"},
+        ]
+        if "driver" in selected:
+            steps.append({"key": "driver", "title": f"安装 NVIDIA 驱动 {profile['driver_version']}", "status": "pending"})
+        if "cuda" in selected:
+            steps.append({"key": "cuda", "title": f"安装 CUDA Toolkit {profile['cuda_version']}", "status": "pending"})
+        steps.append({"key": "verify", "title": self._nvidia_verify_title(selected), "status": "pending"})
+        return steps
+
     def start(self, host_id: str, profile_id: str, driver_id: str, cuda_id: str,
               components: list[str], install_cuda: bool = True, reboot_after: bool = False) -> str:
         host = stress_hosts.get_host(host_id)
@@ -826,12 +898,7 @@ class GpuJobManager:
         job = self._new_job("install", host_id=host_id, profile=profile, components=components,
                             driver_id=driver_id, cuda_id=cuda_id, install_cuda=install_cuda,
                             reboot_after=reboot_after)
-        job["steps"] = [
-            {"key": "connect", "title": "连接主机并检查系统 / GPU", "status": "pending"},
-            {"key": "driver", "title": f"安装 NVIDIA 驱动 {profile['driver_version']}", "status": "pending"},
-            {"key": "cuda", "title": f"安装 CUDA Toolkit {profile['cuda_version']}", "status": "pending"},
-            {"key": "verify", "title": "验证 nvidia-smi / nvcc 并记录版本", "status": "pending"},
-        ]
+        job["steps"] = self._nvidia_install_steps(profile, components)
         self._persist(job)
         threading.Thread(target=self._install, args=(job,), daemon=True).start()
         return job["id"]
@@ -868,12 +935,7 @@ class GpuJobManager:
         job = self._new_job("install", host_id=host_id, profile=profile, components=components,
                             driver_id="", cuda_id="", auto_download=True, reboot_after=False,
                             system_version=system)
-        job["steps"] = [
-            {"key": "connect", "title": "连接主机并检查系统 / GPU", "status": "pending"},
-            {"key": "driver", "title": f"安装 NVIDIA 驱动 {profile['driver_version']}", "status": "pending"},
-            {"key": "cuda", "title": f"安装 CUDA Toolkit {profile['cuda_version']}", "status": "pending"},
-            {"key": "verify", "title": "验证 nvidia-smi / nvcc 并记录版本", "status": "pending"},
-        ]
+        job["steps"] = self._nvidia_install_steps(profile, components)
         self._persist(job)
         stress_hosts.update_task_status(host_id, "安装工具中")
         threading.Thread(target=self._install, args=(job,), daemon=True).start()
@@ -1003,15 +1065,33 @@ class GpuJobManager:
             total = len(plan)
             for index, (key, script_action, title) in enumerate(plan, start=1):
                 self._wait_if_paused(job)
+                job.pop("upload_progress", None)
+                job.pop("download_progress", None)
+                step = next((item for item in job.get("steps", []) if item.get("key") == key), None)
+                if step and step.get("status") in ("done", "skipped"):
+                    self.log(job, f"跳过已成功步骤：{title}")
+                    continue
                 job["current_step"] = key
                 self.step(job, key, "running")
                 self.log(job, f"开始执行：{title}", int(5 + 90 * (index - 1) / max(total, 1)))
-                result = stress_button_scripts.execute(script_action, host, extra)
+                def report_upload(state: dict[str, Any]) -> None:
+                    phase = "download_progress" if state.get("status") == "downloading" else "upload_progress"
+                    job[phase] = state
+                    if phase == "download_progress":
+                        job.pop("upload_progress", None)
+                    else:
+                        job.pop("download_progress", None)
+                    self.package_progress(job, key, phase, state)
+                    self.log(job, state.get("message") or "驱动文件上传中")
+
+                result = stress_button_scripts.execute(script_action, host, extra, progress_callback=report_upload)
                 self.log(job, result.get("output") or f"{title}执行完成", int(5 + 90 * index / max(total, 1)))
                 if not result.get("ok"):
                     raise RuntimeError(f"{title}失败（退出码 {result.get('exit_code')}）")
                 self.step(job, key, "done")
             job["current_step"] = ""
+            job.pop("upload_progress", None)
+            job.pop("download_progress", None)
             job.update(status="done", progress=100, finished_at=time.time())
             tools = dict(host.get("tools") or {})
             installed = action == "install_ascend"
@@ -1099,21 +1179,60 @@ class GpuJobManager:
         return True
 
     def pause_install(self, job_id: str) -> bool:
-        job = self._jobs.get(job_id)
-        if not job or job.get("kind") != "install" or job.get("status") != "running":
-            return False
-        job["pause_requested"] = True
-        self._persist(job)
-        return True
+        return False
 
     def resume_install(self, job_id: str) -> bool:
         job = self._jobs.get(job_id)
         if not job or job.get("kind") != "install" or job.get("status") not in ("paused", "running"):
             return False
-        restart = job.get("status") == "paused" and job.get("paused_phase") == "download"
+        was_paused = job.get("status") == "paused"
         job.update(status="running", pause_requested=False, stop_requested=False, error="", finished_at=0)
+        job.pop("upload_progress", None)
+        job.pop("download_progress", None)
         self._persist(job)
-        if restart:
+        if was_paused:
+            if job.get("vendor") == "ascend" or (job.get("profile") or {}).get("vendor") == "ascend":
+                threading.Thread(target=self._run_ascend_script, args=(job, "install_ascend"), daemon=True).start()
+            elif job.get("paused_phase") == "download":
+                threading.Thread(target=self._install, args=(job,), daemon=True).start()
+        return True
+
+    def retry_install(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.get("kind") != "install" or job.get("status") != "failed":
+            return False
+        if any(
+            item.get("host_id") == job.get("host_id")
+            and item.get("id") != job.get("id")
+            and item.get("status") == "running"
+            for item in self._jobs.values()
+        ):
+            return False
+        retry_steps = [step for step in job.get("steps", []) if step.get("status") in ("failed", "pending")]
+        if not retry_steps:
+            return False
+        completed = [step.get("title") or step.get("key") for step in job.get("steps", []) if step.get("status") == "done"]
+        for step in retry_steps:
+            step["status"] = "pending"
+            step["finished_at"] = 0
+            step.pop("error", None)
+            step.pop("download_progress", None)
+            step.pop("upload_progress", None)
+        job.update(
+            status="running",
+            current_step="",
+            error="",
+            finished_at=0,
+            retry_count=int(job.get("retry_count") or 0) + 1,
+        )
+        job.pop("upload_progress", None)
+        job.pop("download_progress", None)
+        skipped = f"；跳过已成功步骤：{'、'.join(completed)}" if completed else ""
+        self.log(job, f"重试安装任务，仅执行失败及未完成步骤{skipped}")
+        self._persist(job)
+        if job.get("vendor") == "ascend" or (job.get("profile") or {}).get("vendor") == "ascend":
+            threading.Thread(target=self._run_ascend_script, args=(job, "install_ascend"), daemon=True).start()
+        else:
             threading.Thread(target=self._install, args=(job,), daemon=True).start()
         return True
 
@@ -1194,6 +1313,13 @@ class GpuJobManager:
         item["finished_at"] = now if status in ("done", "failed", "skipped") else 0
         if status == "running":
             job["current_step"] = key
+        self._persist(job)
+
+    def package_progress(self, job: dict[str, Any], key: str, phase: str, state: dict[str, Any]) -> None:
+        step = next((item for item in job.get("steps", []) if item.get("key") == key), None)
+        if step:
+            field = phase if phase.endswith("_progress") else f"{phase}_progress"
+            step[field] = dict(state)
         self._persist(job)
 
     def _wait_if_paused(self, job: dict[str, Any]) -> None:
@@ -1338,11 +1464,55 @@ class GpuJobManager:
             raise
 
     def _upload_package(self, job: dict[str, Any], transport: Any, package: dict[str, Any],
-                        upload_root: str, start_progress: int, end_progress: int) -> None:
+                        upload_root: str, remote_root: str, start_progress: int, end_progress: int,
+                        progress_key: str = "") -> bool:
         local_path = str(package["path"])
         total = os.path.getsize(local_path)
-        uploaded = f"{upload_root}/{Path(local_path).name}"
-        self.log(job, f"开始上传 {Path(local_path).name}（{total / 1048576:.1f} MiB）", start_progress)
+        filename = Path(local_path).name
+        uploaded = f"{upload_root}/{filename}"
+        remote = f"{remote_root}/{filename}"
+        progress_key = progress_key or job.get("current_step") or "prepare_packages"
+        job.pop("download_progress", None)
+        job.pop("upload_progress", None)
+        progress_step = next((step for step in job.get("steps", []) if step.get("key") == progress_key), None)
+        if progress_step:
+            progress_step.pop("download_progress", None)
+            progress_step.pop("upload_progress", None)
+        self._persist(job)
+        digest = hashlib.sha256()
+        with open(local_path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        local_hash = digest.hexdigest()
+        job.pop("download_progress", None)
+        remote_hash_result = transport.run(f"sha256sum -- {shlex.quote(remote)}", timeout=120)
+        remote_hash = (remote_hash_result.stdout or "").strip().split()[0] if remote_hash_result.exit_code == 0 and (remote_hash_result.stdout or "").strip() else ""
+        if remote_hash and remote_hash == local_hash:
+            state = {
+                "file": filename,
+                "remote_path": remote,
+                "percent": 100,
+                "uploaded": total,
+                "total": total,
+                "status": "skipped",
+                "sha256": local_hash,
+            }
+            job["upload_progress"] = state
+            self.package_progress(job, progress_key, "upload_progress", state)
+            self.log(job, f"远端文件已存在且 SHA-256 一致，跳过上传：{filename}", end_progress)
+            return False
+        state = {
+            "file": filename,
+            "remote_path": remote,
+            "percent": 0,
+            "uploaded": 0,
+            "total": total,
+            "status": "uploading",
+            "sha256": local_hash,
+        }
+        job["upload_progress"] = state
+        self.package_progress(job, progress_key, "upload_progress", state)
+        self.log(job, f"开始上传 {filename}（{total / 1048576:.1f} MiB）", start_progress)
         last_report = [time.monotonic(), -1]
 
         def callback(sent: int, total_bytes: int) -> None:
@@ -1350,11 +1520,38 @@ class GpuJobManager:
             now = time.monotonic()
             if percent - last_report[1] >= 5 or now - last_report[0] >= 2:
                 progress = start_progress + round((end_progress - start_progress) * percent / 100)
-                self.log(job, f"上传 {Path(local_path).name}：{sent / 1048576:.1f} / {total_bytes / 1048576:.1f} MiB（{percent}%）", progress)
+                state = {
+                    "file": filename,
+                    "remote_path": remote,
+                    "percent": percent,
+                    "uploaded": sent,
+                    "total": total_bytes,
+                    "status": "uploading",
+                    "sha256": local_hash,
+                }
+                job["upload_progress"] = state
+                self.package_progress(job, progress_key, "upload_progress", state)
+                self.log(job, f"上传 {filename}：{sent / 1048576:.1f} / {total_bytes / 1048576:.1f} MiB（{percent}%）", progress)
                 last_report[:] = [now, percent]
 
         transport.put_file(uploaded, local_path, callback=callback)
-        self.log(job, f"上传完成：{Path(local_path).name}", end_progress)
+        uploaded_hash_result = transport.run(f"sha256sum -- {shlex.quote(uploaded)}", timeout=120)
+        uploaded_hash = (uploaded_hash_result.stdout or "").strip().split()[0] if uploaded_hash_result.exit_code == 0 and (uploaded_hash_result.stdout or "").strip() else ""
+        if uploaded_hash != local_hash:
+            raise RuntimeError(f"安装包上传后 SHA-256 校验失败：{filename}")
+        state = {
+            "file": filename,
+            "remote_path": remote,
+            "percent": 100,
+            "uploaded": total,
+            "total": total,
+            "status": "done",
+            "sha256": local_hash,
+        }
+        job["upload_progress"] = state
+        self.package_progress(job, progress_key, "upload_progress", state)
+        self.log(job, f"上传完成，SHA-256 校验一致：{filename}", end_progress)
+        return True
 
     def _ensure_package_with_download_job(self, install_job: dict[str, Any], component: str) -> None:
         profile = install_job["profile"]
@@ -1365,6 +1562,19 @@ class GpuJobManager:
         ), None)
         if package:
             self.log(install_job, f"{component} {expected} 本地已就绪：{package['path']}")
+            install_job.pop("upload_progress", None)
+            prepare_step = next((step for step in install_job.get("steps", []) if step.get("key") == "prepare_packages"), None)
+            if prepare_step:
+                prepare_step.pop("upload_progress", None)
+            state = {
+                "file": Path(package["path"]).name,
+                "percent": 100,
+                "downloaded": Path(package["path"]).stat().st_size,
+                "total": Path(package["path"]).stat().st_size,
+                "status": "done",
+            }
+            install_job["download_progress"] = state
+            self.package_progress(install_job, "prepare_packages", "download_progress", state)
             return
 
         candidates = [
@@ -1395,25 +1605,46 @@ class GpuJobManager:
             raise RuntimeError(f"无法创建 {component} 安装包下载任务")
 
         self.log(install_job, f"{component} 安装包下载任务已创建：{download_job['id']}")
+        install_job.pop("upload_progress", None)
+        prepare_step = next((step for step in install_job.get("steps", []) if step.get("key") == "prepare_packages"), None)
+        if prepare_step:
+            prepare_step.pop("upload_progress", None)
         last_percent = -1
         while True:
             download_job = self.get(download_job["id"])
             if not download_job:
                 raise RuntimeError(f"{component} 安装包下载任务丢失")
             status = download_job.get("status")
-            state = (download_job.get("component_progress") or {}).get(component) or {}
+            component_state = (download_job.get("component_progress") or {}).get(component) or {}
             if status == "done":
                 self.log(install_job, f"{component} 安装包下载完成，可使用本地文件", 35)
+                state = {
+                    "file": (download_job.get("component_progress", {}).get(component) or {}).get("filename") or component,
+                    "percent": 100,
+                    "downloaded": (download_job.get("component_progress", {}).get(component) or {}).get("downloaded") or 0,
+                    "total": (download_job.get("component_progress", {}).get(component) or {}).get("total") or 0,
+                    "status": "done",
+                }
+                install_job["download_progress"] = state
+                self.package_progress(install_job, "prepare_packages", "download_progress", state)
                 return
             if status in ("failed", "stopped"):
                 raise RuntimeError(f"{component} 安装包下载失败：{download_job.get('error') or status}")
-            if status == "paused" and state.get("status") != "downloading":
+            if status == "paused" and component_state.get("status") != "downloading":
                 raise RuntimeError(f"{component} 安装包下载已暂停，请在 NVIDIA 驱动管理页继续下载")
-            percent = int(state.get("percent") or 0)
+            percent = int(component_state.get("percent") or 0)
             if percent != last_percent:
                 install_job["download_job_id"] = download_job["id"]
                 install_job["download_component"] = component
-                install_job["download_progress"] = percent
+                state = {
+                    "file": (download_job.get("component_progress", {}).get(component) or {}).get("filename") or component,
+                    "percent": percent,
+                    "downloaded": component_state.get("downloaded") or 0,
+                    "total": component_state.get("total") or 0,
+                    "status": "downloading",
+                }
+                install_job["download_progress"] = state
+                self.package_progress(install_job, "prepare_packages", "download_progress", state)
                 self.log(install_job, f"[{component}] 安装包下载进度 {percent}%", percent)
                 last_percent = percent
             time.sleep(1)
@@ -1443,10 +1674,16 @@ class GpuJobManager:
         transport = None
         started = time.time()
         try:
+            if job.get("vendor") == "ascend" or (job.get("profile") or {}).get("vendor") == "ascend":
+                raise ValueError("昇腾安装任务必须使用昇腾安装流程，不能进入 NVIDIA 安装包下载流程")
             host = stress_hosts.get_host(job["host_id"])
             if not host:
                 raise ValueError("测试主机不存在")
-            self.step(job, "connect", "running")
+            connect_done = next((step for step in job.get("steps", []) if step.get("key") == "connect"), {}).get("status") == "done"
+            if connect_done:
+                self.log(job, "跳过已成功步骤：连接主机并检查系统 / GPU")
+            else:
+                self.step(job, "connect", "running")
             transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=60)
             transport.connect()
             if transport.os_family == "windows":
@@ -1458,20 +1695,42 @@ class GpuJobManager:
                 raise ValueError(f"架构不兼容：配置为 {job['profile']['arch']}，目标机为 {arch}")
             if transport.run("id -u", timeout=15).stdout.strip() != "0":
                 transport.run("sudo -n true", timeout=15)
-            self.step(job, "connect", "done")
-            self.log(job, f"开始安装 {job['profile']['name']}，安装期间请勿关闭页面", 20)
-            for component in job["components"]:
-                self._ensure_package_with_download_job(job, component)
+            if not connect_done:
+                self.step(job, "connect", "done")
+            self.log(job, f"开始安装 {job['profile']['name']}，安装期间请勿关闭页面", 15)
             remote_root = "/tmp/xibmc-gpu-install"
             upload_root = f"/tmp/xibmc-gpu-upload-{job['id']}"
             transport.run(f"mkdir -p {shlex.quote(upload_root)}", timeout=30)
             transport.run_privileged(f"mkdir -p {shlex.quote(remote_root)}", timeout=30)
-            if "driver" in job["components"]:
+            prepare_done = next((step for step in job.get("steps", []) if step.get("key") == "prepare_packages"), {}).get("status") == "done"
+            if prepare_done:
+                self.log(job, "跳过已成功步骤：安装文件进度")
+            else:
+                self.step(job, "prepare_packages", "running")
+                job.pop("download_progress", None)
+                job.pop("upload_progress", None)
+                for component in job["components"]:
+                    component_done = next((step for step in job.get("steps", []) if step.get("key") == component), {}).get("status") == "done"
+                    if not component_done:
+                        self._ensure_package_with_download_job(job, component)
+                for component in job["components"]:
+                    component_done = next((step for step in job.get("steps", []) if step.get("key") == component), {}).get("status") == "done"
+                    if component_done:
+                        continue
+                    package = self._job_package(job, component)
+                    if self._upload_package(
+                        job, transport, package, upload_root, remote_root, 20, 35,
+                        progress_key="prepare_packages",
+                    ):
+                        uploaded = f"{upload_root}/{Path(package['path']).name}"
+                        transport.run_privileged(f"mv {shlex.quote(uploaded)} {shlex.quote(remote_root)}/", timeout=60)
+                self.step(job, "prepare_packages", "done")
+            driver_done = next((step for step in job.get("steps", []) if step.get("key") == "driver"), {}).get("status") == "done"
+            if driver_done:
+                self.log(job, "跳过已成功步骤：安装 NVIDIA 驱动")
+            elif "driver" in job["components"]:
                 self.step(job, "driver", "running")
                 package = self._job_package(job, "driver")
-                self._upload_package(job, transport, package, upload_root, 20, 35)
-                uploaded = f"{upload_root}/{Path(package['path']).name}"
-                transport.run_privileged(f"mv {shlex.quote(uploaded)} {shlex.quote(remote_root)}/", timeout=60)
                 remote = f"{remote_root}/{Path(package['path']).name}"
                 driver_script = self._driver_script(remote, job["profile"]["driver_version"])
                 transport.put_text(f"{upload_root}/install-driver.sh", driver_script)
@@ -1483,12 +1742,12 @@ class GpuJobManager:
                 self.step(job, "driver", "done")
             else:
                 self.step(job, "driver", "skipped")
-            if "cuda" in job["components"]:
+            cuda_done = next((step for step in job.get("steps", []) if step.get("key") == "cuda"), {}).get("status") == "done"
+            if cuda_done:
+                self.log(job, "跳过已成功步骤：安装 CUDA Toolkit")
+            elif "cuda" in job["components"]:
                 self.step(job, "cuda", "running")
                 package = self._job_package(job, "cuda")
-                self._upload_package(job, transport, package, upload_root, 75, 85)
-                uploaded = f"{upload_root}/{Path(package['path']).name}"
-                transport.run_privileged(f"mv {shlex.quote(uploaded)} {shlex.quote(remote_root)}/", timeout=60)
                 remote = f"{remote_root}/{Path(package['path']).name}"
                 cuda_script = self._cuda_script(remote, job["profile"]["cuda_version"])
                 transport.put_text(f"{upload_root}/install-cuda.sh", cuda_script)
@@ -1500,19 +1759,23 @@ class GpuJobManager:
                 self.step(job, "cuda", "done")
             else:
                 self.step(job, "cuda", "skipped")
-            self.step(job, "verify", "running")
-            self.log(job, "开始验证 NVIDIA 驱动与 CUDA 环境", 97)
-            if "driver" in job["components"]:
-                verification = transport.run("nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", timeout=60)
-                self.log(job, verification.stdout or verification.stderr)
-            if "cuda" in job["components"]:
-                verification = transport.run("/usr/local/cuda/bin/nvcc --version", timeout=60)
-                self.log(job, verification.stdout or verification.stderr)
-                if verification.exit_code != 0:
-                    raise RuntimeError("CUDA nvcc verification failed")
-            if "driver" in job["components"] and verification.exit_code != 0:
-                raise RuntimeError("驱动安装后 nvidia-smi 仍不可用；如刚禁用 nouveau，请重启主机后重试")
-            self.step(job, "verify", "done")
+            verify_done = next((step for step in job.get("steps", []) if step.get("key") == "verify"), {}).get("status") == "done"
+            if verify_done:
+                self.log(job, "跳过已成功步骤：验证 NVIDIA 驱动与 CUDA 环境")
+            else:
+                self.step(job, "verify", "running")
+                self.log(job, "开始验证 NVIDIA 驱动与 CUDA 环境", 97)
+                if "driver" in job["components"]:
+                    verification = transport.run("nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", timeout=60)
+                    self.log(job, verification.stdout or verification.stderr)
+                if "cuda" in job["components"]:
+                    verification = transport.run("/usr/local/cuda/bin/nvcc --version", timeout=60)
+                    self.log(job, verification.stdout or verification.stderr)
+                    if verification.exit_code != 0:
+                        raise RuntimeError("CUDA nvcc verification failed")
+                if "driver" in job["components"] and verification.exit_code != 0:
+                    raise RuntimeError("驱动安装后 nvidia-smi 仍不可用；如刚禁用 nouveau，请重启主机后重试")
+                self.step(job, "verify", "done")
             tools = dict(stress_hosts.get_host(job["host_id"]).get("tools") or {})
             tools["gpu_environment"] = {
                 "profile_id": job["profile"]["id"], "profile": job["profile"]["name"],

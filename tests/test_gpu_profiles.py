@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -175,6 +176,66 @@ def test_auto_install_selects_system_profile(client, monkeypatch):
     assert job["auto_download"] is True
 
 
+def test_nvidia_driver_install_steps_exclude_cuda(monkeypatch, tmp_path):
+    driver = tmp_path / "NVIDIA-Linux-x86_64-570.148.08.run"
+    driver.write_bytes(b"nvidia-driver")
+    package = gpu_profiles.import_package(str(driver))
+    host = stress_hosts.save_host({
+        "host": "10.0.0.13", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+
+    job_id = gpu_profiles.manager.start(
+        host["id"], "nvidia-570-cuda128", package["id"], "", ["driver"],
+    )
+    job = gpu_profiles.manager.get(job_id)
+
+    assert [step["key"] for step in job["steps"]] == ["connect", "prepare_packages", "driver", "verify"]
+    assert job["steps"][1]["title"] == "安装文件进度"
+    assert job["steps"][-1]["title"] == "验证 NVIDIA 驱动并记录版本"
+
+
+def test_nvidia_auto_driver_install_steps_exclude_cuda(monkeypatch):
+    host = stress_hosts.save_host({
+        "host": "10.0.0.14", "username": "root", "transport": "ssh", "system_type": "linux",
+        "distro": "kylin", "os_version": "V10",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+
+    job_id = gpu_profiles.manager.start_auto(host["id"], ["driver"])
+    job = gpu_profiles.manager.get(job_id)
+
+    assert [step["key"] for step in job["steps"]] == ["connect", "prepare_packages", "driver", "verify"]
+
+
+def test_restore_nvidia_driver_job_removes_unselected_cuda_step(monkeypatch):
+    store = {"jobs": [{
+        "id": "legacy-driver-install",
+        "kind": "install",
+        "status": "done",
+        "vendor": "nvidia",
+        "components": ["driver"],
+        "profile": {"name": "NVIDIA", "driver_version": "570.148.08", "cuda_version": "12.8"},
+        "steps": [
+            {"key": "connect", "title": "连接主机并检查系统 / GPU", "status": "done"},
+            {"key": "driver", "title": "安装 NVIDIA 驱动 570.148.08", "status": "done", "upload_progress": {"file": "driver.run", "status": "skipped", "percent": 100}},
+            {"key": "cuda", "title": "安装 CUDA Toolkit 12.8", "status": "pending"},
+            {"key": "verify", "title": "验证 nvidia-smi / nvcc 并记录版本", "status": "done"},
+        ],
+    }]}
+    monkeypatch.setattr(gpu_profiles, "_setting", lambda name, default: store.get(name, default))
+
+    gpu_profiles.manager.restore()
+    job = gpu_profiles.manager.get("legacy-driver-install")
+
+    assert [step["key"] for step in job["steps"]] == ["connect", "prepare_packages", "driver", "verify"]
+    assert job["steps"][1]["title"] == "安装文件进度"
+    assert job["steps"][1]["status"] == "done"
+    assert job["steps"][1]["upload_progress"]["status"] == "skipped"
+    assert "upload_progress" not in job["steps"][2]
+    assert job["steps"][-1]["title"] == "验证 NVIDIA 驱动并记录版本"
+
+
 def test_ascend_install_adds_driver_and_orders_components(client, monkeypatch):
     host = stress_hosts.save_host({
         "host": "10.0.0.12", "username": "root", "transport": "ssh", "system_type": "linux",
@@ -213,7 +274,7 @@ def test_ascend_cann_install_does_not_chain_driver(client, monkeypatch):
     ]
     calls = []
 
-    def fake_execute(action, host, extra=None, use_default=False):
+    def fake_execute(action, host, extra=None, use_default=False, progress_callback=None):
         calls.append(action)
         return {"ok": True, "exit_code": 0, "output": f"{action} ok", "action": action}
 
@@ -234,7 +295,7 @@ def test_ascend_install_executes_stage_scripts_in_order(client, monkeypatch):
     job = gpu_profiles.manager.get(job_id)
     calls = []
 
-    def fake_execute(action, host, extra=None, use_default=False):
+    def fake_execute(action, host, extra=None, use_default=False, progress_callback=None):
         calls.append((action, extra or {}))
         return {"ok": True, "exit_code": 0, "output": f"{action} ok", "action": action}
 
@@ -250,6 +311,224 @@ def test_ascend_install_executes_stage_scripts_in_order(client, monkeypatch):
     assert calls[0][1]["components"] == "driver,firmware,cann"
 
 
+def test_ascend_retry_skips_completed_steps(client, monkeypatch):
+    from xibmc import stress_button_scripts
+
+    host = stress_hosts.save_host({
+        "host": "10.0.0.17", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+    job_id = gpu_profiles.manager.start_ascend(host["id"], "ascend-910b-cann7-ubuntu-x86", ["driver"])
+    job = gpu_profiles.manager.get(job_id)
+    job["status"] = "failed"
+    gpu_profiles.manager._persist(job)
+    job["steps"][0]["status"] = "done"
+    job["steps"][1]["status"] = "done"
+    job["steps"][2]["status"] = "failed"
+    calls = []
+
+    def fake_execute(action, host, extra=None, use_default=False, progress_callback=None):
+        calls.append(action)
+        return {"ok": True, "exit_code": 0, "output": f"{action} ok", "action": action}
+
+    monkeypatch.setattr(stress_button_scripts, "execute", fake_execute)
+    assert gpu_profiles.manager.retry_install(job_id) is True
+    assert [step["status"] for step in job["steps"]] == ["done", "done", "pending", "pending"]
+    gpu_profiles.manager._run_ascend_script(job, "install_ascend")
+    assert calls == ["ascend_install_driver", "check_ascend_driver"]
+    assert all(step["status"] == "done" for step in job["steps"])
+    assert any("跳过已成功步骤" in line for line in job["logs"])
+
+
+def test_ascend_step_records_download_and_upload_progress(client, monkeypatch):
+    from xibmc import stress_button_scripts
+
+    host = stress_hosts.save_host({
+        "host": "10.0.0.18", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+    job_id = gpu_profiles.manager.start_ascend(host["id"], "ascend-910b-cann7-ubuntu-x86", ["cann"])
+    job = gpu_profiles.manager.get(job_id)
+
+    def fake_execute(action, host, extra=None, use_default=False, progress_callback=None):
+        if action == "ascend_install_cann" and progress_callback:
+            progress_callback({"file": "cann.run", "status": "downloading", "percent": 40, "downloaded": 40, "total": 100})
+            progress_callback({"file": "cann.run", "status": "uploading", "percent": 70, "uploaded": 70, "total": 100})
+        return {"ok": True, "exit_code": 0, "output": "ok", "action": action}
+
+    monkeypatch.setattr(stress_button_scripts, "execute", fake_execute)
+    gpu_profiles.manager._run_ascend_script(job, "install_ascend")
+    step = next(item for item in job["steps"] if item["key"] == "install_cann")
+    assert step["download_progress"]["percent"] == 40
+    assert step["upload_progress"]["percent"] == 70
+
+
+def test_nvidia_upload_skips_remote_file_with_matching_hash(tmp_path):
+    from types import SimpleNamespace
+
+    driver = tmp_path / "NVIDIA-Linux-x86_64-580.196.11.run"
+    driver.write_bytes(b"nvidia-driver")
+    driver_hash = hashlib.sha256(driver.read_bytes()).hexdigest()
+    job = gpu_profiles.manager._new_job("install", profile={"name": "NVIDIA"}, components=["driver"])
+    job["steps"] = [{"key": "prepare_packages", "title": "安装文件进度", "status": "running"}]
+    job["current_step"] = "prepare_packages"
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            return SimpleNamespace(exit_code=0, stdout=f"{driver_hash}  /tmp/xibmc-gpu-install/{driver.name}\n", stderr="")
+
+        def put_file(self, remote_path, local_path, callback=None):
+            pytest.fail("远端哈希一致时不应重复上传")
+
+    uploaded = gpu_profiles.manager._upload_package(
+        job,
+        FakeTransport(),
+        {"path": str(driver)},
+        "/tmp/xibmc-gpu-upload-test",
+        "/tmp/xibmc-gpu-install",
+        20,
+        35,
+    )
+    assert uploaded is False
+    assert job["steps"][0]["upload_progress"]["status"] == "skipped"
+    assert job["steps"][0]["upload_progress"]["percent"] == 100
+
+
+def test_nvidia_upload_clears_stale_skipped_state(tmp_path):
+    from types import SimpleNamespace
+
+    driver = tmp_path / "NVIDIA-Linux-x86_64-580.196.11.run"
+    driver.write_bytes(b"nvidia-driver")
+    driver_hash = hashlib.sha256(driver.read_bytes()).hexdigest()
+    job = gpu_profiles.manager._new_job("install", profile={"name": "NVIDIA"}, components=["driver"])
+    job["steps"] = [{
+        "key": "prepare_packages",
+        "title": "安装文件进度",
+        "status": "running",
+        "upload_progress": {"file": driver.name, "status": "skipped", "percent": 100},
+    }]
+    job["current_step"] = "prepare_packages"
+    job["upload_progress"] = {"file": driver.name, "status": "skipped", "percent": 100}
+    uploads = []
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            if "xibmc-gpu-upload-test" in command:
+                return SimpleNamespace(exit_code=0, stdout=f"{driver_hash}  {command.split()[-1]}\n", stderr="")
+            return SimpleNamespace(exit_code=1, stdout="", stderr="missing")
+
+        def put_file(self, remote_path, local_path, callback=None):
+            uploads.append(remote_path)
+            assert job["upload_progress"]["status"] == "uploading"
+            assert job["upload_progress"]["percent"] == 0
+            callback(50, 100)
+
+    uploaded = gpu_profiles.manager._upload_package(
+        job,
+        FakeTransport(),
+        {"path": str(driver)},
+        "/tmp/xibmc-gpu-upload-test",
+        "/tmp/xibmc-gpu-install",
+        20,
+        35,
+        progress_key="prepare_packages",
+    )
+
+    assert uploaded is True
+    assert uploads == [f"/tmp/xibmc-gpu-upload-test/{driver.name}"]
+    assert job["steps"][0]["upload_progress"]["status"] == "done"
+    assert job["steps"][0]["upload_progress"]["percent"] == 100
+    assert any("开始上传" in line for line in job["logs"])
+    assert not any("跳过上传" in line for line in job["logs"])
+
+
+def test_nvidia_install_prepares_packages_before_driver_step(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    driver = tmp_path / "NVIDIA-Linux-x86_64-580.196.11.run"
+    driver.write_bytes(b"nvidia-driver")
+    host = stress_hosts.save_host({
+        "host": "10.0.0.15", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    profile = {
+        "id": "nvidia-test", "name": "NVIDIA test", "arch": "x86_64",
+        "driver_version": "580.196.11", "cuda_version": "12.9",
+    }
+    job = gpu_profiles.manager._new_job(
+        "install", host_id=host["id"], profile=profile, components=["driver"], driver_id="driver-id",
+    )
+    job["steps"] = gpu_profiles.manager._nvidia_install_steps(profile, ["driver"])
+    calls = []
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def run(self, command, timeout):
+            stdout = "x86_64" if command == "uname -m" else "0" if command == "id -u" else "ok"
+            return SimpleNamespace(exit_code=0, stdout=stdout, stderr="")
+
+        def run_privileged(self, command, timeout):
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+        def put_text(self, remote_path, content):
+            pass
+
+        def run_privileged_stream(self, command, timeout, on_output):
+            return SimpleNamespace(exit_code=0, stdout="installed", stderr="")
+
+    monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
+    monkeypatch.setattr(gpu_profiles.manager, "_ensure_package_with_download_job", lambda current, component: calls.append(("download", component, current.get("current_step"))))
+    monkeypatch.setattr(gpu_profiles.manager, "_job_package", lambda current, component: {"path": str(driver)})
+    monkeypatch.setattr(gpu_profiles.manager, "_upload_package", lambda current, transport, package, upload_root, remote_root, start, end, progress_key="": calls.append(("upload", progress_key, current.get("current_step"))) or False)
+    monkeypatch.setattr(gpu_profiles.manager, "_run_install_stream", lambda current, transport, command, timeout, start, end: calls.append(("install", current.get("current_step"))) or SimpleNamespace(exit_code=0, stdout="", stderr=""))
+    monkeypatch.setattr(stress_hosts, "update_status", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gpu_profiles.operation_logs, "record", lambda *args, **kwargs: None)
+
+    gpu_profiles.manager._install(job)
+
+    assert job["status"] == "done", job.get("error")
+    assert [step["status"] for step in job["steps"]] == ["done", "done", "done", "done"]
+    assert calls == [
+        ("download", "driver", "prepare_packages"),
+        ("upload", "prepare_packages", "prepare_packages"),
+        ("install", "driver"),
+    ]
+
+
+def test_install_jobs_cannot_be_paused(client):
+    job = gpu_profiles.manager._new_job("install", profile={"name": "Ascend"}, components=["cann"], vendor="ascend")
+    gpu_profiles.manager._persist(job)
+    assert gpu_profiles.manager.pause_install(job["id"]) is False
+    assert gpu_profiles.manager.get(job["id"])["status"] == "running"
+
+
+def test_resume_paused_ascend_install_restarts_worker(client, monkeypatch):
+    started = []
+
+    class FakeThread:
+        def __init__(self, target, args=(), daemon=False):
+            started.append((target, args))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", FakeThread)
+    job = gpu_profiles.manager._new_job("install", profile={"name": "Ascend"}, components=["cann"], vendor="ascend")
+    job["status"] = "paused"
+    gpu_profiles.manager._persist(job)
+    assert gpu_profiles.manager.resume_install(job["id"]) is True
+    assert started == [(gpu_profiles.manager._run_ascend_script, (job, "install_ascend"))]
+
+
 def test_ascend_uninstall_executes_stage_scripts_in_order(client, monkeypatch):
     from xibmc import stress_button_scripts
 
@@ -261,7 +540,7 @@ def test_ascend_uninstall_executes_stage_scripts_in_order(client, monkeypatch):
     job = gpu_profiles.manager.get(job_id)
     calls = []
 
-    def fake_execute(action, host, extra=None, use_default=False):
+    def fake_execute(action, host, extra=None, use_default=False, progress_callback=None):
         calls.append(action)
         return {"ok": True, "exit_code": 0, "output": f"{action} ok", "action": action}
 
@@ -451,8 +730,10 @@ def test_restore_marks_running_install_step_as_paused(client, monkeypatch):
     assert restored_job["steps"][1]["status"] == "paused"
 
 
-def test_install_reuses_downloaded_package_without_downloading(monkeypatch):
-    package = {"id": "driver-local", "kind": "driver", "version": "580.196.11", "path": "driver.run", "valid": True}
+def test_install_reuses_downloaded_package_without_downloading(monkeypatch, tmp_path):
+    driver = tmp_path / "driver.run"
+    driver.write_bytes(b"driver")
+    package = {"id": "driver-local", "kind": "driver", "version": "580.196.11", "path": str(driver), "valid": True}
     job = {"id": "install-local", "profile": {"id": "profile-1", "driver_version": "580.196.11", "cuda_version": "12.9"}, "logs": []}
     monkeypatch.setattr(gpu_profiles, "list_packages", lambda: [package])
     monkeypatch.setattr(gpu_profiles.manager, "download", lambda *args, **kwargs: pytest.fail("已下载安装包不应重复下载"))

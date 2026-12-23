@@ -631,6 +631,18 @@ export interface GpuPackage {
   integrity_error: string;
 }
 
+export interface GpuPackageProgress {
+  file: string;
+  remote_path?: string;
+  status: 'downloading' | 'verifying' | 'uploading' | 'done' | 'skipped';
+  percent: number;
+  uploaded?: number;
+  downloaded?: number;
+  total: number;
+  sha256?: string;
+  message?: string;
+}
+
 export interface GpuJob {
   id: string;
   kind: 'install' | 'uninstall' | 'download';
@@ -638,7 +650,15 @@ export interface GpuJob {
   status: 'running' | 'paused' | 'stopped' | 'done' | 'failed';
   progress: number;
   logs: string[];
-  steps: { key: string; title: string; status: 'pending' | 'running' | 'done' | 'failed' | 'skipped'; started_at: number; finished_at: number }[];
+  steps: {
+    key: string;
+    title: string;
+    status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+    started_at: number;
+    finished_at: number;
+    download_progress?: GpuPackageProgress;
+    upload_progress?: GpuPackageProgress;
+  }[];
   error: string;
   created_at: number;
   finished_at: number;
@@ -652,6 +672,8 @@ export interface GpuJob {
   system_version?: string;
   tools?: Record<string, any>;
   component_progress?: Record<string, { downloaded: number; total: number; percent: number; status: string; package?: GpuPackage }>;
+  download_progress?: GpuPackageProgress;
+  upload_progress?: GpuPackageProgress;
 }
 
 export async function listGpuProfilesApi(): Promise<{ profiles: GpuProfile[] }> {
@@ -768,6 +790,10 @@ export async function pauseGpuJobApi(jobId: string): Promise<any> {
 
 export async function resumeGpuJobApi(jobId: string): Promise<any> {
   return requestClient.post(`/stress/gpu/jobs/${encodeURIComponent(jobId)}/resume`);
+}
+
+export async function retryGpuJobApi(jobId: string): Promise<any> {
+  return requestClient.post(`/stress/gpu/jobs/${encodeURIComponent(jobId)}/retry`);
 }
 
 export async function deleteGpuJobApi(jobId: string, deleteFiles = true): Promise<any> {

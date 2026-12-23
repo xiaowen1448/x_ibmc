@@ -171,6 +171,155 @@ def test_gpu_button_action_endpoint_starts_job(client, monkeypatch):
     assert client.get(f"/api/stress/install-jobs/{response.json()['job_id']}").json()["action"] == "install_gpu_burn"
 
 
+def test_ascend_upload_skips_file_with_matching_sha256(tmp_path, monkeypatch):
+    from xibmc import gpu_profiles
+
+    driver = tmp_path / "Ascend-driver.run"
+    driver.write_bytes(b"driver-package")
+    driver_hash = stress_button_scripts._file_sha256(str(driver))
+    monkeypatch.setattr(gpu_profiles, "list_packages", lambda: [
+        {"kind": "ascend_driver", "name": driver.name, "valid": True, "path": str(driver)},
+    ])
+    uploads = []
+    progress = []
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            if command.startswith("sha256sum"):
+                return SimpleNamespace(exit_code=0, stdout=f"{driver_hash}  {driver.name}\n", stderr="")
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+        def put_file(self, remote_path, local_path, callback=None):
+            uploads.append((remote_path, local_path))
+
+    result = stress_button_scripts._upload_local_ascend_packages(
+        FakeTransport(),
+        {"host": "10.0.0.8", "tools": {}},
+        {"driver_url": f"https://example.test/{driver.name}", "components": "driver"},
+        progress.append,
+    )
+    assert result["driver_local_path"] == f"/tmp/xibmc-ascend-packages/{driver.name}"
+    assert uploads == []
+    assert progress[-1]["status"] == "skipped"
+    assert progress[-1]["sha256"] == driver_hash
+
+
+def test_ascend_upload_reports_progress_and_verifies_hash(tmp_path, monkeypatch):
+    from xibmc import gpu_profiles
+
+    driver = tmp_path / "Ascend-driver.run"
+    driver.write_bytes(b"driver-package")
+    driver_hash = stress_button_scripts._file_sha256(str(driver))
+    monkeypatch.setattr(gpu_profiles, "list_packages", lambda: [
+        {"kind": "ascend_driver", "name": driver.name, "valid": True, "path": str(driver)},
+    ])
+    state = {"hash": ""}
+    progress = []
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            if command.startswith("sha256sum"):
+                return SimpleNamespace(exit_code=0, stdout=f"{state['hash']}  {driver.name}\n" if state["hash"] else "", stderr="")
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+        def put_file(self, remote_path, local_path, callback=None):
+            state["hash"] = driver_hash
+            if callback:
+                callback(driver.stat().st_size // 2, driver.stat().st_size)
+                callback(driver.stat().st_size, driver.stat().st_size)
+
+    stress_button_scripts._upload_local_ascend_packages(
+        FakeTransport(),
+        {"host": "10.0.0.8", "tools": {}},
+        {"driver_url": f"https://example.test/{driver.name}", "components": "driver"},
+        progress.append,
+    )
+    assert [item["status"] for item in progress][-1] == "done"
+    assert any(item["status"] == "uploading" and item["percent"] == 50 for item in progress)
+    assert progress[-1]["percent"] == 100
+
+
+def test_ascend_upload_only_processes_selected_components(tmp_path, monkeypatch):
+    from xibmc import gpu_profiles
+
+    driver = tmp_path / "Ascend-driver.run"
+    cann = tmp_path / "Ascend-cann.run"
+    driver.write_bytes(b"driver-package")
+    cann.write_bytes(b"cann-package")
+    driver_hash = stress_button_scripts._file_sha256(str(driver))
+    cann_hash = stress_button_scripts._file_sha256(str(cann))
+    monkeypatch.setattr(gpu_profiles, "list_packages", lambda: [
+        {"kind": "ascend_driver", "name": driver.name, "valid": True, "path": str(driver)},
+        {"kind": "ascend_cann", "name": cann.name, "valid": True, "path": str(cann)},
+    ])
+    progress = []
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            hash_value = cann_hash if cann.name in command else driver_hash
+            return SimpleNamespace(exit_code=0, stdout=f"{hash_value}  package.run\n", stderr="")
+
+        def put_file(self, remote_path, local_path, callback=None):
+            raise AssertionError("哈希一致时不应上传")
+
+    result = stress_button_scripts._upload_local_ascend_packages(
+        FakeTransport(),
+        {"host": "10.0.0.8", "tools": {}},
+        {
+            "components": "cann",
+            "driver_url": f"https://example.test/{driver.name}",
+            "cann_url": f"https://example.test/{cann.name}",
+        },
+        progress.append,
+    )
+    assert "driver_local_path" not in result
+    assert result["cann_local_path"].endswith(cann.name)
+    assert {item["file"] for item in progress} == {cann.name}
+
+
+def test_ascend_upload_downloads_missing_local_package(tmp_path, monkeypatch):
+    from xibmc import domestic_gpu_packages, domestic_gpu_profiles, gpu_profiles
+
+    cann = tmp_path / "Ascend-cann.run"
+    cann.write_bytes(b"cann-package")
+    package = {"kind": "ascend_cann", "name": cann.name, "valid": True, "path": str(cann)}
+    state = {"ready": False}
+    monkeypatch.setattr(gpu_profiles, "list_packages", lambda: [package] if state["ready"] else [])
+    monkeypatch.setattr(domestic_gpu_profiles, "get_profile", lambda profile_id: {"id": profile_id, "name": "A2"})
+
+    def start_download(profile, component, url=""):
+        state["ready"] = True
+        return {"id": "download-1", "status": "success", "progress": 100, "path": str(cann)}
+
+    monkeypatch.setattr(domestic_gpu_packages, "start_download", start_download)
+    progress = []
+    remote_hash = {"value": ""}
+
+    class FakeTransport:
+        def run(self, command, timeout):
+            if command.startswith("sha256sum"):
+                return SimpleNamespace(exit_code=0, stdout=f"{remote_hash['value']}  {cann.name}\n" if remote_hash["value"] else "", stderr="")
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+        def put_file(self, remote_path, local_path, callback=None):
+            remote_hash["value"] = stress_button_scripts._file_sha256(local_path)
+            if callback:
+                callback(cann.stat().st_size, cann.stat().st_size)
+
+    result = stress_button_scripts._upload_local_ascend_packages(
+        FakeTransport(),
+        {"host": "10.0.0.8", "tools": {}},
+        {
+            "components": "cann",
+            "ascend_profile_id": "profile-1",
+            "cann_url": f"https://example.test/{cann.name}",
+        },
+        progress.append,
+    )
+    assert result["cann_local_path"].endswith(cann.name)
+    assert any(item["status"] == "downloading" for item in progress)
+
+
 def test_nvidia_install_uploads_local_packages_first(client, monkeypatch, tmp_path):
     from xibmc import gpu_profiles
     from xibmc.logpull import transports

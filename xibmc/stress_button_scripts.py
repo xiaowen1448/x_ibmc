@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shlex
 import threading
@@ -1197,24 +1198,141 @@ def _upload_local_gpu_packages(transport: Any, host: dict[str, Any], extra: dict
     return uploaded
 
 
-def _upload_local_ascend_packages(transport: Any, host: dict[str, Any], extra: dict[str, Any]) -> dict[str, str]:
+def _file_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _remote_sha256(transport: Any, remote_path: str) -> str:
+    result = transport.run(f"sha256sum -- {shlex.quote(remote_path)}", timeout=120)
+    if result.exit_code != 0:
+        return ""
+    return (result.stdout or "").strip().split()[0] if (result.stdout or "").strip() else ""
+
+
+def _upload_local_ascend_packages(
+    transport: Any,
+    host: dict[str, Any],
+    extra: dict[str, Any],
+    progress_callback: Any = None,
+) -> dict[str, str]:
     from . import gpu_profiles
+    from . import domestic_gpu_packages, domestic_gpu_profiles
 
     values = context_for(host, extra)
-    packages = gpu_profiles.list_packages()
-    remote_root = f"/tmp/xibmc-ascend-button-{uuid.uuid4().hex[:8]}"
+    selected = {item for item in values.get("components", "driver,firmware,cann").split(",") if item}
+    remote_root = "/tmp/xibmc-ascend-packages"
     transport.run(f"mkdir -p {shlex.quote(remote_root)}", timeout=30)
     uploaded: dict[str, str] = {}
+
+    def report(package: dict[str, Any], status: str, percent: int, sent: int, total: int, sha256: str, message: str) -> None:
+        if progress_callback:
+            progress_callback({
+                "file": Path(package["path"]).name,
+                "remote_path": f"{remote_root}/{Path(package['path']).name}",
+                "status": status,
+                "percent": percent,
+                "uploaded": sent,
+                "total": total,
+                "sha256": sha256,
+                "message": message,
+            })
+
+    def upload(package: dict[str, Any]) -> str:
+        local_path = str(package["path"])
+        filename = Path(local_path).name
+        remote = f"{remote_root}/{filename}"
+        total = Path(local_path).stat().st_size
+        local_hash = _file_sha256(local_path)
+        report(package, "verifying", 0, 0, total, local_hash, f"校验本地文件 SHA-256：{filename} {local_hash}")
+        remote_hash = _remote_sha256(transport, remote)
+        if remote_hash and remote_hash == local_hash:
+            report(package, "skipped", 100, total, total, local_hash, f"文件已存在且 SHA-256 一致，跳过上传：{filename}")
+            return remote
+        if remote_hash:
+            report(package, "uploading", 0, 0, total, local_hash, f"远端文件 SHA-256 不一致，重新上传：{filename}")
+        else:
+            report(package, "uploading", 0, 0, total, local_hash, f"开始上传安装包文件：{filename}（{total / 1048576:.1f} MiB）")
+        last_report = [time.monotonic(), -1]
+
+        def callback(sent: int, total_bytes: int) -> None:
+            percent = round(sent * 100 / total_bytes) if total_bytes else 0
+            now = time.monotonic()
+            if percent - last_report[1] >= 2 or now - last_report[0] >= 1 or percent >= 100:
+                report(
+                    package, "uploading", percent, sent, total_bytes, local_hash,
+                    f"上传安装包文件：{filename} {sent / 1048576:.1f}/{total_bytes / 1048576:.1f} MiB（{percent}%）",
+                )
+                last_report[:] = [now, percent]
+
+        transport.put_file(remote, local_path, callback=callback)
+        uploaded_hash = _remote_sha256(transport, remote)
+        if uploaded_hash != local_hash:
+            raise RuntimeError(f"安装包上传后 SHA-256 校验失败：{filename}")
+        report(package, "done", 100, total, total, local_hash, f"安装包上传完成，SHA-256 校验一致：{filename}")
+        return remote
+
+    def ensure_package(component: str, kind: str, url: str, filename: str) -> dict[str, Any] | None:
+        package = next((item for item in gpu_profiles.list_packages() if item.get("kind") == kind and item.get("name") == filename and item.get("valid")), None)
+        if package:
+            return package
+        if not url.endswith(".run"):
+            raise RuntimeError(f"未找到本地 {component} 安装包，且下载地址不是有效的 .run 文件")
+        profile_id = values.get("ascend_profile_id") or host.get("ascend_profile_id") or ""
+        if not profile_id:
+            raise RuntimeError(f"未找到本地 {component} 安装包，且任务未关联昇腾版本配置")
+        profile = domestic_gpu_profiles.get_profile(profile_id)
+        job = domestic_gpu_packages.start_download(profile, component, url=url)
+        if progress_callback:
+            progress_callback({
+                "file": filename,
+                "remote_path": "",
+                "status": "downloading",
+                "percent": job.get("progress") or 0,
+                "uploaded": job.get("downloaded_bytes") or 0,
+                "total": job.get("total_bytes") or 0,
+                "sha256": "",
+                "message": f"本地{component}安装包缺失，开始下载：{filename}",
+            })
+        last_percent = -1
+        while job.get("status") in ("running", "pausing", "paused"):
+            if job.get("status") == "paused":
+                raise RuntimeError(f"{component} 安装包下载已暂停，请继续下载后重试")
+            time.sleep(1)
+            job = next((item for item in domestic_gpu_packages.list_jobs() if item.get("id") == job.get("id")), job)
+            percent = int(job.get("progress") or 0)
+            if percent != last_percent and progress_callback:
+                progress_callback({
+                    "file": filename,
+                    "remote_path": "",
+                    "status": "downloading",
+                    "percent": percent,
+                    "uploaded": job.get("downloaded_bytes") or 0,
+                    "total": job.get("total_bytes") or 0,
+                    "sha256": "",
+                    "message": f"下载本地{component}安装包：{filename}（{percent}%）",
+                })
+            last_percent = percent
+        if job.get("status") != "success":
+            raise RuntimeError(f"{component} 安装包下载失败：{job.get('error') or job.get('status')}")
+        return next((item for item in gpu_profiles.list_packages() if item.get("kind") == kind and item.get("name") == filename and item.get("valid")), None)
+
     for component, kind in (("firmware", "ascend_firmware"), ("driver", "ascend_driver"), ("cann", "ascend_cann")):
+        if component not in selected:
+            continue
         url = values.get(f"{component}_url") or ""
         filename = unquote(Path(urlparse(url).path).name) if url else ""
-        package = next((item for item in packages if item.get("kind") == kind and item.get("name") == filename and item.get("valid")), None)
+        package = ensure_package(component, kind, url, filename) if filename else None
         if not package:
-            continue
-        remote = f"{remote_root}/{Path(package['path']).name}"
-        transport.put_file(remote, package["path"])
-        uploaded[f"{component}_local_path"] = remote
+            raise RuntimeError(f"本地 {component} 安装包不可用：{filename or '未配置文件名'}")
+        uploaded[f"{component}_local_path"] = upload(package)
     ops_locals: list[str] = []
+    if "cann" not in selected:
+        uploaded["cann_ops_local_path"] = ""
+        return uploaded
     for url in values.get("cann_ops_url", "").splitlines():
         url = url.strip()
         if not url:
@@ -1224,18 +1342,21 @@ def _upload_local_ascend_packages(transport: Any, host: dict[str, Any], extra: d
             ops_locals.append(uploaded.get("cann_local_path", ""))
             continue
         filename = unquote(Path(urlparse(url).path).name)
-        package = next((item for item in packages if item.get("kind") == "ascend_cann" and item.get("name") == filename and item.get("valid")), None)
+        package = ensure_package("cann", "ascend_cann", url, filename)
         if not package:
-            ops_locals.append("")
-            continue
-        remote = f"{remote_root}/{Path(package['path']).name}"
-        transport.put_file(remote, package["path"])
-        ops_locals.append(remote)
+            raise RuntimeError(f"本地 CANN 算子包不可用：{filename}")
+        ops_locals.append(upload(package))
     uploaded["cann_ops_local_path"] = "\n".join(ops_locals)
     return uploaded
 
 
-def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = None, use_default: bool = False) -> dict[str, Any]:
+def execute(
+    action: str,
+    host: dict[str, Any],
+    extra: dict[str, Any] | None = None,
+    use_default: bool = False,
+    progress_callback: Any = None,
+) -> dict[str, Any]:
     from .logpull.transports import SshTransport
 
     config = get_config(action)
@@ -1252,8 +1373,14 @@ def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = No
         if action == "install_nvidia":
             script_extra.update(_upload_local_gpu_packages(transport, host, script_extra))
         if action in {"install_ascend", "ascend_fetch_packages", "ascend_install_driver", "ascend_install_cann"}:
-            script_extra.update(_upload_local_ascend_packages(transport, host, script_extra))
-            script_extra.setdefault("components", "driver,firmware,cann")
+            if not script_extra.get("components"):
+                if action == "ascend_install_cann":
+                    script_extra["components"] = "cann"
+                elif action in {"ascend_fetch_packages", "ascend_install_driver"}:
+                    script_extra["components"] = "driver,firmware"
+                else:
+                    script_extra["components"] = "driver,firmware,cann"
+            script_extra.update(_upload_local_ascend_packages(transport, host, script_extra, progress_callback))
         script, timeout = render_script(action, host, script_extra, use_default=use_default)
         remote = f"/tmp/xibmc-button-{action}-{uuid.uuid4().hex[:8]}.sh"
         transport.put_text(remote, script)
@@ -1341,7 +1468,13 @@ class ButtonInstallManager:
         host = stress_hosts.get_host(job["host_id"])
         try:
             action = job.get("action") or "install"
-            result = execute(action, host)
+
+            def report_upload(state: dict[str, Any]) -> None:
+                job["upload_progress"] = state
+                job["logs"].append(state.get("message") or "驱动文件上传中")
+                self._persist(job)
+
+            result = execute(action, host, progress_callback=report_upload)
             job["logs"].append(result["output"] or "按钮功能安装脚本执行完成")
             if job.get("status") != "running":
                 self._persist(job)

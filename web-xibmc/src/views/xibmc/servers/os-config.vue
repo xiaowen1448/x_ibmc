@@ -6,7 +6,7 @@ import { Page } from '@vben/common-ui';
 
 import { Alert, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Popover, Progress, Select, Space, Spin, Switch, Table, Tabs, Tag, message } from 'ant-design-vue';
 
-import { deleteOsConfigRecordApi, detectOsConfigGpuApi, getGpuJobApi, getOsConfigLogCollectionApi, getOsConfigTemplateConfigApi, getOsIpmiJobApi, installOsConfigGpuApi, listAccountsApi, listLocalNicsApi, listOsCollectJobsApi, listOsConfigRecordsApi, listOsConfigTemplatesApi, previewOsConfigTemplateApi, resolveAccountApi, saveOsConfigLogCollectionApi, saveOsConfigTemplateConfigApi, scanOsConfigHostsApi, startOsCollectJobApi, startOsIpmiJobApi, uninstallOsConfigGpuApi, updateOsConfigRecordApi, type AccountItem, type LogCollectionConfig, type OsCollectJob, type OsConfigRecord, type OsConfigTemplate, type OsTemplateConfig } from '#/api';
+import { deleteOsConfigRecordApi, detectOsConfigGpuApi, getGpuJobApi, getOsConfigLogCollectionApi, getOsConfigTemplateConfigApi, getOsIpmiJobApi, installOsConfigGpuApi, listAccountsApi, listLocalNicsApi, listOsCollectJobsApi, listOsConfigRecordsApi, listOsConfigTemplatesApi, previewOsConfigTemplateApi, resolveAccountApi, resumeGpuJobApi, retryGpuJobApi, saveOsConfigLogCollectionApi, saveOsConfigTemplateConfigApi, scanOsConfigHostsApi, startOsCollectJobApi, startOsIpmiJobApi, uninstallOsConfigGpuApi, updateOsConfigRecordApi, type AccountItem, type LogCollectionConfig, type OsCollectJob, type OsConfigRecord, type OsConfigTemplate, type OsTemplateConfig } from '#/api';
 import { downloadFile } from '#/api/download';
 import { connectOsConfigHostApi } from '#/api';
 import { setOsConfigSshApi } from '#/api';
@@ -876,8 +876,30 @@ async function runGpuAction(
 
 async function retryGpuJob(record: OsConfigRecord, component: 'driver' | 'cuda' | 'firmware' | 'cann', vendor: string) {
   const job = gpuJobFor(record, { key: component, vendor });
+  if (job?.kind === 'install') {
+    try {
+      await retryGpuJobApi(job.id);
+      gpuJobs.value[record.id] = await getGpuJobApi(job.id);
+      message.success({ content: '已开始重试，成功步骤将自动跳过', key: `os-gpu-retry-${job.id}` });
+    } catch (error: any) {
+      message.error({ content: error?.message ?? '重试任务失败', key: `os-gpu-retry-${job.id}` });
+    }
+    return;
+  }
   if (job?.kind === 'uninstall') await runGpuAction(record, 'uninstall', component, vendor);
   else await installComponent(record, component, vendor);
+}
+
+async function resumeGpuJob(record: OsConfigRecord, component: 'driver' | 'cuda' | 'firmware' | 'cann', vendor: string) {
+  const job = gpuJobFor(record, { key: component, vendor });
+  if (!job || job.status !== 'paused') return;
+  try {
+    await resumeGpuJobApi(job.id);
+    gpuJobs.value[record.id] = await getGpuJobApi(job.id);
+    message.success({ content: '任务已继续执行', key: `os-gpu-resume-${job.id}` });
+  } catch (error: any) {
+    message.error({ content: error?.message ?? '继续任务失败', key: `os-gpu-resume-${job.id}` });
+  }
 }
 
 async function refreshCollectionJobs(notify = true) {
@@ -1128,9 +1150,17 @@ onMounted(async () => {
                     <svg v-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                       <circle cx="12" cy="12" r="9" opacity="0.25" /><path d="M21 12a9 9 0 0 0-9-9" />
                     </svg>
-                    <svg v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'paused'" class="h-4 w-4 shrink-0 text-orange-500" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" />
-                    </svg>
+                    <button
+                      v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'paused'"
+                      type="button"
+                      class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-orange-500 hover:bg-orange-50 hover:text-orange-600"
+                      title="继续执行任务"
+                      @click.stop="resumeGpuJob(record as OsConfigRecord, component.key, component.vendor)"
+                    >
+                      <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M8 5v14l11-7z" />
+                      </svg>
+                    </button>
                     <button
                       v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'failed'"
                       type="button"
