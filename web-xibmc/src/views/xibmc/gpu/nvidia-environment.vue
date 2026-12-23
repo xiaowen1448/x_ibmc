@@ -49,7 +49,8 @@ const components = ['driver', 'cuda'] as const;
 let timer: ReturnType<typeof setInterval> | undefined;
 let compatibilityTimer: ReturnType<typeof setTimeout> | undefined;
 
-const hasRunningJob = computed(() => jobs.value.some((item) => item.status === 'running'));
+const hasRunningJob = computed(() => jobs.value.some((item) => item.status === 'running'
+  || Object.values(item.component_progress ?? {}).some((state) => state.status === 'downloading')));
 function systemMatches(systems: string[], target: string) {
   if (systems.includes(target)) return true;
   return target.startsWith('openeuler2203') && systems.some((system) => system.startsWith('openeuler2203'));
@@ -78,7 +79,6 @@ const rows = computed(() => profiles.value.map((item) => {
     supported: systemMatches(item.systems, systemVersion.value),
   };
 }));
-const availableArchitectures = computed(() => [...new Set(profiles.value.map((item) => item.arch).filter(Boolean))]);
 const filteredRows = computed(() => {
   const query = keyword.value.trim().toLowerCase();
   if (!query) return rows.value;
@@ -217,7 +217,7 @@ async function toggleDownload(profileValue: GpuProfileRow, component: 'driver' |
   downloading.value = `${profileValue.id}:${component}`;
   try {
     const existing = latestDownloadJob(profileValue.id, component);
-    if (existing?.status === 'running') {
+    if (isComponentDownloading(profileValue, component)) {
       await pauseDownload(profileValue, component);
       return;
     } else if (existing && ['paused', 'stopped'].includes(existing.status)) {
@@ -239,7 +239,7 @@ async function toggleDownload(profileValue: GpuProfileRow, component: 'driver' |
 
 async function pauseDownload(profileValue: GpuProfileRow, component: 'driver' | 'cuda') {
   const existing = latestDownloadJob(profileValue.id, component);
-  if (existing?.status !== 'running') return;
+  if (!existing || !isComponentDownloading(profileValue, component)) return;
   await pauseGpuDownloadApi(existing.id);
   message.success('下载已暂停');
   await refreshJobs();
@@ -257,9 +257,14 @@ function componentProgress(profileValue: GpuProfileRow, component: 'driver' | 'c
   return latestDownloadJob(profileValue.id, component)?.component_progress?.[component];
 }
 
+function isComponentDownloading(profileValue: GpuProfileRow, component: 'driver' | 'cuda') {
+  const job = latestDownloadJob(profileValue.id, component);
+  return job?.status === 'running' || componentProgress(profileValue, component)?.status === 'downloading';
+}
+
 function downloadIconState(profileValue: GpuProfileRow, component: 'driver' | 'cuda'): 'download' | 'pause' | 'done' | 'retry' {
   const job = latestDownloadJob(profileValue.id, component);
-  if (job?.status === 'running') {
+  if (isComponentDownloading(profileValue, component)) {
     const state = componentProgress(profileValue, component);
     return state?.status === 'done' && state.package?.valid ? 'done' : 'pause';
   }
@@ -271,7 +276,7 @@ function downloadStatusText(profileValue: GpuProfileRow, component: 'driver' | '
   const job = latestDownloadJob(profileValue.id, component);
   const state = componentProgress(profileValue, component);
   const packageInfo = componentPackage(profileValue, component);
-  if (job?.status === 'running') {
+  if (isComponentDownloading(profileValue, component)) {
     if (state?.status === 'done' && state.package?.valid) return `已完成 · ${componentVersion(profileValue, component)}`;
     return `${state?.percent || 0}% 下载中`;
   }
@@ -284,7 +289,7 @@ function downloadStatusText(profileValue: GpuProfileRow, component: 'driver' | '
 
 function downloadStatusClass(profileValue: GpuProfileRow, component: 'driver' | 'cuda') {
   if (downloadIconState(profileValue, component) === 'done') return 'text-green-600';
-  if (latestDownloadJob(profileValue.id, component)?.status === 'running') return 'text-blue-600';
+  if (isComponentDownloading(profileValue, component)) return 'text-blue-600';
   if (latestDownloadJob(profileValue.id, component)?.status === 'failed') return 'text-red-600';
   return 'text-gray-500';
 }
@@ -476,7 +481,6 @@ onUnmounted(() => {
       <template #title>
         <div class="flex items-center gap-2">
           <span>NVIDIA GPU驱动管理</span>
-          <Tag v-for="architecture in availableArchitectures" :key="architecture" color="purple">{{ architecture }}</Tag>
         </div>
       </template>
       <template #extra>

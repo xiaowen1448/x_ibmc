@@ -49,6 +49,7 @@ export interface ImageListEntry {
   note?: string;
   storage_mode?: 'copy' | 'reference';
   source_path?: string;
+  local_path?: string;
   source_url?: string;
   validation?: string;
   valid?: boolean;

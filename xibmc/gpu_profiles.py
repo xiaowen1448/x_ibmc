@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import concurrent.futures
 import re
 import shutil
@@ -705,6 +706,7 @@ class GpuJobManager:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._active_downloads: set[str] = set()
         self._restored = False
 
     def restore(self) -> None:
@@ -716,8 +718,19 @@ class GpuJobManager:
                 continue
             if item.get("status") == "running" and item.get("kind") == "download":
                 item.update(status="paused", error="服务重启，下载已暂停，可继续", finished_at=0)
+                for state in (item.get("component_progress") or {}).values():
+                    if state.get("status") == "downloading":
+                        state["status"] = "paused"
             elif item.get("status") == "running":
-                item.update(status="failed", error="服务重启，GPU 安装任务已中断", finished_at=time.time())
+                item.update(status="paused", paused_phase="download", error="服务重启，GPU 安装任务已暂停，可继续", finished_at=0)
+            if item.get("status") in ("running", "paused", "failed"):
+                for step in item.get("steps") or []:
+                    if step.get("status") != "running":
+                        continue
+                    if item.get("status") == "failed":
+                        step.update(status="failed", finished_at=time.time(), error=item.get("error") or "任务执行失败")
+                    else:
+                        step.update(status="paused", finished_at=0)
             self._jobs[item["id"]] = item
 
     def list(self, host_id: str = "") -> list[dict[str, Any]]:
@@ -897,20 +910,30 @@ class GpuJobManager:
             raise ValueError("测试主机不存在")
         if host.get("transport") != "ssh" or host.get("system_type") == "windows":
             raise ValueError("昇腾安装仅支持 Linux SSH 测试主机")
-        components = components or ["firmware", "driver", "cann"]
+        components = components or ["driver", "firmware", "cann"]
         if any(component not in ("firmware", "driver", "cann") for component in components):
             raise ValueError("昇腾安装组件不正确")
+        if any(component in components for component in ("driver", "firmware")):
+            components = ["driver", "firmware", *[component for component in components if component == "cann"]]
+        components = [component for component in ("driver", "firmware", "cann") if component in components]
         if any(item.get("host_id") == host_id and item.get("status") == "running" for item in self.list()):
             raise ValueError("该主机已有 GPU 任务正在运行")
         profile = domestic_gpu_profiles.get_profile(profile_id)
         job = self._new_job("install", host_id=host_id, profile=profile, components=components, vendor="ascend")
-        job["steps"] = [
-            {"key": "connect", "title": "连接昇腾主机", "status": "pending"},
-            {"key": "firmware", "title": "安装昇腾固件", "status": "pending"},
-            {"key": "driver", "title": "安装昇腾驱动", "status": "pending"},
-            {"key": "cann", "title": "安装昇腾 CANN Toolkit 与算子包", "status": "pending"},
-            {"key": "verify", "title": "验证昇腾环境", "status": "pending"},
-        ]
+        job["steps"] = []
+        if any(component in components for component in ("driver", "firmware")):
+            job["steps"].extend([
+                {"key": "fetch_packages", "title": "获取固件与驱动", "status": "pending"},
+                {"key": "configure_user", "title": "配置用户属组", "status": "pending"},
+                {"key": "install_driver", "title": "安装驱动（含固件）", "status": "pending"},
+                {"key": "verify_driver", "title": "安装后验证", "status": "pending"},
+            ])
+        if "cann" in components:
+            job["steps"].extend([
+                {"key": "install_dependencies", "title": "安装依赖", "status": "pending"},
+                {"key": "install_cann", "title": "安装 Toolkit+算子包", "status": "pending"},
+                {"key": "verify_cann", "title": "安装后验证", "status": "pending"},
+            ])
         self._persist(job)
         stress_hosts.update_task_status(host_id, "安装工具中")
         threading.Thread(target=self._run_ascend_script, args=(job, "install_ascend"), daemon=True).start()
@@ -920,19 +943,21 @@ class GpuJobManager:
         host = stress_hosts.get_host(host_id)
         if not host:
             raise ValueError("测试主机不存在")
-        components = components or ["firmware", "driver", "cann"]
+        components = components or ["cann", "driver", "firmware"]
         if any(component not in ("firmware", "driver", "cann") for component in components):
             raise ValueError("昇腾卸载组件不正确")
+        if any(component in components for component in ("driver", "firmware")):
+            components = ["driver", "firmware", *[component for component in components if component == "cann"]]
+        components = [component for component in ("cann", "driver", "firmware") if component in components]
         if any(item.get("host_id") == host_id and item.get("status") == "running" for item in self.list()):
             raise ValueError("该主机已有 GPU 任务正在运行")
         job = self._new_job("uninstall", host_id=host_id, components=components, vendor="ascend")
-        job["steps"] = [
-            {"key": "connect", "title": "连接昇腾主机", "status": "pending"},
-            {"key": "firmware", "title": "卸载昇腾固件", "status": "pending"},
-            {"key": "driver", "title": "卸载昇腾驱动", "status": "pending"},
-            {"key": "cann", "title": "卸载昇腾 CANN", "status": "pending"},
-            {"key": "verify", "title": "验证昇腾环境", "status": "pending"},
-        ]
+        job["steps"] = []
+        if "cann" in components:
+            job["steps"].append({"key": "uninstall_cann", "title": "卸载 CANN", "status": "pending"})
+        if any(component in components for component in ("driver", "firmware")):
+            job["steps"].append({"key": "uninstall_driver", "title": "卸载驱动（含固件）", "status": "pending"})
+        job["steps"].append({"key": "verify_uninstall", "title": "验证卸载结果", "status": "pending"})
         self._persist(job)
         stress_hosts.update_task_status(host_id, "安装工具中")
         threading.Thread(target=self._run_ascend_script, args=(job, "uninstall_ascend"), daemon=True).start()
@@ -942,55 +967,81 @@ class GpuJobManager:
         from . import stress_button_scripts
 
         host = stress_hosts.get_host(job["host_id"])
+        components = job.get("components") or []
+        extra = {
+            "ascend_profile_id": (job.get("profile") or {}).get("id", ""),
+            "components": ",".join(components),
+        }
+        if action == "install_ascend":
+            plan = []
+            if any(component in components for component in ("driver", "firmware")):
+                plan.extend([
+                    ("fetch_packages", "ascend_fetch_packages", "获取固件与驱动"),
+                    ("configure_user", "ascend_configure_user", "配置用户属组"),
+                ])
+                if "driver" in components:
+                    plan.append(("install_driver", "ascend_install_driver", "安装驱动（含固件）"))
+                plan.append(("verify_driver", "check_ascend_driver", "安装后验证"))
+            if "cann" in components:
+                plan.extend([
+                    ("install_dependencies", "ascend_install_dependencies", "安装依赖"),
+                    ("install_cann", "ascend_install_cann", "安装 Toolkit+算子包"),
+                    ("verify_cann", "ascend_verify_cann", "安装后验证"),
+                ])
+        else:
+            plan = []
+            if "cann" in components:
+                plan.append(("uninstall_cann", "ascend_uninstall_cann", "卸载 CANN"))
+            if "driver" in components:
+                plan.append(("uninstall_driver", "ascend_uninstall_driver", "卸载驱动（含固件）"))
+            plan.append(("verify_uninstall", "ascend_verify_uninstall", "验证卸载结果"))
         try:
-            self.step(job, "connect", "running")
-            self.log(job, f"开始执行{action}", 10)
-            for key in ("firmware", "driver", "cann"):
-                if key in job.get("components", []):
-                    self.step(job, key, "running")
-            self._wait_if_paused(job)
-            result = stress_button_scripts.execute(action, host, {
-                "ascend_profile_id": (job.get("profile") or {}).get("id", ""),
-                "components": ",".join(job.get("components") or []),
-            })
-            self._wait_if_paused(job)
-            self.log(job, result.get("output") or "昇腾脚本执行完成", 90)
-            if not result.get("ok"):
-                raise RuntimeError(f"昇腾脚本执行失败（退出码 {result.get('exit_code')}）")
-            for key in ("firmware", "driver", "cann"):
-                if key in job.get("components", []):
-                    self.step(job, key, "done")
-            self.step(job, "connect", "done")
-            self.step(job, "verify", "done")
+            selected = {key for key, _, _ in plan}
+            for step in job.get("steps", []):
+                if step["key"] not in selected:
+                    self.step(job, step["key"], "skipped")
+            total = len(plan)
+            for index, (key, script_action, title) in enumerate(plan, start=1):
+                self._wait_if_paused(job)
+                job["current_step"] = key
+                self.step(job, key, "running")
+                self.log(job, f"开始执行：{title}", int(5 + 90 * (index - 1) / max(total, 1)))
+                result = stress_button_scripts.execute(script_action, host, extra)
+                self.log(job, result.get("output") or f"{title}执行完成", int(5 + 90 * index / max(total, 1)))
+                if not result.get("ok"):
+                    raise RuntimeError(f"{title}失败（退出码 {result.get('exit_code')}）")
+                self.step(job, key, "done")
+            job["current_step"] = ""
             job.update(status="done", progress=100, finished_at=time.time())
             tools = dict(host.get("tools") or {})
             installed = action == "install_ascend"
-            for component in job.get("components") or []:
+            for component in components:
                 tools[f"ascend_{component}"] = installed
             stress_hosts.update_status(job["host_id"], "connected", "昇腾脚本执行完成", tools)
             stress_hosts.update_task_status(job["host_id"], "已就绪")
         except Exception as exc:
+            failed_step = next((step for step in reversed(job.get("steps", [])) if step["status"] == "running"), None)
+            if failed_step:
+                self.step(job, failed_step["key"], "failed")
+                failed_step["error"] = str(exc)
             job.update(status="failed", error=str(exc), finished_at=time.time())
             self.log(job, str(exc))
             stress_hosts.update_task_status(job["host_id"], "安装失败")
         self._persist(job)
 
-    def download(self, profile_id: str, component: str, system_version: str = "generic") -> str:
+    def download(self, profile_id: str, component: str, system_version: str = "generic",
+                 validate_system: bool = True) -> str:
         if component not in ("driver", "cuda"):
             raise ValueError("安装包类型必须是 driver 或 cuda")
         profile = get_profile(profile_id)
         system = next((item for item in SYSTEMS if item["id"] == system_version), None)
         if not system:
             raise ValueError("不支持的系统版本")
-        if system_version not in profile.get("systems", []):
+        if validate_system and system_version not in profile.get("systems", []):
             raise ValueError(f"{profile['name']} 未标注适配 {system['label']}")
-        if any(
-            item.get("kind") == "download"
-            and item.get("status") == "running"
-            and component in (item.get("components") or [])
-            for item in self._jobs.values()
-        ):
-            raise ValueError("该安装包已有下载任务正在运行")
+        existing = self._active_download_for(profile_id, [component])
+        if existing:
+            return existing["id"]
         job = self._new_job("download", profile=profile, components=[component], system_version=system_version)
         job["url"] = profile[f"{component}_url"]
         job["filename"] = Path(profile[f"{component}_url"]).name
@@ -1006,24 +1057,44 @@ class GpuJobManager:
             raise ValueError("不支持的系统版本")
         if system_version not in profile.get("systems", []):
             raise ValueError(f"{profile['name']} 未标注适配 {system['label']}")
+        existing = self._active_download_for(profile_id, ["driver", "cuda"])
+        if existing:
+            return existing["id"]
         if any(
             item.get("kind") == "download"
-            and item.get("status") == "running"
+            and item.get("id") in self._active_downloads
+            and (item.get("profile") or {}).get("id") == profile_id
             and set(item.get("components") or []) & {"driver", "cuda"}
             for item in self._jobs.values()
         ):
-            raise ValueError("驱动或 CUDA 已有下载任务正在运行")
+            raise ValueError("该驱动配置的部分组件正在下载，请等待完成后再操作")
         job = self._new_job("download", profile=profile, components=["driver", "cuda"], system_version=system_version)
         job["name"] = self._download_target(job)
         self._persist(job)
         threading.Thread(target=self._download, args=(job,), daemon=True).start()
         return job["id"]
 
+    def _active_download_for(self, profile_id: str, components: list[str]) -> dict[str, Any] | None:
+        required = set(components)
+        return next((
+            item for item in self._jobs.values()
+            if item.get("kind") == "download"
+            and item.get("id") in self._active_downloads
+            and (item.get("profile") or {}).get("id") == profile_id
+            and required.issubset(set(item.get("components") or []))
+        ), None)
+
     def pause_download(self, job_id: str) -> bool:
         job = self._jobs.get(job_id)
         if not job or job.get("kind") != "download" or job.get("status") != "running":
-            return False
+            downloading = any(
+                state.get("status") == "downloading"
+                for state in (job.get("component_progress") or {}).values()
+            ) if job else False
+            if not downloading and job_id not in self._active_downloads:
+                return False
         job["pause_requested"] = True
+        job["status"] = "running"
         self._persist(job)
         return True
 
@@ -1063,16 +1134,40 @@ class GpuJobManager:
             return False
         job.update(status="running", pause_requested=False, stop_requested=False, error="", finished_at=0)
         self._persist(job)
-        threading.Thread(target=self._download, args=(job,), daemon=True).start()
+        if job_id not in self._active_downloads:
+            threading.Thread(target=self._download, args=(job,), daemon=True).start()
         return True
 
     def _new_job(self, kind: str, **extra: Any) -> dict[str, Any]:
         now = time.time()
-        return {
+        job = {
             "id": uuid.uuid4().hex[:12], "kind": kind, "status": "running", "progress": 0,
             "logs": [], "steps": [], "error": "", "created_at": now, "updated_at": now,
             "finished_at": 0, "component_progress": {}, **extra,
         }
+        if kind in ("install", "uninstall"):
+            job["name"] = self._install_target(job)
+        return job
+
+    def _install_target(self, job: dict[str, Any]) -> str:
+        profile = job.get("profile") or {}
+        components = job.get("components") or []
+        vendor = job.get("vendor") or profile.get("vendor") or "nvidia"
+        labels = {
+            "driver": f"{'昇腾驱动' if vendor == 'ascend' else 'NVIDIA 驱动'} {profile.get('driver_version') or ''}".strip(),
+            "cuda": f"CUDA {profile.get('cuda_version') or ''}".strip(),
+            "firmware": "昇腾固件",
+            "cann": f"昇腾 CANN {profile.get('cann_version') or ''}".strip(),
+        }
+        names = []
+        for component in components:
+            if vendor == "ascend" and component == "firmware":
+                continue
+            label = "昇腾驱动（含固件）" if vendor == "ascend" and component == "driver" else labels.get(component, component)
+            if label not in names:
+                names.append(label)
+        action = "卸载" if job.get("kind") == "uninstall" else "安装"
+        return f"{action}：{' + '.join(names) if names else 'GPU'}"
 
     def _persist(self, job: dict[str, Any]) -> None:
         with self._lock:
@@ -1097,6 +1192,8 @@ class GpuJobManager:
         item["status"] = status
         item.setdefault("started_at", now if status == "running" else 0)
         item["finished_at"] = now if status in ("done", "failed", "skipped") else 0
+        if status == "running":
+            job["current_step"] = key
         self._persist(job)
 
     def _wait_if_paused(self, job: dict[str, Any]) -> None:
@@ -1109,6 +1206,7 @@ class GpuJobManager:
             self._persist(job)
 
     def _download(self, job: dict[str, Any]) -> None:
+        self._active_downloads.add(job["id"])
         try:
             job.update(status="running", pause_requested=False, stop_requested=False, error="")
             downloaded = []
@@ -1143,11 +1241,14 @@ class GpuJobManager:
             self.log(job, f"下载失败：{exc}")
             operation_logs.record("GPU_DOWNLOAD", job["id"], 500, 0, f"{self._download_target(job)} 下载失败：{exc}")
         finally:
+            self._active_downloads.discard(job["id"])
             self._persist(job)
 
     def _update_download_progress(self, job: dict[str, Any]) -> None:
         states = list((job.get("component_progress") or {}).values())
         job["progress"] = round(sum(item.get("percent", 0) for item in states) / len(states)) if states else 0
+        if any(item.get("status") == "downloading" for item in states):
+            job.update(status="running", error="", finished_at=0)
         self._persist(job)
 
     def _fetch_package(self, profile: dict[str, Any], component: str, system_version: str, log: Any,
@@ -1236,6 +1337,106 @@ class GpuJobManager:
                 return package
             raise
 
+    def _upload_package(self, job: dict[str, Any], transport: Any, package: dict[str, Any],
+                        upload_root: str, start_progress: int, end_progress: int) -> None:
+        local_path = str(package["path"])
+        total = os.path.getsize(local_path)
+        uploaded = f"{upload_root}/{Path(local_path).name}"
+        self.log(job, f"开始上传 {Path(local_path).name}（{total / 1048576:.1f} MiB）", start_progress)
+        last_report = [time.monotonic(), -1]
+
+        def callback(sent: int, total_bytes: int) -> None:
+            percent = round(sent * 100 / total_bytes) if total_bytes else 0
+            now = time.monotonic()
+            if percent - last_report[1] >= 5 or now - last_report[0] >= 2:
+                progress = start_progress + round((end_progress - start_progress) * percent / 100)
+                self.log(job, f"上传 {Path(local_path).name}：{sent / 1048576:.1f} / {total_bytes / 1048576:.1f} MiB（{percent}%）", progress)
+                last_report[:] = [now, percent]
+
+        transport.put_file(uploaded, local_path, callback=callback)
+        self.log(job, f"上传完成：{Path(local_path).name}", end_progress)
+
+    def _ensure_package_with_download_job(self, install_job: dict[str, Any], component: str) -> None:
+        profile = install_job["profile"]
+        expected = profile[f"{component}_version"]
+        package = next((
+            item for item in list_packages()
+            if item.get("kind") == component and item.get("version") == expected and item.get("valid")
+        ), None)
+        if package:
+            self.log(install_job, f"{component} {expected} 本地已就绪：{package['path']}")
+            return
+
+        candidates = [
+            item for item in self.list()
+            if item.get("kind") == "download"
+            and (item.get("profile") or {}).get("id") == profile.get("id")
+            and component in (item.get("components") or [component])
+        ]
+        download_job = next((
+            item for item in candidates
+            if item.get("id") in self._active_downloads
+            and (item.get("status") == "running"
+                 or (item.get("component_progress") or {}).get(component, {}).get("status") == "downloading")
+        ), None)
+        if download_job is None:
+            paused_job = next((item for item in candidates if item.get("status") == "paused"), None)
+            if paused_job:
+                self.resume_download(paused_job["id"])
+                download_job = self.get(paused_job["id"])
+            else:
+                download_id = self.download(
+                    profile["id"], component,
+                    install_job.get("system_version") or "generic",
+                    validate_system=False,
+                )
+                download_job = self.get(download_id)
+        if not download_job:
+            raise RuntimeError(f"无法创建 {component} 安装包下载任务")
+
+        self.log(install_job, f"{component} 安装包下载任务已创建：{download_job['id']}")
+        last_percent = -1
+        while True:
+            download_job = self.get(download_job["id"])
+            if not download_job:
+                raise RuntimeError(f"{component} 安装包下载任务丢失")
+            status = download_job.get("status")
+            state = (download_job.get("component_progress") or {}).get(component) or {}
+            if status == "done":
+                self.log(install_job, f"{component} 安装包下载完成，可使用本地文件", 35)
+                return
+            if status in ("failed", "stopped"):
+                raise RuntimeError(f"{component} 安装包下载失败：{download_job.get('error') or status}")
+            if status == "paused" and state.get("status") != "downloading":
+                raise RuntimeError(f"{component} 安装包下载已暂停，请在 NVIDIA 驱动管理页继续下载")
+            percent = int(state.get("percent") or 0)
+            if percent != last_percent:
+                install_job["download_job_id"] = download_job["id"]
+                install_job["download_component"] = component
+                install_job["download_progress"] = percent
+                self.log(install_job, f"[{component}] 安装包下载进度 {percent}%", percent)
+                last_percent = percent
+            time.sleep(1)
+
+    def _run_install_stream(self, job: dict[str, Any], transport: Any, command: str,
+                            timeout: int, start_progress: int, end_progress: int) -> Any:
+        started = time.monotonic()
+        last_report = [started, -1]
+
+        def on_output(line: str) -> None:
+            now = time.monotonic()
+            elapsed = now - started
+            percent = min(99, round(elapsed * 100 / max(timeout, 1)))
+            progress = start_progress + round((end_progress - start_progress) * percent / 100)
+            if now - last_report[0] >= 1 or percent - last_report[1] >= 5:
+                self.log(job, line, progress)
+                last_report[:] = [now, percent]
+
+        result = transport.run_privileged_stream(command, timeout=timeout, on_output=on_output)
+        if not result.stdout and not result.stderr:
+            self.log(job, "命令执行完成，无输出", end_progress)
+        return result
+
     def _install(self, job: dict[str, Any]) -> None:
         from .logpull.transports import SshTransport
 
@@ -1245,7 +1446,6 @@ class GpuJobManager:
             host = stress_hosts.get_host(job["host_id"])
             if not host:
                 raise ValueError("测试主机不存在")
-            self._wait_if_paused(job)
             self.step(job, "connect", "running")
             transport = SshTransport(host["host"], host.get("port") or 22, host["username"], host["password"], timeout=60)
             transport.connect()
@@ -1261,50 +1461,47 @@ class GpuJobManager:
             self.step(job, "connect", "done")
             self.log(job, f"开始安装 {job['profile']['name']}，安装期间请勿关闭页面", 20)
             for component in job["components"]:
-                self._wait_if_paused(job)
-                self._job_package(job, component)
+                self._ensure_package_with_download_job(job, component)
             remote_root = "/tmp/xibmc-gpu-install"
             upload_root = f"/tmp/xibmc-gpu-upload-{job['id']}"
             transport.run(f"mkdir -p {shlex.quote(upload_root)}", timeout=30)
             transport.run_privileged(f"mkdir -p {shlex.quote(remote_root)}", timeout=30)
             if "driver" in job["components"]:
-                self._wait_if_paused(job)
                 self.step(job, "driver", "running")
                 package = self._job_package(job, "driver")
+                self._upload_package(job, transport, package, upload_root, 20, 35)
                 uploaded = f"{upload_root}/{Path(package['path']).name}"
-                transport.put_file(uploaded, package["path"])
                 transport.run_privileged(f"mv {shlex.quote(uploaded)} {shlex.quote(remote_root)}/", timeout=60)
                 remote = f"{remote_root}/{Path(package['path']).name}"
                 driver_script = self._driver_script(remote, job["profile"]["driver_version"])
                 transport.put_text(f"{upload_root}/install-driver.sh", driver_script)
                 transport.run_privileged(f"mv {shlex.quote(upload_root + '/install-driver.sh')} {shlex.quote(remote_root)}/", timeout=30)
-                result = transport.run_privileged(f"bash {remote_root}/install-driver.sh", timeout=1800)
-                self.log(job, (result.stdout or "") + (result.stderr or ""))
+                result = self._run_install_stream(job, transport, f"bash {remote_root}/install-driver.sh", 1800, 35, 75)
                 if result.exit_code != 0:
-                    raise RuntimeError("NVIDIA 驱动安装失败，请检查 /var/log/nvidia-installer.log")
+                    detail = (result.stderr or result.stdout or "").strip()[-2000:]
+                    raise RuntimeError(f"NVIDIA 驱动安装失败：{detail or '请检查 /var/log/nvidia-installer.log'}")
                 self.step(job, "driver", "done")
             else:
                 self.step(job, "driver", "skipped")
             if "cuda" in job["components"]:
-                self._wait_if_paused(job)
                 self.step(job, "cuda", "running")
                 package = self._job_package(job, "cuda")
+                self._upload_package(job, transport, package, upload_root, 75, 85)
                 uploaded = f"{upload_root}/{Path(package['path']).name}"
-                transport.put_file(uploaded, package["path"])
                 transport.run_privileged(f"mv {shlex.quote(uploaded)} {shlex.quote(remote_root)}/", timeout=60)
                 remote = f"{remote_root}/{Path(package['path']).name}"
                 cuda_script = self._cuda_script(remote, job["profile"]["cuda_version"])
                 transport.put_text(f"{upload_root}/install-cuda.sh", cuda_script)
                 transport.run_privileged(f"mv {shlex.quote(upload_root + '/install-cuda.sh')} {shlex.quote(remote_root)}/", timeout=30)
-                result = transport.run_privileged(f"bash {remote_root}/install-cuda.sh", timeout=3600)
-                self.log(job, (result.stdout or "") + (result.stderr or ""))
+                result = self._run_install_stream(job, transport, f"bash {remote_root}/install-cuda.sh", 3600, 85, 97)
                 if result.exit_code != 0:
-                    raise RuntimeError(f"CUDA Toolkit 安装失败，请检查 {remote_root}/cuda-install.log")
+                    detail = (result.stderr or result.stdout or "").strip()[-2000:]
+                    raise RuntimeError(f"CUDA Toolkit 安装失败：{detail or f'请检查 {remote_root}/cuda-install.log'}")
                 self.step(job, "cuda", "done")
             else:
                 self.step(job, "cuda", "skipped")
-            self._wait_if_paused(job)
             self.step(job, "verify", "running")
+            self.log(job, "开始验证 NVIDIA 驱动与 CUDA 环境", 97)
             if "driver" in job["components"]:
                 verification = transport.run("nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", timeout=60)
                 self.log(job, verification.stdout or verification.stderr)

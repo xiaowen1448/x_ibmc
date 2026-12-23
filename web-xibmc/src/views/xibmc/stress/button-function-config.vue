@@ -16,7 +16,7 @@ const form = ref({ enabled: false, script: '', timeout: 120 });
 
 const columns = [
   { title: '主机按钮', dataIndex: 'label', key: 'label', width: 110 },
-  { title: '作用对象', dataIndex: 'target', key: 'target', width: 190 },
+  { title: '作用对象（菜单路径）', dataIndex: 'target', key: 'target', width: 260 },
   { title: '执行方式', dataIndex: 'mode', key: 'mode', width: 200 },
   { title: '状态', dataIndex: 'enabled', key: 'enabled', width: 110 },
   { title: '超时', dataIndex: 'timeout', key: 'timeout', width: 90 },

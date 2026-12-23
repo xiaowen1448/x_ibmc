@@ -22,6 +22,7 @@ web-xibmc/.env.*
 .env
 .env.*
 !.env.example
+xibmc.env
 
 *.zip
 *.tar

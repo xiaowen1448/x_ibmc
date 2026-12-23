@@ -2,7 +2,7 @@
 withDefaults(defineProps<{
   danger?: boolean;
   disabled?: boolean;
-  icon?: 'config' | 'detect' | 'install' | 'refresh' | 'stop' | 'uninstall';
+  icon?: 'config' | 'detect' | 'info' | 'install' | 'refresh' | 'stop' | 'uninstall';
   iconOnly?: boolean;
   label: string;
   loading?: boolean;
@@ -41,6 +41,10 @@ const emit = defineEmits<{ click: [] }>();
     <svg v-else-if="icon === 'detect'" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
       <circle cx="11" cy="11" r="7" />
       <path d="m20 20-3.5-3.5" />
+    </svg>
+    <svg v-else-if="icon === 'info'" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5m0-8h.01" />
     </svg>
     <svg v-else-if="icon === 'refresh'" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
       <path d="M20 11a8 8 0 0 0-14-5L3 9m0-5v5h5M4 13a8 8 0 0 0 14 5l3-3m0 5v-5h-5" />

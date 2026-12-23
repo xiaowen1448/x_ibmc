@@ -5,7 +5,7 @@ import { Alert, Button, Card, Form, Input, Modal, Popconfirm, Select, Spin, Tabl
 
 import { deleteDomesticGpuProfileApi, downloadDomesticGpuPackageApi, getAscendRunfileCatalogApi, getAscendRunfileUpdateStatusApi, listDomesticGpuPackageJobsApi, listDomesticGpuProfilesApi, listGpuPackagesApi, pauseDomesticGpuPackageApi, resumeDomesticGpuPackageApi, saveDomesticGpuProfileApi, startAscendRunfileUpdateApi, type DomesticGpuPackageJob, type DomesticGpuProfile, type GpuPackage } from '#/api';
 
-import { bundledCannCatalog, bundledFirmwareCatalog, getDefaultRunfileDriver, getRunfileCannVersions, getRunfileDrivers, getRunfileHardwareOptions, resolveRunfileTexts, type CannRunfileCatalog, type FirmwareRunfileCatalog, type RunfileDriver } from './ascendRunfileCatalog';
+import { bundledCannCatalog, bundledFirmwareCatalog, getCannToolkitVersions, getDefaultRunfileDriver, getRunfileCannVersions, getRunfileDrivers, getRunfileHardwareOptions, resolveRunfileTexts, type CannRunfileCatalog, type FirmwareRunfileCatalog, type RunfileDriver } from './ascendRunfileCatalog';
 
 defineOptions({ name: 'XibmcDomesticGpuEnvironment' });
 
@@ -25,17 +25,19 @@ const modalOpen = ref(false);
 const saving = ref(false);
 const nameManuallyEdited = ref(false);
 const editingId = ref('');
+const firmwareCannVersionId = ref('');
 const cannVersionId = ref('');
-const cannVersions = ref<ReturnType<typeof getRunfileCannVersions>>([]);
+const firmwareCannVersions = ref<ReturnType<typeof getRunfileCannVersions>>([]);
+const cannVersions = ref<ReturnType<typeof getCannToolkitVersions>>([]);
 const driverList = ref<RunfileDriver[]>([]);
 const archOptions = ref<{ label: string; value: 'x86_64' | 'aarch64' }[]>([]);
 const firmwareCatalog = ref<FirmwareRunfileCatalog>(bundledFirmwareCatalog);
 const cannCatalog = ref<CannRunfileCatalog>(bundledCannCatalog);
 const hardwareId = ref('');
 const arch = ref<'x86_64' | 'aarch64'>('x86_64');
-const form = ref<{ name: string; gpu_models: string[]; systems: string[]; arch: 'x86_64' | 'aarch64'; driver_version: string; cann_version: string; driver_url: string; firmware_url: string; cann_url: string; cann_ops_url: string; firmware_text: string; cann_text: string; hardware_id: string; os_id: string; cann_version_id: string; driver_id: string; driver_source: string }>({
+const form = ref<{ name: string; gpu_models: string[]; systems: string[]; arch: 'x86_64' | 'aarch64'; driver_version: string; cann_version: string; driver_url: string; firmware_url: string; cann_url: string; cann_ops_url: string; firmware_text: string; cann_text: string; hardware_id: string; os_id: string; cann_version_id: string; firmware_cann_version_id: string; firmware_cann_version: string; ascend_user: string; ascend_group: string; driver_id: string; driver_source: string }>({
   name: '', gpu_models: [], systems: [], arch: 'x86_64', driver_version: '', cann_version: '', driver_url: '', firmware_url: '', cann_url: '', cann_ops_url: '', firmware_text: '', cann_text: '',
-  hardware_id: '', os_id: '', cann_version_id: '', driver_id: '', driver_source: '',
+  hardware_id: '', os_id: '', cann_version_id: '', firmware_cann_version_id: '', firmware_cann_version: '', ascend_user: 'HwHiAiUser', ascend_group: 'HwHiAiUser', driver_id: '', driver_source: '',
 });
 
 interface DomesticGpuProfileRow extends DomesticGpuProfile {
@@ -89,7 +91,7 @@ function plainLinks(value: string) {
 function syncGeneratedName() {
   if (nameManuallyEdited.value || !form.value.driver_version || !form.value.cann_version) return;
   const hardwareName = hardwareOptions.value.find((item) => item.value === hardwareId.value)?.label || form.value.hardware_id || hardwareId.value;
-  form.value.name = `${hardwareName} + CANN ${form.value.cann_version} (${arch.value})`;
+  form.value.name = `${hardwareName} + 驱动 ${form.value.driver_version} + CANN ${form.value.cann_version} (${arch.value})`;
 }
 function componentPackage(profile: DomesticGpuProfileRow, component: typeof components[number]) {
   return component === 'driver' ? profile.driverPackage : component === 'firmware' ? profile.firmwarePackage : profile.cannPackage;
@@ -219,7 +221,7 @@ async function pollAscendUpdate(jobId = '') {
         firmwareCatalog.value = catalog.firmware;
         cannCatalog.value = catalog.cann;
         officialUpdatedAt.value = catalog.generated_at ? Math.floor(Date.parse(catalog.generated_at) / 1000) : 0;
-        if (cannVersionId.value) await loadOptions();
+        if (firmwareCannVersionId.value || cannVersionId.value) await loadOptions();
         message.success('官方 Runfile 数据已更新并保存到 JSON');
         break;
       }
@@ -247,22 +249,28 @@ async function loadOptions() {
   if (!hardwareId.value) return;
   catalogLoading.value = true;
   try {
-    const cannProduct = cannCatalog.value.product_series.find((item) => item.id === hardwareId.value);
-    const availableCannNames = new Set((cannProduct?.versions || []).filter((item) => item.architectures.length).map((item) => item.name));
-    cannVersions.value = getRunfileCannVersions(hardwareId.value, firmwareCatalog.value).filter((item) => availableCannNames.has(item.name));
+    firmwareCannVersions.value = getRunfileCannVersions(hardwareId.value, firmwareCatalog.value);
+    cannVersions.value = getCannToolkitVersions(hardwareId.value, cannCatalog.value);
+    if (!firmwareCannVersions.value.some((item) => item.id === firmwareCannVersionId.value)) firmwareCannVersionId.value = firmwareCannVersions.value[0]?.id || '';
     if (!cannVersions.value.some((item) => item.id === cannVersionId.value)) cannVersionId.value = cannVersions.value[0]?.id || '';
-    const allDrivers = getRunfileDrivers(hardwareId.value, cannVersionId.value, firmwareCatalog.value);
-    const availableArchs = new Set(allDrivers.flatMap((item) => item.architectures.map((architecture) => architecture.name.toLowerCase())));
+    const allDrivers = getRunfileDrivers(hardwareId.value, firmwareCannVersionId.value, firmwareCatalog.value);
+    const toolkitVersion = cannVersions.value.find((item) => item.id === cannVersionId.value);
+    const toolkitArchs = new Set((toolkitVersion?.architectures || []).map((item) => item.name.toLowerCase()));
+    const driverArchs = new Set(allDrivers.flatMap((item) => item.architectures.map((architecture) => architecture.name.toLowerCase())));
+    const availableArchs = new Set([...toolkitArchs].filter((item) => driverArchs.has(item)));
     archOptions.value = [
       { label: 'AArch64', value: 'aarch64' as const },
       { label: 'X86_64', value: 'x86_64' as const },
     ].filter((item) => availableArchs.has(item.value));
     if (!archOptions.value.some((item) => item.value === arch.value)) arch.value = archOptions.value[0]?.value || arch.value;
     driverList.value = allDrivers.filter((item) => item.architectures.some((architecture) => architecture.name.toLowerCase() === arch.value.toLowerCase()));
-    const defaultDriver = getDefaultRunfileDriver(hardwareId.value, cannVersionId.value, firmwareCatalog.value);
+    const defaultDriver = getDefaultRunfileDriver(hardwareId.value, firmwareCannVersionId.value, firmwareCatalog.value);
     const driver = driverList.value.find((item) => item.id === form.value.driver_id) || driverList.value.find((item) => item.id === defaultDriver?.id) || driverList.value[0];
     form.value.driver_id = driver?.id || '';
     form.value.driver_version = driver?.name || '';
+    form.value.firmware_cann_version_id = firmwareCannVersionId.value;
+    form.value.firmware_cann_version = firmwareCannVersions.value.find((item) => item.id === firmwareCannVersionId.value)?.name || '';
+    form.value.cann_version_id = cannVersionId.value;
     form.value.cann_version = cannVersions.value.find((item) => item.id === cannVersionId.value)?.name || '';
     syncGeneratedName();
     if (!form.value.systems.length) form.value.systems = ['openeuler2203sp3'];
@@ -274,6 +282,16 @@ async function loadOptions() {
   }
 }
 
+async function changeFirmwareCannVersion(value: string) {
+  nameManuallyEdited.value = false;
+  firmwareCannVersionId.value = value;
+  form.value.driver_url = '';
+  form.value.firmware_url = '';
+  form.value.firmware_text = '';
+  form.value.driver_id = '';
+  await loadOptions();
+}
+
 async function changeCannVersion(value: string) {
   nameManuallyEdited.value = false;
   cannVersionId.value = value;
@@ -283,13 +301,13 @@ async function changeCannVersion(value: string) {
   form.value.cann_ops_url = '';
   form.value.firmware_text = '';
   form.value.cann_text = '';
-  form.value.driver_id = '';
   await loadOptions();
 }
 
 async function changeHardware(value: string) {
   nameManuallyEdited.value = false;
   hardwareId.value = value;
+  firmwareCannVersionId.value = '';
   cannVersionId.value = '';
   form.value.driver_url = '';
   form.value.firmware_url = '';
@@ -311,7 +329,6 @@ async function changeArch(value: 'x86_64' | 'aarch64') {
   form.value.firmware_text = '';
   form.value.cann_text = '';
   form.value.driver_id = '';
-  driverList.value = getRunfileDrivers(hardwareId.value, cannVersionId.value, firmwareCatalog.value).filter((item) => item.architectures.some((architecture) => architecture.name.toLowerCase() === value));
   await loadOptions();
   syncGeneratedName();
 }
@@ -327,10 +344,10 @@ function selectDriver(value: string) {
 }
 
 async function resolveDownloads() {
-  if (!cannVersionId.value || !hardwareId.value || !form.value.driver_id) return;
+  if (!firmwareCannVersionId.value || !cannVersionId.value || !hardwareId.value || !form.value.driver_id) return;
   resolving.value = true;
   try {
-    const result = resolveRunfileTexts(hardwareId.value, cannVersionId.value, form.value.driver_id, arch.value, firmwareCatalog.value, cannCatalog.value);
+    const result = resolveRunfileTexts(hardwareId.value, firmwareCannVersionId.value, cannVersionId.value, form.value.driver_id, arch.value, firmwareCatalog.value, cannCatalog.value);
     form.value.driver_url = result.driver_url;
     form.value.firmware_url = result.firmware_url;
     form.value.cann_url = result.cann_url;
@@ -342,6 +359,8 @@ async function resolveDownloads() {
     form.value.hardware_id = result.hardware_id;
     form.value.gpu_models = [hardwareOptions.value.find((item) => item.value === hardwareId.value)?.label || result.hardware_name];
     form.value.cann_version_id = cannVersionId.value;
+    form.value.firmware_cann_version_id = firmwareCannVersionId.value;
+    form.value.firmware_cann_version = result.firmware_cann_version;
     form.value.driver_id = result.driver_id;
     form.value.driver_source = '';
     syncGeneratedName();
@@ -355,10 +374,11 @@ async function resolveDownloads() {
 function openNew() {
   nameManuallyEdited.value = false;
   editingId.value = '';
+  firmwareCannVersionId.value = '';
   cannVersionId.value = '';
   hardwareId.value = '';
   arch.value = 'x86_64';
-  form.value = { name: '', gpu_models: [], systems: [], arch: 'x86_64', driver_version: '', cann_version: '', driver_url: '', firmware_url: '', cann_url: '', cann_ops_url: '', firmware_text: '', cann_text: '', hardware_id: '', os_id: '', cann_version_id: '', driver_id: '', driver_source: '' };
+  form.value = { name: '', gpu_models: [], systems: [], arch: 'x86_64', driver_version: '', cann_version: '', driver_url: '', firmware_url: '', cann_url: '', cann_ops_url: '', firmware_text: '', cann_text: '', hardware_id: '', os_id: '', cann_version_id: '', firmware_cann_version_id: '', firmware_cann_version: '', ascend_user: 'HwHiAiUser', ascend_group: 'HwHiAiUser', driver_id: '', driver_source: '' };
   modalOpen.value = true;
   void loadCatalog();
 }
@@ -366,12 +386,16 @@ function openNew() {
 function openEdit(record: DomesticGpuProfile) {
   nameManuallyEdited.value = true;
   editingId.value = record.id;
+  firmwareCannVersionId.value = record.firmware_cann_version_id || record.cann_version_id || '';
   cannVersionId.value = record.cann_version_id || '';
   hardwareId.value = record.hardware_id || '';
   arch.value = record.arch;
-  form.value = { name: record.name, gpu_models: [...record.gpu_models], systems: [...record.systems], arch: record.arch, driver_version: record.driver_version, cann_version: record.cann_version, driver_url: record.driver_url, firmware_url: record.firmware_url || '', cann_url: record.cann_url, cann_ops_url: record.cann_ops_url || '', firmware_text: plainLinks(record.firmware_text || ''), cann_text: plainLinks(record.cann_text || ''), hardware_id: record.hardware_id || '', os_id: record.os_id || '', cann_version_id: record.cann_version_id || '', driver_id: record.driver_id || '', driver_source: record.driver_source || '' };
+  form.value = { name: record.name, gpu_models: [...record.gpu_models], systems: [...record.systems], arch: record.arch, driver_version: record.driver_version, cann_version: record.cann_version, driver_url: record.driver_url, firmware_url: record.firmware_url || '', cann_url: record.cann_url, cann_ops_url: record.cann_ops_url || '', firmware_text: plainLinks(record.firmware_text || ''), cann_text: plainLinks(record.cann_text || ''), hardware_id: record.hardware_id || '', os_id: record.os_id || '', cann_version_id: record.cann_version_id || '', firmware_cann_version_id: record.firmware_cann_version_id || record.cann_version_id || '', firmware_cann_version: record.firmware_cann_version || record.cann_version, ascend_user: record.ascend_user || 'HwHiAiUser', ascend_group: record.ascend_group || 'HwHiAiUser', driver_id: record.driver_id || '', driver_source: record.driver_source || '' };
+  firmwareCannVersions.value = getRunfileCannVersions(hardwareId.value, firmwareCatalog.value);
+  cannVersions.value = getCannToolkitVersions(hardwareId.value, cannCatalog.value);
+  driverList.value = getRunfileDrivers(hardwareId.value, firmwareCannVersionId.value, firmwareCatalog.value).filter((item) => item.architectures.some((architecture) => architecture.name.toLowerCase() === arch.value));
   modalOpen.value = true;
-  if (!cannVersionId.value) void loadCatalog();
+  if (!firmwareCannVersionId.value || !cannVersionId.value) void loadCatalog();
 }
 
 async function save() {
@@ -379,9 +403,12 @@ async function save() {
   if (!form.value.systems.length) form.value.systems = ['openeuler2203sp3'];
   if (!form.value.gpu_models.length && hardwareId.value) form.value.gpu_models = [hardwareOptions.value.find((item) => item.value === hardwareId.value)?.label || hardwareId.value];
   if (!form.value.os_id) form.value.os_id = 'h0601';
-  if (!form.value.name.trim() || !form.value.driver_version || !form.value.cann_version) return message.warning('请填写组合名称、驱动版本和 CANN 版本');
+  form.value.firmware_cann_version_id = firmwareCannVersionId.value;
+  form.value.cann_version_id = cannVersionId.value;
+  if (!form.value.name.trim() || !form.value.driver_version || !form.value.firmware_cann_version || !form.value.cann_version) return message.warning('请填写组合名称、固件驱动版本和 CANN 版本');
   if (!form.value.gpu_models.length) return message.warning('请选择硬件型号');
-  if (!form.value.driver_url.includes('.run') || !form.value.cann_url.includes('.run')) return message.warning('请先获取官方真实 Runfile 下载地址');
+  if (!form.value.driver_url.includes('.run') || !form.value.firmware_url.includes('.run') || !form.value.cann_url.includes('.run')) return message.warning('请先获取官方真实驱动、固件和 CANN Runfile 下载地址');
+  if (!/^[a-z_][a-z0-9_-]*[$]?$/i.test(form.value.ascend_user) || !/^[a-z_][a-z0-9_-]*[$]?$/i.test(form.value.ascend_group)) return message.warning('昇腾用户和用户属组名称不合法');
   saving.value = true;
   try {
     await saveDomesticGpuProfileApi(form.value, editingId.value);
@@ -429,7 +456,7 @@ onUnmounted(() => {
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'name'">
           <div class="font-medium">{{ record.name }}</div>
-          <div class="mt-1 text-xs text-gray-500">驱动 {{ record.driver_version }} · CANN {{ record.cann_version }}</div>
+          <div class="mt-1 text-xs text-gray-500">固件驱动 {{ record.firmware_cann_version || record.cann_version }} · CANN {{ record.cann_version }}</div>
         </template>
         <template v-else-if="column.dataIndex === 'gpu_models'"><Tag v-for="model in record.gpu_models" :key="model" color="blue">{{ model }}</Tag></template>
         <template v-else-if="column.dataIndex === 'arch'">
@@ -484,15 +511,18 @@ onUnmounted(() => {
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Form.Item label="硬件型号"><Select v-model:value="hardwareId" :options="hardwareOptions" :loading="catalogLoading" show-search option-filter-prop="label" :filter-option="filterHardwareOption" :popup-match-select-width="false" popup-class-name="w-[560px] max-w-[90vw]" placeholder="输入型号进行模糊搜索" @change="(value: any) => changeHardware(String(value))" /></Form.Item>
-          <Form.Item label="CANN 版本"><Select v-model:value="cannVersionId" :options="cannVersions.map((item) => ({ label: item.name, value: item.id }))" :loading="catalogLoading" @change="(value: any) => changeCannVersion(String(value))" /></Form.Item>
+          <Form.Item label="固件驱动 CANN 版本"><Select v-model:value="firmwareCannVersionId" :options="firmwareCannVersions.map((item) => ({ label: item.name, value: item.id }))" :loading="catalogLoading" @change="(value: any) => changeFirmwareCannVersion(String(value))" /></Form.Item>
+          <Form.Item label="CANN Toolkit 版本"><Select v-model:value="cannVersionId" :options="cannVersions.map((item) => ({ label: item.name, value: item.id }))" :loading="catalogLoading" @change="(value: any) => changeCannVersion(String(value))" /></Form.Item>
           <Form.Item label="CPU 架构"><Select v-model:value="arch" :options="archOptions" @change="(value: any) => changeArch(value === 'aarch64' ? 'aarch64' : 'x86_64')" /></Form.Item>
           <Form.Item label="驱动版本"><Select v-model:value="form.driver_id" :options="driverOptions" :loading="catalogLoading" @change="(value: any) => selectDriver(String(value))" /></Form.Item>
+          <Form.Item label="昇腾运行用户"><Input v-model:value="form.ascend_user" placeholder="HwHiAiUser" /></Form.Item>
+          <Form.Item label="昇腾用户属组"><Input v-model:value="form.ascend_group" placeholder="HwHiAiUser" /></Form.Item>
           <Form.Item label="组合名称" class="sm:col-span-2"><Input v-model:value="form.name" placeholder="例如：A2 系列产品 + CANN 9.2.5" @input="nameManuallyEdited = true" /></Form.Item>
         </div>
-        <Form.Item label="获取固件与驱动链接" class="mt-3"><Input.TextArea v-model:value="form.firmware_text" readonly :rows="4" placeholder="选择产品系列、CANN 版本和 CPU 架构后自动解析" /></Form.Item>
+        <Form.Item label="获取固件与驱动链接" class="mt-3"><Input.TextArea v-model:value="form.firmware_text" readonly :rows="4" placeholder="选择产品系列、固件驱动 CANN 版本和 CPU 架构后自动解析" /></Form.Item>
         <Form.Item label="安装 Toolkit+算子包链接" class="mt-3"><Input.TextArea v-model:value="form.cann_text" readonly :rows="4" placeholder="选择 CANN 版本和 CPU 架构后自动解析" /></Form.Item>
       </Form>
     </Spin>
-    <Alert class="mt-3" type="info" show-icon message="下载地址来自昇腾官方安装命令，仅保留 Runfile 文件链接。" />
+    <Alert class="mt-3" type="info" show-icon message="安装顺序：创建用户属组 → 驱动 → 验证 → 固件 → 验证 → CANN Toolkit/算子包 → 验证。" />
   </Modal>
 </template>

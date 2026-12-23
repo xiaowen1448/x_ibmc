@@ -11,15 +11,17 @@ BMC 资产台账、设备发现、硬件采集、RAID 与电源操作、无人�
 
 ```bat
 REM Windows
-scripts\start-all.bat
+scripts\start.bat
 ```
 
 ```bash
 # Linux
-./scripts/start-all.sh
+./scripts/start.sh
 ```
 
 启动后访问 <http://127.0.0.1:8787/>。
+
+`start.bat` / `start.sh` 会自动创建 `.venv`、安装 `requirements.txt`、检查前端产物并后台启动。已安装依赖时可用 `--skip-install` 快速启动。
 
 ## 首次使用
 
@@ -68,8 +70,8 @@ powershell -ExecutionPolicy Bypass -File scripts\link-web-deps.ps1
 
 | 操作 | Windows | Linux |
 |---|---|---|
-| 后台启动 | `scripts\start-all.bat` | `./scripts/start-all.sh` |
-| 前台启动 | `scripts\start-all.bat --foreground` | `./scripts/start-all.sh --foreground` |
+| 后台启动 | `scripts\start.bat` | `./scripts/start.sh` |
+| 前台启动 | `scripts\start.bat --foreground` | `./scripts/start.sh --foreground` |
 | 停止 | `scripts\stop.bat` | `./scripts/stop.sh` |
 | 重启 | `scripts\restart.bat` | `./scripts/restart.sh` |
 | 构建前端 | `scripts\build-web.bat` | `./scripts/build-web.sh` |
@@ -99,6 +101,7 @@ x_ibmc/
 
 - [`docs/使用手册.md`](docs/使用手册.md)：功能使用与常见问题。
 - [`docs/启动手册.md`](docs/启动手册.md)：安装、启动、自启和部署。
+- [`docs/部署文档.md`](docs/部署文档.md)：数据库说明、Windows/Linux 部署、备份恢复、升级与安全加固。
 - [`docs/压力测试.md`](docs/压力测试.md)：压力测试功能。
 - [`docs/日志拉取.md`](docs/日志拉取.md)：执行日志页内嵌的日志采集功能。
 - [`docs/目录结构.md`](docs/目录结构.md)：项目结构与维护约定。

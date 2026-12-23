@@ -20,6 +20,8 @@ _TEMPLATES_KEY = "os.config.templates"
 _LOG_COLLECTION_KEY = "os.config.log_collection"
 _IPMI_JOBS: dict[str, dict[str, Any]] = {}
 _IPMI_JOBS_LOCK = threading.RLock()
+_IPMI_JOBS_KEY = "os.config.ipmi.jobs"
+_IPMI_JOBS_LOADED = False
 _COLLECT_JOBS: dict[str, dict[str, Any]] = {}
 _COLLECT_JOBS_LOCK = threading.RLock()
 
@@ -454,18 +456,32 @@ def _expand_targets(targets: list[dict[str, Any]]) -> list[str]:
     return sorted(hosts, key=lambda value: int(ipaddress.ip_address(value)))
 
 
-def scan_hosts(targets: list[dict[str, Any]], port: int = 22, timeout: float = 1.0) -> list[dict[str, Any]]:
+def scan_hosts(targets: list[dict[str, Any]], port: int = 22, timeout: float = 1.0,
+               ports: list[int] | None = None) -> list[dict[str, Any]]:
     hosts = _expand_targets(targets)
+    port_list = sorted({int(item) for item in (ports or [port])})
+    if not port_list or any(item < 1 or item > 65535 for item in port_list):
+        raise ValueError("扫描端口必须在 1-65535 之间")
 
     def probe(host: str) -> dict[str, Any] | None:
-        try:
-            with socket.create_connection((host, port), timeout=timeout) as connection:
-                connection.settimeout(timeout)
-                if not connection.recv(256).startswith(b"SSH-"):
-                    return None
-                return {"host": host, "port": port, "transport": "ssh", "open": True}
-        except OSError:
+        open_ports: list[int] = []
+        for candidate in port_list:
+            try:
+                with socket.create_connection((host, candidate), timeout=timeout) as connection:
+                    connection.settimeout(timeout)
+                    if connection.recv(256).startswith(b"SSH-"):
+                        open_ports.append(candidate)
+            except OSError:
+                continue
+        if not open_ports:
             return None
+        return {
+            "host": host,
+            "port": open_ports[0],
+            "transport": "ssh",
+            "open": True,
+            "open_ports": open_ports,
+        }
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=64) as executor:
         return [item for item in executor.map(probe, hosts) if item]
@@ -828,9 +844,16 @@ def manage_ipmitool(payload: dict[str, Any], action: str = "check", log: Any = N
 def start_ipmi_job(payload: dict[str, Any], action: str) -> dict[str, Any]:
     if action not in {"check", "install", "uninstall"}:
         raise ValueError("不支持的 IPMI 操作")
+    record = _internal_record(str(payload.get("record_id") or "")) if payload.get("record_id") else None
+    if payload.get("record_id") and not record:
+        raise ValueError("系统配置记录不存在")
+    host = str(payload.get("host") or (record or {}).get("host") or "").strip()
     job_id = uuid.uuid4().hex[:12]
     job = {
         "id": job_id,
+        "record_id": str((record or {}).get("id") or payload.get("record_id") or ""),
+        "name": str((record or {}).get("name") or host or "IPMI 工具"),
+        "host": host,
         "action": action,
         "status": "running",
         "progress": 0,
@@ -839,9 +862,12 @@ def start_ipmi_job(payload: dict[str, Any], action: str) -> dict[str, Any]:
         "result": None,
         "created_at": time.time(),
         "updated_at": time.time(),
+        "finished_at": 0,
     }
+    _ensure_ipmi_jobs_loaded()
     with _IPMI_JOBS_LOCK:
         _IPMI_JOBS[job_id] = job
+        _save_ipmi_jobs()
 
     def update(message: str = "", percent: int | None = None) -> None:
         with _IPMI_JOBS_LOCK:
@@ -851,28 +877,61 @@ def start_ipmi_job(payload: dict[str, Any], action: str) -> dict[str, Any]:
             if percent is not None:
                 current["progress"] = max(int(current.get("progress") or 0), min(100, int(percent)))
             current["updated_at"] = time.time()
+            _save_ipmi_jobs()
 
     def worker() -> None:
         try:
             result = manage_ipmitool(payload, action, log=update, progress=lambda value: update(percent=value))
             with _IPMI_JOBS_LOCK:
                 current = _IPMI_JOBS[job_id]
-                current.update({"status": "done", "progress": 100, "result": result, "updated_at": time.time()})
+                current.update({"status": "done", "progress": 100, "result": result, "updated_at": time.time(), "finished_at": time.time()})
+                _save_ipmi_jobs()
         except Exception as exc:
             with _IPMI_JOBS_LOCK:
                 current = _IPMI_JOBS[job_id]
-                current.update({"status": "failed", "error": str(exc), "updated_at": time.time()})
+                current.update({"status": "failed", "error": str(exc), "updated_at": time.time(), "finished_at": time.time()})
+                _save_ipmi_jobs()
 
     threading.Thread(target=worker, daemon=True, name=f"ipmi-{job_id}").start()
     return {"ok": True, "job_id": job_id}
 
 
 def get_ipmi_job(job_id: str) -> dict[str, Any]:
+    _ensure_ipmi_jobs_loaded()
     with _IPMI_JOBS_LOCK:
         job = _IPMI_JOBS.get(job_id)
         if not job:
             raise ValueError("IPMI 任务不存在")
         return json.loads(json.dumps(job, ensure_ascii=False))
+
+
+def list_ipmi_jobs(limit: int = 100) -> list[dict[str, Any]]:
+    _ensure_ipmi_jobs_loaded()
+    with _IPMI_JOBS_LOCK:
+        jobs = sorted(_IPMI_JOBS.values(), key=lambda item: item.get("created_at", 0), reverse=True)
+        return json.loads(json.dumps(jobs[:max(1, min(int(limit or 100), 500))], ensure_ascii=False))
+
+
+def _ensure_ipmi_jobs_loaded() -> None:
+    global _IPMI_JOBS_LOADED
+    if _IPMI_JOBS_LOADED:
+        return
+    with _IPMI_JOBS_LOCK:
+        if _IPMI_JOBS_LOADED:
+            return
+        try:
+            items = json.loads(storage.get_setting(_IPMI_JOBS_KEY, "[]"))
+        except Exception:
+            items = []
+        if isinstance(items, list):
+            _IPMI_JOBS.update({item["id"]: item for item in items if isinstance(item, dict) and item.get("id")})
+        _IPMI_JOBS_LOADED = True
+
+
+def _save_ipmi_jobs() -> None:
+    with _IPMI_JOBS_LOCK:
+        jobs = sorted(_IPMI_JOBS.values(), key=lambda item: item.get("created_at", 0), reverse=True)[:500]
+        storage.set_setting(_IPMI_JOBS_KEY, json.dumps(jobs, ensure_ascii=False))
 
 
 def start_collect_job(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1237,6 +1296,27 @@ def _get_gpu_profile(profile_id: str) -> dict[str, Any]:
         return domestic_gpu_profiles.get_profile(profile_id)
 
 
+def _gpu_profile_vendor(profile: dict[str, Any]) -> str:
+    return profile.get("vendor") or ("ascend" if profile.get("cann_version") or profile.get("firmware_url") or str(profile.get("id") or "").startswith(("ascend-", "atlas-", "domestic-")) else "nvidia")
+
+
+def _apply_gpu_profile(gpu_info: dict[str, Any], profile: dict[str, Any], vendor: str) -> None:
+    firmware_url = profile.get("firmware_url") or ""
+    gpu_info.update({
+        "profile_id": profile["id"],
+        "profile_name": profile["name"],
+        "driver_version": profile.get("driver_version") or "",
+        "cuda_version": profile.get("cuda_version") or "",
+        "cann_version": profile.get("cann_version") or "",
+        "vendor": vendor,
+        "nvidia_driver_version": profile.get("driver_version") or "" if vendor == "nvidia" else "",
+        "nvidia_cuda_version": profile.get("cuda_version") or "" if vendor == "nvidia" else "",
+        "ascend_driver_version": profile.get("driver_version") or "" if vendor == "ascend" else "",
+        "ascend_cann_version": profile.get("cann_version") or "" if vendor == "ascend" else "",
+        "ascend_firmware_version": firmware_url.split("npu-firmware_")[-1].split(".run")[0] if vendor == "ascend" and "npu-firmware_" in firmware_url else "",
+    })
+
+
 def _save_gpu_info(record_id: str, gpu_info: dict[str, Any]) -> dict[str, Any]:
     items = _load(_RECORDS_KEY)
     record = next((item for item in items if item.get("id") == record_id), None)
@@ -1403,30 +1483,19 @@ def install_gpu(record_id: str, profile_id: str = "", components: list[str] | No
     gpu_info = dict(record.get("gpu_info") or {})
     profile_id = str(profile_id or gpu_info.get("profile_id") or "")
     if not profile_id:
-        raise ValueError("未匹配到 NVIDIA GPU 驱动与 CUDA 组合，请检查 GPU 型号")
+        raise ValueError("未匹配到 GPU 驱动组合，请检查 GPU 型号或手动选择版本")
     profile = _get_gpu_profile(profile_id)
     if vendor and profile.get("vendor") and profile["vendor"] != vendor:
         raise ValueError("所选驱动组合与组件厂商不匹配")
-    if not any(item.get("id") == profile_id for item in compatible_gpu_profiles(record, gpu_info.get("models"))):
-        raise ValueError("压力测试参数不匹配：驱动 / CUDA 配置与主机系统类型或架构不兼容")
-    components = components or ["driver", "cuda"]
-    profile_vendor = profile.get("vendor") or ("ascend" if profile.get("cann_version") else "nvidia")
+    profile_vendor = _gpu_profile_vendor(profile)
+    components = components or (["driver", "cuda"] if profile_vendor == "nvidia" else ["driver", "firmware", "cann"])
     allowed_components = ("driver", "cuda") if profile_vendor == "nvidia" else ("firmware", "driver", "cann")
     if any(component not in allowed_components for component in components):
         raise ValueError("GPU 安装组件不正确")
-    gpu_info.update({
-        "profile_id": profile["id"], "profile_name": profile["name"],
-        "driver_version": profile["driver_version"], "cuda_version": profile["cuda_version"],
-        "cann_version": profile.get("cann_version") or "",
-        "vendor": profile.get("vendor") or "nvidia",
-        "nvidia_driver_version": profile.get("driver_version") or "" if profile.get("vendor") == "nvidia" else "",
-        "nvidia_cuda_version": profile.get("cuda_version") or "" if profile.get("vendor") == "nvidia" else "",
-        "ascend_driver_version": profile.get("driver_version") or "" if profile.get("vendor") == "ascend" else "",
-        "ascend_cann_version": profile.get("cann_version") or "" if profile.get("vendor") == "ascend" else "",
-        "ascend_firmware_version": (profile.get("firmware_url") or "").split("npu-firmware_")[-1].split(".run")[0] if profile.get("vendor") == "ascend" and "npu-firmware_" in (profile.get("firmware_url") or "") else "",
-    })
+    _apply_gpu_profile(gpu_info, profile, profile_vendor)
     record["gpu_info"] = gpu_info
     host = _ensure_gpu_host(record)
+    gpu_info = {**gpu_info, **(record.get("gpu_info") or {})}
     job_id = gpu_profiles.manager.start_auto(host["id"], components, profile_id=profile_id) if profile_vendor == "nvidia" else gpu_profiles.manager.start_ascend(host["id"], profile_id, components)
     gpu_info["last_job_id"] = job_id
     _save_gpu_info(record_id, gpu_info)
@@ -1442,20 +1511,8 @@ def select_gpu_profile(record_id: str, profile_id: str) -> dict[str, Any]:
         raise ValueError("系统配置记录不存在")
     profile = _get_gpu_profile(profile_id)
     gpu_info = dict(record.get("gpu_info") or {})
-    if not any(item.get("id") == profile_id for item in compatible_gpu_profiles(record, gpu_info.get("models"))):
-        raise ValueError("压力测试参数不匹配：驱动 / CUDA 配置与主机系统类型或架构不兼容")
-    gpu_info.update({
-        "profile_id": profile["id"], "profile_name": profile["name"],
-        "driver_version": profile["driver_version"], "cuda_version": profile["cuda_version"],
-        "cann_version": profile.get("cann_version") or "",
-        "vendor": profile.get("vendor") or "nvidia",
-        "nvidia_driver_version": profile.get("driver_version") or "" if profile.get("vendor") == "nvidia" else "",
-        "nvidia_cuda_version": profile.get("cuda_version") or "" if profile.get("vendor") == "nvidia" else "",
-        "ascend_driver_version": profile.get("driver_version") or "" if profile.get("vendor") == "ascend" else "",
-        "ascend_cann_version": profile.get("cann_version") or "" if profile.get("vendor") == "ascend" else "",
-        "ascend_firmware_version": (profile.get("firmware_url") or "").split("npu-firmware_")[-1].split(".run")[0] if profile.get("vendor") == "ascend" and "npu-firmware_" in (profile.get("firmware_url") or "") else "",
-        "profile_mismatch": False,
-    })
+    _apply_gpu_profile(gpu_info, profile, _gpu_profile_vendor(profile))
+    gpu_info["profile_mismatch"] = False
     updated = _save_gpu_info(record_id, gpu_info)
     return {"ok": True, "record": updated, "gpu_info": gpu_info}
 

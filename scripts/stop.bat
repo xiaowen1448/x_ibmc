@@ -1,36 +1,21 @@
 @echo off
-REM ============================================================
-REM  x_ibmc stop script (Windows)
-REM  Usage: stop.bat [port]
-REM  Default port 8787, env var XIBMC_PORT or arg override
-REM
-REM  Stops, in order:
-REM    1. the FastAPI console listening on %PORT%
-REM ============================================================
-
-setlocal EnableDelayedExpansion
-
-set "PORT=%~1"
-if "%PORT%"=="" set "PORT=%XIBMC_PORT%"
-if "%PORT%"=="" set "PORT=8787"
-
+setlocal
 cd /d "%~dp0\.."
 
-echo Stopping x_ibmc on port %PORT%...
-
-set "FOUND=0"
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%PORT% " ^| findstr LISTENING') do (
-    set "FOUND=1"
-    taskkill /F /PID %%a >nul 2>&1
-    if !errorlevel! equ 0 (
-        echo Stopped console PID %%a
-    ) else (
-        echo Failed to stop PID %%a
+set "PORT=%~1"
+if not defined PORT (
+    if exist "xibmc.env" (
+        for /f "usebackq tokens=1,* delims==" %%a in ("xibmc.env") do (
+            if /i "%%a"=="XIBMC_PORT" if not "%%b"=="" set "PORT=%%b"
+        )
     )
 )
+if not defined PORT set "PORT=8787"
+echo %PORT%| findstr /r "^[0-9][0-9]*$" >nul || set "PORT=8787"
 
-if "!FOUND!"=="0" (
-    echo No process listening on port %PORT%
+set "STOPPED=0"
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":%PORT% " ^| findstr LISTENING') do (
+    taskkill /f /pid %%p >nul 2>&1 && set "STOPPED=1"
 )
-
-endlocal
+if "%STOPPED%"=="1" (echo [OK] Stopped port %PORT%) else (echo [--] No running instance on port %PORT%)
+exit /b 0

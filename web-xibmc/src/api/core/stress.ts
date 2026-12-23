@@ -1,6 +1,6 @@
 /** 压力测试接口（/stress/*）：CPU / 内存 / GPU，客户端与远程两种方式。 */
 
-import { requestClient } from '#/api/request';
+import { requestClient, silentRequestClient } from '#/api/request';
 import { downloadFile } from '#/api/download';
 
 export type StressOs = 'windows' | 'linux';
@@ -30,6 +30,10 @@ export interface DomesticGpuProfile {
   hardware_id?: string;
   os_id?: string;
   cann_version_id?: string;
+  firmware_cann_version_id?: string;
+  firmware_cann_version?: string;
+  ascend_user?: string;
+  ascend_group?: string;
   driver_id?: string;
   driver_source?: string;
 }
@@ -236,6 +240,7 @@ export interface StressHost {
   arch: string;
   transport: 'ssh' | 'winrm';
   note: string;
+  created_at: number;
   connection_status: 'not_logged_in' | 'connecting' | 'connected' | 'disconnected';
   message: string;
   tools: Record<string, any>;
@@ -431,7 +436,7 @@ export interface StressInstallJob {
 }
 
 export interface ButtonScriptConfig {
-  action: 'install' | 'uninstall' | 'check' | 'stop_install' | 'start' | 'stop' | 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend' | 'check_nvidia_driver' | 'check_nvidia_cuda' | 'check_ascend_driver' | 'check_ascend_cann';
+  action: 'install' | 'uninstall' | 'check' | 'stop_install' | 'start' | 'stop' | 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend' | 'check_nvidia_driver' | 'check_nvidia_cuda' | 'check_ascend_driver' | 'check_ascend_cann' | 'ascend_fetch_packages' | 'ascend_configure_user' | 'ascend_install_driver' | 'ascend_install_dependencies' | 'ascend_install_cann' | 'ascend_verify_cann' | 'ascend_uninstall_cann' | 'ascend_uninstall_driver' | 'ascend_verify_uninstall';
   label: string;
   target: string;
   mode: string;
@@ -576,7 +581,7 @@ export async function resetButtonScriptApi(action: string): Promise<any> {
   return requestClient.post(`/stress/button-scripts/${encodeURIComponent(action)}/reset`);
 }
 
-export async function runHostButtonScriptApi(hostId: string, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend' | 'check_nvidia_driver' | 'check_nvidia_cuda' | 'check_ascend_driver' | 'check_ascend_cann'): Promise<{ ok: boolean; job_id: string }> {
+export async function runHostButtonScriptApi(hostId: string, action: 'install_gpu_burn' | 'uninstall_gpu_burn' | 'install_nvidia' | 'uninstall_nvidia' | 'install_ascend' | 'uninstall_ascend' | 'check_ascend' | 'check_nvidia_driver' | 'check_nvidia_cuda' | 'check_ascend_driver' | 'check_ascend_cann' | 'ascend_fetch_packages' | 'ascend_configure_user' | 'ascend_install_driver' | 'ascend_install_dependencies' | 'ascend_install_cann' | 'ascend_verify_cann' | 'ascend_uninstall_cann' | 'ascend_uninstall_driver' | 'ascend_verify_uninstall'): Promise<{ ok: boolean; job_id: string }> {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/button-scripts/${encodeURIComponent(action)}`, undefined, { timeout: 120_000 });
 }
 
@@ -639,7 +644,8 @@ export interface GpuJob {
   finished_at: number;
   updated_at: number;
   profile?: GpuProfile;
-  components?: ('driver' | 'cuda')[];
+  components?: ('driver' | 'cuda' | 'firmware' | 'cann')[];
+  vendor?: 'nvidia' | 'ascend';
   name?: string;
   package?: GpuPackage;
   filename?: string;
@@ -740,8 +746,8 @@ export async function installHostGpuApi(hostId: string, data: {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-install`, data);
 }
 
-export async function autoInstallHostGpuApi(hostId: string, components: ('driver' | 'cuda')[] = ['driver', 'cuda']): Promise<{ job_id: string }> {
-  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-auto-install`, { components });
+export async function autoInstallHostGpuApi(hostId: string, components: ('driver' | 'cuda')[] = ['driver', 'cuda'], profileId = ''): Promise<{ job_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-auto-install`, { components, profile_id: profileId });
 }
 
 export async function uninstallHostGpuApi(hostId: string): Promise<{ job_id: string }> {
@@ -783,7 +789,12 @@ export async function uploadStressSourceApi(data: { name: string; type: string; 
   form.append('kinds', data.kinds.join(','));
   form.append('relative_paths', JSON.stringify(relativePaths));
   for (const file of files) form.append('files', file);
-  return requestClient.post('/stress/sources/upload', form, { timeout: 300_000 });
+  return requestClient.request('/stress/sources/upload', {
+    method: 'POST',
+    data: form,
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 300_000,
+  });
 }
 
 export async function validateStressSourceUrlApi(url: string): Promise<{ ok: boolean; available: boolean; filename: string; size_bytes: number }> {
@@ -810,8 +821,9 @@ export async function disconnectStressHostApi(hostId: string): Promise<any> {
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/disconnect`);
 }
 
-export async function testStressHostConnectionApi(hostId: string): Promise<any> {
-  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/test-connection`, undefined, { timeout: 60_000 });
+export async function testStressHostConnectionApi(hostId: string, silent = false, quiet = false): Promise<any> {
+  const client = silent ? silentRequestClient : requestClient;
+  return client.post(`/stress/hosts/${encodeURIComponent(hostId)}/test-connection`, undefined, { timeout: 60_000, params: quiet ? { quiet: true } : {} });
 }
 
 export async function startStressHostTaskApi(hostId: string, data?: { parameter_id?: string }): Promise<{ ok: boolean; run_id: string }> {

@@ -35,6 +35,33 @@ def test_host_password_is_encrypted_and_not_returned(temp_db):
     assert stress_hosts.list_hosts()[0]["connection_status"] == "not_logged_in"
 
 
+def test_disconnected_host_cannot_start_install(temp_db, monkeypatch):
+    from xibmc import gpu_profiles
+
+    host = stress_hosts.save_host({
+        "name": "disconnected", "host": "192.0.2.71", "username": "root",
+        "password": "secret", "transport": "ssh", "port": 22,
+    })
+    stress_hosts.update_status(host["id"], "disconnected", "SSH 已断开")
+    client = TestClient(create_app())
+    monkeypatch.setattr(gpu_profiles.manager, "start_auto", lambda *args, **kwargs: pytest.fail("不应启动安装任务"))
+    response = client.post(f"/api/stress/hosts/{host['id']}/gpu-auto-install", json={"components": ["driver"]})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "SSH 服务器无法连接"
+
+
+def test_list_hosts_recovers_stale_install_status(client):
+    host = stress_hosts.save_host({
+        "name": "stale-install", "host": "192.0.2.70", "username": "root",
+        "password": "secret", "transport": "ssh", "port": 22,
+    })
+    stress_hosts.update_task_status(host["id"], "安装工具中")
+    response = client.get("/api/stress/hosts")
+    assert response.status_code == 200
+    updated = next(item for item in response.json()["hosts"] if item["id"] == host["id"])
+    assert updated["task_status"] == "已就绪"
+
+
 def test_multi_kind_99_percent_normalization():
     payload = {"kinds": ["cpu", "memory", "gpu"], "percent": 99, "mode": "remote", "host_id": "host-1"}
     params = normalize_request(payload)
@@ -570,6 +597,7 @@ def test_explicit_ssh_tool_installation(client, monkeypatch):
     host = client.post("/api/stress/hosts", json={
         "name": "node", "host": "192.0.2.20", "username": "root", "password": "pw",
     }).json()["host"]
+    stress_hosts.update_status(host["id"], "connected", "已连接")
     response = client.post(f"/api/stress/hosts/{host['id']}/install-tools")
     assert response.status_code == 200
     for _ in range(100):
@@ -625,6 +653,7 @@ def test_tool_installation_falls_back_without_stress_ng(client, monkeypatch):
     host = client.post("/api/stress/hosts", json={
         "name": "node", "host": "192.0.2.21", "username": "root", "password": "pw",
     }).json()["host"]
+    stress_hosts.update_status(host["id"], "connected", "已连接")
     response = client.post(f"/api/stress/hosts/{host['id']}/install-tools")
     assert response.status_code == 200
     for _ in range(100):

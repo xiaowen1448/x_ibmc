@@ -13,14 +13,12 @@ cd /d "%~dp0\.."
 
 if not exist "web-xibmc\index.html" (
     echo [ERROR] web-xibmc source not found
-    pause
     exit /b 1
 )
 
 where node >nul 2>&1
 if errorlevel 1 (
     echo [ERROR] node not found, please install Node.js 20+
-    pause
     exit /b 1
 )
 
@@ -29,7 +27,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0link-web-deps.ps1" -Ch
 if errorlevel 1 (
     echo [ERROR] web-xibmc\node_modules links are broken.
     echo          fix with: powershell -ExecutionPolicy Bypass -File scripts\link-web-deps.ps1
-    pause
     exit /b 1
 )
 
@@ -40,13 +37,11 @@ set "RC=%errorlevel%"
 popd
 if not "%RC%"=="0" (
     echo [ERROR] frontend build failed
-    pause
     exit /b 1
 )
 
 if not exist "web-xibmc\dist\index.html" (
     echo [ERROR] build produced no dist\index.html
-    pause
     exit /b 1
 )
 

@@ -338,7 +338,16 @@ def disconnect_host(host_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-def test_host_connection(host_id: str) -> dict[str, Any]:
+def require_host_connection(host_id: str) -> None:
+    host = stress_hosts.get_host(host_id)
+    if not host:
+        raise KeyError("主机不存在")
+    if host.get("connection_status") != "connected":
+        protocol = "WinRM" if host.get("transport") == "winrm" else "SSH"
+        raise ValueError(f"{protocol} 服务器无法连接")
+
+
+def test_host_connection(host_id: str, record_log: bool = True) -> dict[str, Any]:
     from .logpull.transports import SshTransport, WinrmTransport
 
     host = stress_hosts.get_host(host_id)
@@ -359,11 +368,13 @@ def test_host_connection(host_id: str) -> dict[str, Any]:
         protocol = "WinRM" if host.get("transport") == "winrm" else "SSH"
         message = f"{protocol} 连接成功 · {detected['name']} {detected['version']}".strip()
         stress_hosts.update_status(host_id, "connected", message)
-        operation_logs.record("CHECK", f"host:{host_id}", 200, 0, message)
+        if record_log:
+            operation_logs.record("CHECK", f"host:{host_id}", 200, 0, message)
         return {"ok": True, "protocol": protocol, "system": detected, "host": stress_hosts.list_hosts()}
     except Exception as exc:
         stress_hosts.update_status(host_id, "disconnected", str(exc))
-        operation_logs.record("CHECK", f"host:{host_id}", 500, 0, str(exc))
+        if record_log:
+            operation_logs.record("CHECK", f"host:{host_id}", 500, 0, str(exc))
         raise
     finally:
         if transport:

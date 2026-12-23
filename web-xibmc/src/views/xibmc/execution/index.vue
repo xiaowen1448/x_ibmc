@@ -12,11 +12,13 @@ import {
   exportStressRuntimeResultApi,
   getGpuJobApi,
   getOsCollectJobApi,
+  getOsIpmiJobApi,
   getStressRuntimeRunApi,
   getStressInstallJobApi,
   getTaskApi,
   listGpuJobsApi,
   listOsCollectJobsApi,
+  listOsIpmiJobsApi,
   listOperationLogsApi,
   listStressHostsApi,
   listStressInstallJobsApi,
@@ -25,6 +27,7 @@ import {
   stopStressRuntimeRunApi,
   type GpuJob,
   type OsCollectJob,
+  type OsIpmiJob,
   type OperationLog,
   type StressHost,
   type StressInstallJob,
@@ -37,7 +40,7 @@ defineOptions({ name: 'XibmcExecutionLogs' });
 
 interface ExecutionRow {
   id: string;
-  kind: 'gpu' | 'install' | 'run' | 'collect';
+  kind: 'gpu' | 'install' | 'run' | 'collect' | 'ipmi';
   name: string;
   target: string;
   status: string;
@@ -71,13 +74,14 @@ const runs = ref<StressRuntimeRun[]>([]);
 const installJobs = ref<StressInstallJob[]>([]);
 const gpuJobs = ref<GpuJob[]>([]);
 const collectJobs = ref<OsCollectJob[]>([]);
+const ipmiJobs = ref<OsIpmiJob[]>([]);
 const platformTasks = ref<TaskItem[]>([]);
 const operationLogs = ref<OperationLog[]>([]);
 const detailOpen = ref(false);
 const detailLoading = ref(false);
 const detailTitle = ref('');
 const detailData = ref<any>(null);
-const detailKind = ref<'gpu' | 'install' | 'platform' | 'run' | 'collect' | ''>('');
+const detailKind = ref<'gpu' | 'install' | 'platform' | 'run' | 'collect' | 'ipmi' | ''>('');
 const detailId = ref('');
 
 const statusMeta: Record<string, { label: string; color: string }> = {
@@ -97,6 +101,26 @@ const kindLabels: Record<string, string> = {
   gpu: 'GPU测试',
   disk: '存储测试',
 };
+const ipmiActionLabels: Record<string, string> = {
+  check: '检测',
+  install: '安装',
+  uninstall: '卸载',
+};
+
+function gpuJobName(job: GpuJob) {
+  if (job.kind === 'download') return `GPU 安装包下载：${job.filename || job.profile?.name || ''}`;
+  const profile = job.profile as typeof job.profile & { cann_version?: string };
+  const components = job.components || [];
+  const vendor = job.vendor || profile?.vendor;
+  const labels: Record<string, string> = {
+    driver: `${vendor === 'ascend' ? '昇腾驱动' : 'NVIDIA 驱动'} ${profile?.driver_version || ''}`.trim(),
+    cuda: `CUDA ${profile?.cuda_version || ''}`.trim(),
+    firmware: '昇腾固件',
+    cann: `昇腾 CANN ${profile?.cann_version || ''}`.trim(),
+  };
+  const action = job.kind === 'uninstall' ? '卸载' : '安装';
+  return `${action}：${components.map((component) => labels[component] || component).join(' + ') || 'GPU'}`;
+}
 
 const executionRows = computed<ExecutionRow[]>(() => {
   const hostName = (id: string) => hosts.value.find((item) => item.id === id)?.name || id || '本机';
@@ -135,7 +159,7 @@ const executionRows = computed<ExecutionRow[]>(() => {
   const gpuRows: ExecutionRow[] = gpuJobs.value.map((job) => ({
     id: job.id,
     kind: 'gpu',
-    name: `${hostName(job.host_id)} · GPU ${job.kind === 'download' ? '下载' : job.kind === 'uninstall' ? '卸载' : '安装'}`,
+    name: `${hostName(job.host_id)} · ${job.name || gpuJobName(job)}`,
     target: hostName(job.host_id),
     status: job.status,
     startedAt: job.created_at,
@@ -158,7 +182,19 @@ const executionRows = computed<ExecutionRow[]>(() => {
     error: job.error,
     progress: job.progress,
   }));
-  return [...runRows, ...installRows, ...gpuRows, ...collectRows].sort((left, right) => right.startedAt - left.startedAt);
+  const ipmiRows: ExecutionRow[] = ipmiJobs.value.map((job) => ({
+    id: job.id,
+    kind: 'ipmi',
+    name: `${job.name || job.host || job.record_id} · IPMI 工具${ipmiActionLabels[job.action] || job.action}`,
+    target: job.host || job.name || job.record_id,
+    status: job.status,
+    startedAt: job.created_at,
+    finishedAt: job.finished_at || job.updated_at,
+    logs: job.logs ?? [],
+    error: job.error,
+    progress: job.progress,
+  }));
+  return [...runRows, ...installRows, ...gpuRows, ...collectRows, ...ipmiRows].sort((left, right) => right.startedAt - left.startedAt);
 });
 
 const executionColumns = [
@@ -201,6 +237,7 @@ function installStepTitle(step: any) {
 function installStepStatus(step: any) {
   if (step?.status === 'done') return '已完成';
   if (step?.status === 'failed') return '失败';
+  if (step?.status === 'paused') return '已暂停';
   if (step?.status === 'running') {
     if (step.key === 'connect') return '连接服务器';
     if (step.key === 'source_upload') return '上传中';
@@ -212,13 +249,34 @@ function installStepStatus(step: any) {
 }
 
 const detailModalTitle = computed(() => {
-  if (detailKind.value !== 'install' || !detailData.value) return detailTitle.value;
-  const current = (detailData.value.steps ?? []).find((step: any) => step.key === detailData.value.current_step);
-  const failed = (detailData.value.steps ?? []).find((step: any) => step.key === detailData.value.failed_step);
-  const step = current || failed;
-  const phase = step ? ` · ${installStepStatus(step)}` : detailData.value.status === 'done' ? ' · 已完成' : '';
+  if (!['install', 'gpu'].includes(detailKind.value) || !detailData.value) return detailTitle.value;
+  const step = detailCurrentStep.value;
+  const phase = step ? ` · ${installStepTitle(step)}` : detailData.value.status === 'done' ? ' · 已完成' : '';
   return `${detailTitle.value}${phase}`;
 });
+
+const detailSteps = computed<any[]>(() => detailData.value?.steps ?? []);
+
+const detailCurrentStep = computed<any | null>(() => {
+  const steps = detailSteps.value;
+  return steps.find((step) => step.key === detailData.value?.current_step)
+    || steps.find((step) => step.status === 'running')
+    || steps.find((step) => step.status === 'failed')
+    || null;
+});
+
+const detailCurrentStepTitle = computed(() => {
+  if (detailCurrentStep.value) {
+    const title = installStepTitle(detailCurrentStep.value);
+    return detailCurrentStep.value.status === 'paused' ? `已暂停：${title}` : title;
+  }
+  if (detailData.value?.status === 'done') return '已完成';
+  if (detailData.value?.status === 'failed') return '执行失败';
+  return '等待开始';
+});
+
+const detailDoneCount = computed(() => detailSteps.value.filter((step) => step.status === 'done').length);
+const showDetailSteps = computed(() => ['install', 'gpu'].includes(detailKind.value) && detailSteps.value.length > 0);
 
 const failedStepMessage = computed(() => {
   const step = (detailData.value?.steps ?? []).find((item: any) => item.key === detailData.value?.failed_step);
@@ -228,12 +286,13 @@ const failedStepMessage = computed(() => {
 async function load() {
   loading.value = true;
   try {
-    const [hostResult, runResult, installResult, gpuResult, collectResult, taskResult, logResult] = await Promise.all([
+    const [hostResult, runResult, installResult, gpuResult, collectResult, ipmiResult, taskResult, logResult] = await Promise.all([
       listStressHostsApi(),
       listStressRuntimeRunsApi(100),
       listStressInstallJobsApi(),
       listGpuJobsApi(),
       listOsCollectJobsApi(),
+      listOsIpmiJobsApi(),
       listTasksApi({ limit: 100 }),
       listOperationLogsApi(500),
     ]);
@@ -242,6 +301,7 @@ async function load() {
     installJobs.value = installResult.jobs ?? [];
     gpuJobs.value = gpuResult.jobs ?? [];
     collectJobs.value = collectResult.jobs ?? [];
+    ipmiJobs.value = ipmiResult.jobs ?? [];
     platformTasks.value = taskResult ?? [];
     operationLogs.value = logResult.logs ?? [];
   } finally {
@@ -260,18 +320,20 @@ async function refreshActiveTab() {
     operationLogs.value = result.logs ?? [];
     return;
   }
-  const [hostResult, runResult, installResult, gpuResult, collectResult] = await Promise.all([
+  const [hostResult, runResult, installResult, gpuResult, collectResult, ipmiResult] = await Promise.all([
     listStressHostsApi(),
     listStressRuntimeRunsApi(100),
     listStressInstallJobsApi(),
     listGpuJobsApi(),
     listOsCollectJobsApi(),
+    listOsIpmiJobsApi(),
   ]);
   hosts.value = hostResult.hosts ?? [];
   runs.value = runResult.runs ?? [];
   installJobs.value = installResult.jobs ?? [];
   gpuJobs.value = gpuResult.jobs ?? [];
   collectJobs.value = collectResult.jobs ?? [];
+  ipmiJobs.value = ipmiResult.jobs ?? [];
 }
 
 async function showExecution(row: ExecutionRow) {
@@ -294,6 +356,9 @@ async function showExecution(row: ExecutionRow) {
     } else if (row.kind === 'collect') {
       const response = await getOsCollectJobApi(row.id);
       detailData.value = { ...row, ...response.job };
+    } else if (row.kind === 'ipmi') {
+      const job = await getOsIpmiJobApi(row.id);
+      detailData.value = { ...row, ...job };
     }
   } finally {
     detailLoading.value = false;
@@ -330,6 +395,9 @@ async function refreshDetail() {
     } else if (detailKind.value === 'collect') {
       const response = await getOsCollectJobApi(detailId.value);
       detailData.value = { ...detailData.value, ...response.job };
+    } else if (detailKind.value === 'ipmi') {
+      const job = await getOsIpmiJobApi(detailId.value);
+      detailData.value = { ...detailData.value, ...job };
     }
   } catch {
     /* 轮询失败保留上次内容 */
@@ -426,6 +494,25 @@ load();
       <Spin :spinning="detailLoading">
         <Alert v-if="detailData?.error" class="mb-3" type="error" show-icon :message="failedStepMessage" :description="detailData.error" />
         <template v-if="Array.isArray(detailData?.logs)">
+          <Card v-if="showDetailSteps" size="small" class="mb-3" :title="`${detailData.name || detailTitle} · 执行进度`">
+            <div class="mb-3 flex flex-wrap items-center gap-3 text-xs text-gray-600 dark:text-gray-300">
+              <span>当前步骤：<strong>{{ detailCurrentStepTitle }}</strong></span>
+              <span>已执行 {{ detailDoneCount }}/{{ detailSteps.length }} 步</span>
+              <Progress :percent="detailData.progress || 0" class="w-56" size="small" />
+              <span>{{ detailData.progress || 0 }}%</span>
+            </div>
+            <Table row-key="key" size="small" :pagination="false" :data-source="detailSteps" :row-class-name="(record: any) => record.status === 'done' ? 'bg-green-50 dark:bg-green-950/30' : record.status === 'failed' ? 'bg-red-50 dark:bg-red-950/30' : record.status === 'paused' ? 'bg-orange-50 dark:bg-orange-950/30' : ''" :columns="[{ title: '安装步骤', dataIndex: 'title' }, { title: '状态', dataIndex: 'status' }, { title: '错误详情', dataIndex: 'error' }]">
+              <template #bodyCell="{ column, record }">
+                <template v-if="column.dataIndex === 'title'">
+                  <span :class="record.status === 'done' ? 'font-medium text-green-700 dark:text-green-400' : record.status === 'failed' ? 'font-medium text-red-700 dark:text-red-400' : ''">{{ installStepTitle(record) }}</span>
+                </template>
+                <template v-else-if="column.dataIndex === 'status'">
+                  <Tag :color="record.status === 'done' ? 'success' : record.status === 'failed' ? 'error' : record.status === 'paused' ? 'warning' : record.status === 'running' ? 'processing' : 'default'">{{ installStepStatus(record) }}</Tag>
+                </template>
+                <span v-else-if="column.dataIndex === 'error'" class="whitespace-pre-wrap break-words text-xs text-red-600">{{ record.error || '-' }}</span>
+              </template>
+            </Table>
+          </Card>
           <Card v-if="detailData.storage_report" size="small" class="mb-3" title="存储性能测试报告">
             <div class="grid grid-cols-2 gap-2 text-xs md:grid-cols-4">
               <div>设备型号：{{ detailData.storage_report.device.model }}</div>
@@ -475,17 +562,6 @@ load();
                 <Tag :color="record.status === 'done' ? 'success' : record.status === 'failed' ? 'error' : record.status === 'running' ? 'processing' : 'default'">{{ record.status === 'done' ? '已完成' : record.status === 'failed' ? '失败' : record.status === 'running' ? '执行中' : record.status === 'stopped' ? '已停止' : record.status === 'pending' ? '排队中' : '未完成' }}</Tag>
               </template>
               <span v-else-if="column.dataIndex === 'current'">{{ detailData.current_step === record.label ? '当前执行' : '' }}</span>
-            </template>
-          </Table>
-          <Table v-if="detailKind === 'install' && detailData.steps?.length" class="mb-3" row-key="key" size="small" :pagination="false" :data-source="detailData.steps" :row-class-name="(record: any) => record.status === 'done' ? 'bg-green-50 dark:bg-green-950/30' : record.status === 'failed' ? 'bg-red-50 dark:bg-red-950/30' : ''" :columns="[{ title: '安装步骤', dataIndex: 'title' }, { title: '状态', dataIndex: 'status' }, { title: '错误详情', dataIndex: 'error' }]">
-            <template #bodyCell="{ column, record }">
-              <template v-if="column.dataIndex === 'title'">
-                <span :class="record.status === 'done' ? 'font-medium text-green-700 dark:text-green-400' : record.status === 'failed' ? 'font-medium text-red-700 dark:text-red-400' : ''">{{ installStepTitle(record) }}</span>
-              </template>
-              <template v-else-if="column.dataIndex === 'status'">
-                <Tag :color="record.status === 'done' ? 'success' : record.status === 'failed' ? 'error' : record.status === 'running' ? 'processing' : 'default'">{{ installStepStatus(record) }}</Tag>
-              </template>
-              <span v-else-if="column.dataIndex === 'error'" class="whitespace-pre-wrap break-words text-xs text-red-600">{{ record.error || '-' }}</span>
             </template>
           </Table>
           <div class="mb-2 font-medium">执行过程日志</div>

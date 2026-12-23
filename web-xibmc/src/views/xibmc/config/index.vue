@@ -10,12 +10,13 @@ import { applyBrandToPreferences } from '#/brand';
 
 import CredPanel from '../cred/index.vue';
 import SourceManager from '../stress/source-manager.vue';
+import ButtonFunctionConfig from '../stress/button-function-config.vue';
 import ModelManager from './model-manager.vue';
 import SsoSettings from './sso-settings.vue';
 
 defineOptions({ name: 'XibmcConfig' });
 
-type ConfigSection = 'brand' | 'credentials' | 'models' | 'tools' | 'sso';
+type ConfigSection = 'brand' | 'credentials' | 'models' | 'tools' | 'buttons' | 'sso';
 
 const activeSection = ref<ConfigSection>('brand');
 const brand = ref({
@@ -133,6 +134,10 @@ onMounted(() => Promise.all([loadBrand(), loadCredSummary(), loadToolSources()])
 
       <Tabs.TabPane key="tools" tab="工具配置">
         <SourceManager :sources="toolSources" @refresh="loadToolSources" />
+      </Tabs.TabPane>
+
+      <Tabs.TabPane key="buttons" tab="按钮功能配置">
+        <ButtonFunctionConfig />
       </Tabs.TabPane>
 
       <Tabs.TabPane key="sso" tab="单点登录">

@@ -266,6 +266,7 @@ def list_entries() -> list[dict[str, Any]]:
         "status": item.get("status") or "unregistered",
         "storage_mode": item.get("storage_mode") or "copy",
         "source_path": item.get("source_path") or "",
+        "local_path": item.get("source_path") or str((image_dir() / item["name"]).resolve()),
         "source_url": item.get("source_url") or "",
         "validation": item.get("validation") or "unknown",
         "valid": item.get("valid"),

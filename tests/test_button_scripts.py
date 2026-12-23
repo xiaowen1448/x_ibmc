@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from xibmc import storage, stress_button_scripts
+from xibmc import storage, stress_button_scripts, stress_hosts
 from xibmc.api.app import create_app
 
 
@@ -20,7 +20,12 @@ def test_all_host_buttons_have_default_function_scripts(client):
     response = client.get("/api/stress/button-scripts")
     assert response.status_code == 200
     configs = response.json()["configs"]
-    assert [item["action"] for item in configs] == ["install", "uninstall", "check", "stop_install", "start", "stop", "install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia", "install_ascend", "uninstall_ascend", "check_ascend", "check_nvidia_driver", "check_nvidia_cuda", "check_ascend_driver", "check_ascend_cann"]
+    assert [item["action"] for item in configs] == [
+        "install", "uninstall", "check", "stop_install", "start", "stop",
+        "install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia",
+        "ascend_install_driver", "ascend_install_cann", "ascend_uninstall_cann",
+        "ascend_uninstall_driver", "check_ascend", "check_nvidia_driver", "check_nvidia_cuda",
+    ]
     assert all(not item["enabled"] for item in configs[:6])
     assert all(item["enabled"] for item in configs[6:])
     assert all(item["script"].startswith("set -euo pipefail") for item in configs)
@@ -36,10 +41,39 @@ def test_all_host_buttons_have_default_function_scripts(client):
     assert "nvidia-smi nvlink -c" in checks["check_nvidia_driver"]["script"]
     assert "lsmod" in checks["check_nvidia_driver"]["script"]
     assert "nvcc" in checks["check_nvidia_cuda"]["script"]
-    assert "npu-smi" in checks["check_ascend_driver"]["script"]
-    assert "ccec" in checks["check_ascend_cann"]["script"]
-    assert checks["check_nvidia_driver"]["target"] == "远端 Linux NVIDIA GPU 主机"
-    assert checks["check_ascend_cann"]["target"] == "远端 Linux 昇腾 GPU 主机"
+    assert checks["check_nvidia_driver"]["target"] == "操作系统配置 / 主机列表 / GPU 驱动 / NVIDIA 驱动"
+    assert checks["check_nvidia_cuda"]["target"] == "操作系统配置 / 主机列表 / GPU 驱动 / CUDA"
+    by_action = {item["action"]: item for item in configs}
+    assert by_action["ascend_install_driver"]["target"] == "压力测试 / 测试主机 / GPU 驱动 / 昇腾驱动"
+    assert by_action["ascend_install_cann"]["target"] == "压力测试 / 测试主机 / GPU 驱动 / 昇腾 CANN"
+    assert by_action["check_ascend"]["target"] == "压力测试 / 测试主机 / GPU 驱动 / 昇腾环境检测"
+    assert "driver.run --full" in by_action["ascend_install_driver"]["script"]
+    assert "groupadd" in by_action["ascend_install_driver"]["script"]
+    assert "useradd" in by_action["ascend_install_driver"]["script"]
+    assert by_action["ascend_install_driver"]["script"].index("ensure_ascend_user") < by_action["ascend_install_driver"]["script"].index("driver.run --full")
+    assert "firmware.run --full" in by_action["ascend_install_driver"]["script"]
+    assert by_action["ascend_install_driver"]["script"].index("driver.run --full") < by_action["ascend_install_driver"]["script"].index("firmware.run --full")
+    assert "npu-smi info" in stress_button_scripts.get_config("check_ascend_driver")["script"]
+    assert "python3-pip" in stress_button_scripts.get_config("ascend_install_dependencies")["script"]
+    assert "install_cann_ops" in by_action["ascend_install_cann"]["script"]
+    assert "import acl" in stress_button_scripts.get_config("ascend_verify_cann")["script"]
+    assert "uninstall.sh" in by_action["ascend_uninstall_driver"]["script"]
+    assert "npu-firmware/uninstall.sh" in by_action["ascend_uninstall_driver"]["script"]
+    assert "npu-smi" in stress_button_scripts.get_config("ascend_verify_uninstall")["script"]
+    assert "fetching Ascend driver" in stress_button_scripts.get_config("ascend_fetch_packages")["script"]
+    assert "groupadd" in stress_button_scripts.get_config("ascend_configure_user")["script"]
+    assert "install_ascend" not in by_action
+    assert "uninstall_ascend" not in by_action
+    assert "ascend_fetch_packages" not in by_action
+    assert "ascend_configure_user" not in by_action
+    assert "ascend_install_dependencies" not in by_action
+    assert "ascend_verify_cann" not in by_action
+    assert "ascend_verify_uninstall" not in by_action
+    assert "check_ascend_driver" not in by_action
+    assert "check_ascend_cann" not in by_action
+    assert "ascend_install_firmware" not in by_action
+    assert "ascend_uninstall_firmware" not in by_action
+    assert "ascend_verify" not in by_action
 
 
 def test_button_script_crud_and_reset(client):
@@ -79,8 +113,58 @@ def test_gpu_button_scripts_use_profile_versions_and_urls(client, monkeypatch):
     assert "github.com/gpu-burn/gpu_burn.git" in gpu_script
 
 
+def test_ascend_install_script_installs_driver_before_firmware():
+    host = {"host": "10.0.0.8", "port": 22, "username": "root", "tools": {}}
+    script, _ = stress_button_scripts.render_script("install_ascend", host, {
+        "components": "driver,firmware,cann",
+        "ascend_user": "HwHiAiUser",
+        "ascend_group": "HwHiAiUser",
+        "cann_ops_url": "https://example.test/Ascend-cann-950-ops.run",
+    })
+    assert script.index('log "phase: fetch driver and firmware"') < script.index('log "phase: install driver"') < script.index('log "phase: install firmware"') < script.index('log "phase: install CANN Toolkit and operators"')
+    assert script.index("groupadd") < script.index('log "phase: install driver"')
+    assert script.index("useradd") < script.index('log "phase: install driver"')
+    assert script.count("verify_driver") >= 4
+    assert "installing Ascend CANN operator package" in script
+    assert "import acl" in script
+    assert "{cann_url}" not in script
+    assert "{cann_ops_url}" not in script
+
+
+def test_ascend_stage_scripts_are_independent_and_shell_quoted():
+    host = {"host": "10.0.0.8", "port": 22, "username": "root", "tools": {}}
+    for action in (
+        "ascend_fetch_packages", "ascend_configure_user", "ascend_install_driver",
+        "ascend_install_dependencies", "ascend_install_cann", "ascend_verify_cann",
+        "ascend_uninstall_cann", "ascend_uninstall_driver", "ascend_verify_uninstall",
+    ):
+        script, _ = stress_button_scripts.render_script(action, host, {"components": "driver,firmware,cann"})
+        assert script.startswith("set -euo pipefail")
+        assert "{components}" not in script
+        assert "{ascend_user}" not in script
+        assert "{cann_url}" not in script
+
+
+def test_ascend_context_includes_user_group_and_ops(monkeypatch):
+    from xibmc import domestic_gpu_profiles
+
+    monkeypatch.setattr(domestic_gpu_profiles, "get_profile", lambda profile_id: {
+        "driver_url": "https://example.test/driver.run",
+        "firmware_url": "https://example.test/firmware.run",
+        "cann_url": "https://example.test/toolkit.run",
+        "cann_ops_url": "https://example.test/ops.run",
+        "ascend_user": "custom-user",
+        "ascend_group": "custom-group",
+    })
+    values = stress_button_scripts.context_for({"host": "10.0.0.8", "tools": {}}, {"ascend_profile_id": "profile-1"})
+    assert values["ascend_user"] == "custom-user"
+    assert values["ascend_group"] == "custom-group"
+    assert values["cann_ops_url"] == "https://example.test/ops.run"
+
+
 def test_gpu_button_action_endpoint_starts_job(client, monkeypatch):
     host = client.post("/api/stress/hosts", json={"name": "node", "host": "10.0.0.8", "username": "root"}).json()["host"]
+    stress_hosts.update_status(host["id"], "connected", "已连接")
     monkeypatch.setattr(stress_button_scripts.manager, "_execute", lambda job: None)
     response = client.post(f"/api/stress/hosts/{host['id']}/button-scripts/install_gpu_burn")
     assert response.status_code == 200

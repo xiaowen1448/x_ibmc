@@ -1,55 +1,61 @@
 #!/usr/bin/env bash
-# ============================================================
-#  x_ibmc 停止脚本 (Linux)
-#  用法: ./stop.sh [端口]
-#  默认端口 8787，可通过环境变量 XIBMC_PORT 或参数指定
-#
-#  停止顺序：
-#    1. 监听 %PORT% 的 FastAPI 控制台
-# ============================================================
+set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR/.."
 
+if [ -f xibmc.env ]; then
+    set -a
+    . ./xibmc.env
+    set +a
+fi
 PORT="${1:-${XIBMC_PORT:-8787}}"
+case "$PORT" in
+    ''|*[!0-9]*) echo "[ERROR] Invalid port: $PORT" >&2; exit 1 ;;
+esac
 
-PYTHON=""
-if command -v python3 >/dev/null 2>&1; then PYTHON="python3"
-elif command -v python >/dev/null 2>&1; then PYTHON="python"
+if [ -x .venv/bin/python ]; then
+    VENV_PY=.venv/bin/python
+elif [ -x .venv/Scripts/python.exe ]; then
+    VENV_PY=.venv/Scripts/python.exe
 else
-    echo "[错误] 未找到 python3 或 python"
-    exit 1
+    VENV_PY=""
 fi
 
-echo "正在停止 x_ibmc (端口 $PORT)..."
-
-# 通过端口查找 PID
-PID=""
-if command -v ss >/dev/null 2>&1; then
-    PID=$(ss -ltnp 2>/dev/null | grep ":$PORT " | grep -oP 'pid=\K[0-9]+' | head -1)
-fi
-if [ -z "$PID" ] && command -v lsof >/dev/null 2>&1; then
-    PID=$(lsof -ti tcp:"$PORT" 2>/dev/null | head -1)
-fi
-if [ -z "$PID" ] && command -v fuser >/dev/null 2>&1; then
-    PID=$(fuser "$PORT/tcp" 2>/dev/null | head -1)
-fi
-
-if [ -n "$PID" ]; then
-    # 优雅停止，等待 5 秒后强制
-    kill "$PID" 2>/dev/null
-    for _ in 1 2 3 4 5; do
-        if ! kill -0 "$PID" 2>/dev/null; then
-            echo "已停止进程 $PID"
-            break
-        fi
-        sleep 1
-    done
-    if kill -0 "$PID" 2>/dev/null; then
-        echo "进程未响应，强制终止..."
-        kill -9 "$PID" 2>/dev/null
-        echo "已强制停止进程 $PID"
+STOPPED=0
+PIDFILE="logs/xibmc_${PORT}.pid"
+if [ -f "$PIDFILE" ]; then
+    pid=$(cat "$PIDFILE" 2>/dev/null || true)
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null || true
+        STOPPED=1
     fi
+    rm -f "$PIDFILE"
+fi
+
+if [ -n "$VENV_PY" ]; then
+    "$VENV_PY" - "$PORT" <<'PY' || true
+import sys
+import psutil
+
+port = int(sys.argv[1])
+for conn in psutil.net_connections(kind="inet"):
+    if not conn.laddr or conn.laddr.port != port:
+        continue
+    if conn.status not in ("LISTEN", "NONE"):
+        continue
+    if not conn.pid or conn.pid == psutil.Process().pid:
+        continue
+    try:
+        psutil.Process(conn.pid).terminate()
+        print(f"[OK] Stopped PID {conn.pid} on port {port}")
+    except Exception:
+        pass
+PY
+fi
+
+if [ "$STOPPED" -eq 1 ]; then
+    echo "[OK] Stop requested for port $PORT"
 else
-    echo "未找到监听端口 $PORT 的进程"
+    echo "[--] No running instance on port $PORT"
 fi

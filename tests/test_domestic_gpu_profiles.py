@@ -11,9 +11,12 @@ def test_domestic_gpu_profiles_cover_ascend_and_support_custom_versions(tmp_path
         "name": "Ascend custom", "gpu_models": ["Ascend 910B", "Ascend 910B2"],
         "systems": ["openeuler2203sp4"], "arch": "aarch64",
         "driver_version": "25.0.0", "cann_version": "8.1.0",
+        "firmware_cann_version_id": "firmware-version", "firmware_cann_version": "9.2.3",
+        "ascend_user": "HwHiAiUser", "ascend_group": "HwHiAiUser",
     })
     assert created["id"].startswith("domestic-")
     assert domestic_gpu_profiles.get_profile(created["id"])["cann_version"] == "8.1.0"
+    assert domestic_gpu_profiles.get_profile(created["id"])["firmware_cann_version"] == "9.2.3"
     assert domestic_gpu_profiles.delete_profile(created["id"]) is True
 
 
@@ -256,7 +259,7 @@ def test_resolve_matches_current_driver_and_cann_by_name_without_system(monkeypa
     assert calls[0][1]["operateSystemId"] == "h0601"
 
 
-def test_cann_version_cap_is_product_specific(monkeypatch):
+def test_cann_versions_are_not_capped_by_product(monkeypatch):
     from xibmc import ascend_catalog
 
     rows = [
@@ -270,8 +273,8 @@ def test_cann_version_cap_is_product_specific(monkeypatch):
     versions = ascend_catalog._cann_versions()
     assert [item["versionName"] for item in versions] == ["9.2.5", "9.2.3", "9.2.1", "9.2.0-beta.1"]
 
-    assert [item["versionName"] for item in ascend_catalog._cann_versions_for_hardware(versions, "d806")] == ["9.2.3", "9.2.1", "9.2.0-beta.1"]
-    assert [item["versionName"] for item in ascend_catalog._cann_versions_for_hardware(versions, "d802")] == ["9.2.1", "9.2.0-beta.1"]
+    assert [item["versionName"] for item in ascend_catalog._cann_versions_for_hardware(versions, "d806")] == ["9.2.5", "9.2.3", "9.2.1", "9.2.0-beta.1"]
+    assert [item["versionName"] for item in ascend_catalog._cann_versions_for_hardware(versions, "d802")] == ["9.2.5", "9.2.3", "9.2.1", "9.2.0-beta.1"]
     assert [item["versionName"] for item in ascend_catalog._cann_versions_for_hardware(versions, "d803")] == ["9.2.5", "9.2.3", "9.2.1", "9.2.0-beta.1"]
 
 

@@ -52,6 +52,29 @@ def test_upload_multiple_files_and_archive(tmp_path, monkeypatch):
     assert archived["file_count"] == 1
 
 
+def test_upload_endpoint_accepts_ascend_runfiles(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from xibmc.api.app import create_app
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "stress-upload.db")
+    monkeypatch.setattr(stress_sources, "_ROOT", tmp_path / "sources")
+    monkeypatch.setattr(stress_sources, "_UPLOAD_ROOT", tmp_path / "uploads")
+    storage.init_db()
+    client = TestClient(create_app())
+    response = client.post("/api/stress/sources/upload", data={
+        "name": "Ascend-mindx-toolbox",
+        "type": "files",
+        "kinds": "ascend_gpu",
+        "relative_paths": "[]",
+    }, files=[
+        ("files", ("Ascend-mindx-toolbox_26.2.0.1_linux-x86_64.run", b"x86-run", "application/octet-stream")),
+        ("files", ("Ascend-mindx-toolbox_26.2.0.1_linux-aarch64.run", b"arm-run", "application/octet-stream")),
+    ])
+    assert response.status_code == 200, response.text
+    assert response.json()["source"]["file_count"] == 2
+    assert response.json()["source"]["kinds"] == ["ascend_gpu"]
+
+
 def test_artifact_detection_uses_file_headers(tmp_path):
     source = tmp_path / "source"
     source.mkdir()

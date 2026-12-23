@@ -1,64 +1,107 @@
 #!/usr/bin/env bash
-# ============================================================
-#  x_ibmc 启动脚本 (Linux)
-#  用法: ./start.sh [端口] [主机]
-#  示例: ./start.sh 8787 0.0.0.0
-#  环境变量 XIBMC_PORT / XIBMC_HOST 优先级高于参数
-# ============================================================
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR/.."
 
-# 端口：参数1 > 环境变量 > 默认 8787
-PORT="${1:-${XIBMC_PORT:-8787}}"
-# 主机：参数2 > 环境变量 > 默认 127.0.0.1
-HOST="${2:-${XIBMC_HOST:-127.0.0.1}}"
+FOREGROUND=0
+SKIP_INSTALL=0
+for arg in "$@"; do
+    case "$arg" in
+        --foreground) FOREGROUND=1 ;;
+        --skip-install) SKIP_INSTALL=1 ;;
+        *) echo "[ERROR] Unknown argument: $arg" >&2; exit 1 ;;
+    esac
+done
 
-# 数据目录
-export XIBMC_DATA_DIR="${XIBMC_DATA_DIR:-$(pwd)/data}"
-
-# 前端产物：默认用本项目 web-xibmc/dist（Vue3 SPA），
-# 可用 XIBMC_WEB_DIST 指向自定义产物。
-if [ -z "${XIBMC_WEB_DIST:-}" ]; then
-    for candidate in \
-        "${XIBMC_WEB_DIST_CANDIDATE:-}" \
-        "$(pwd)/web-xibmc/dist"; do
-        if [ -n "$candidate" ] && [ -f "$candidate/index.html" ]; then
-            export XIBMC_WEB_DIST="$candidate"
-            break
-        fi
-    done
+if [ -f xibmc.env ]; then
+    set -a
+    . ./xibmc.env
+    set +a
 fi
+PORT="${XIBMC_PORT:-8787}"
+HOST="${XIBMC_HOST:-0.0.0.0}"
+case "$PORT" in
+    ''|*[!0-9]*) echo "[ERROR] Invalid XIBMC_PORT: $PORT" >&2; exit 1 ;;
+esac
 
-# 检查端口是否被占用
-if ss -ltn 2>/dev/null | grep -q ":$PORT " || netstat -ltn 2>/dev/null | grep -q ":$PORT "; then
-    echo "[警告] 端口 $PORT 已被占用，正在停止旧进程..."
-    "$SCRIPT_DIR/stop.sh" "$PORT"
-    sleep 2
-fi
-
-# 检查 Python / python3
-PYTHON=""
-if command -v python3 >/dev/null 2>&1; then
-    PYTHON="python3"
-elif command -v python >/dev/null 2>&1; then
-    PYTHON="python"
-else
-    echo "[错误] 未找到 python3 或 python，请先安装 Python 3.10+"
+PY=""
+for candidate in python3 python python3.13 python3.12 python3.11 python3.10; do
+    command -v "$candidate" >/dev/null 2>&1 || continue
+    if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+        PY="$candidate"
+        break
+    fi
+done
+if [ -z "$PY" ]; then
+    echo "[ERROR] Python 3.10+ not found." >&2
     exit 1
 fi
 
-# 确保日志目录存在
-mkdir -p logs
+if [ -x .venv/bin/python ]; then
+    VENV_PY=.venv/bin/python
+elif [ -x .venv/Scripts/python.exe ]; then
+    VENV_PY=.venv/Scripts/python.exe
+else
+    echo "[..] Creating virtual environment..."
+    "$PY" -m venv .venv
+    VENV_PY=.venv/bin/python
+fi
 
-echo "============================================"
-echo "  x_ibmc 批量带外控制台"
-echo "  地址: http://$HOST:$PORT/"
-echo "  数据目录: $XIBMC_DATA_DIR"
-echo "  前端产物: ${XIBMC_WEB_DIST:-web-xibmc/dist}"
-echo "============================================"
-echo
+if [ "$SKIP_INSTALL" -eq 0 ]; then
+    echo "[..] Installing Python dependencies..."
+    if ! "$VENV_PY" -m pip install --disable-pip-version-check -r requirements.txt; then
+        echo "[..] Retrying with the Tsinghua PyPI mirror..."
+        "$VENV_PY" -m pip install --disable-pip-version-check -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+    fi
+fi
 
-# 前台启动（Ctrl+C 停止）
-exec $PYTHON -m xibmc --host "$HOST" --port "$PORT" 2>&1 | tee "logs/xibmc_${PORT}.log"
+if [ ! -f web-xibmc/dist/index.html ]; then
+    echo "[..] Frontend build not found. Building web-xibmc..."
+    "$SCRIPT_DIR/build-web.sh"
+fi
+
+mkdir -p data logs
+if [ ! -f xibmc.env ]; then
+    if [ -f .env.example ]; then cp .env.example xibmc.env; else : > xibmc.env; fi
+fi
+grep -qE '^[[:space:]]*XIBMC_HOST=' xibmc.env || echo "XIBMC_HOST=$HOST" >> xibmc.env
+grep -qE '^[[:space:]]*XIBMC_PORT=' xibmc.env || echo "XIBMC_PORT=$PORT" >> xibmc.env
+if [ ! -f web-xibmc/dist/index.html ]; then
+    echo "[ERROR] web-xibmc/dist/index.html is missing." >&2
+    exit 1
+fi
+grep -qE '^[[:space:]]*XIBMC_WEB_DIST=' xibmc.env || echo "XIBMC_WEB_DIST=$(pwd)/web-xibmc/dist" >> xibmc.env
+
+set -a
+. ./xibmc.env
+set +a
+PORT="${XIBMC_PORT:-8787}"
+HOST="${XIBMC_HOST:-0.0.0.0}"
+
+"$SCRIPT_DIR/stop.sh" "$PORT" >/dev/null 2>&1 || true
+
+if [ "$FOREGROUND" -eq 1 ]; then
+    echo "[OK] Starting in foreground: http://127.0.0.1:$PORT/"
+    exec "$VENV_PY" -m xibmc --host "$HOST" --port "$PORT"
+fi
+
+LOG="logs/xibmc_${PORT}.log"
+PIDFILE="logs/xibmc_${PORT}.pid"
+echo "[..] Starting x_ibmc in background..."
+nohup "$VENV_PY" -m xibmc --host "$HOST" --port "$PORT" >> "$LOG" 2>&1 &
+echo $! > "$PIDFILE"
+
+for _ in $(seq 1 30); do
+    sleep 1
+    if "$VENV_PY" -c "import socket,sys; s=socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex(('127.0.0.1', int(sys.argv[1]))) == 0 else 1)" "$PORT" >/dev/null 2>&1; then
+        echo "[OK] x_ibmc is running."
+        echo "      URL: http://127.0.0.1:$PORT/"
+        echo "      Log: $LOG"
+        echo "      Stop: scripts/stop.sh $PORT"
+        exit 0
+    fi
+done
+
+echo "[ERROR] Service did not start within 30 seconds. See $LOG" >&2
+exit 1

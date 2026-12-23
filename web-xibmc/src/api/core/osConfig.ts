@@ -134,7 +134,7 @@ export async function listOsConfigRecordsApi(): Promise<{ records: OsConfigRecor
   return requestClient.get('/os-config/records');
 }
 
-export async function scanOsConfigHostsApi(data: { targets: { mode: 'cidr' | 'range'; cidr?: string; start?: string; end?: string }[]; port: number; timeout: number }): Promise<{ hosts: { host: string; port: number }[]; count: number }> {
+export async function scanOsConfigHostsApi(data: { targets: { mode: 'cidr' | 'range'; cidr?: string; start?: string; end?: string }[]; port?: number; ports?: number[]; timeout: number }): Promise<{ hosts: { host: string; port: number; open_ports?: number[] }[]; count: number }> {
   return requestClient.post('/os-config/scan', data, { timeout: 120_000 });
 }
 
@@ -175,8 +175,28 @@ export async function startOsIpmiJobApi(action: 'check' | 'install' | 'uninstall
   return requestClient.post(`/os-config/ipmi/${action}/job`, data, { timeout: 30_000 });
 }
 
-export async function getOsIpmiJobApi(jobId: string): Promise<{ id: string; action: 'check' | 'install' | 'uninstall'; status: 'running' | 'done' | 'failed'; progress: number; logs: string[]; error: string; result?: { installed: boolean; binary: string; version: string; checked_at: number; ibmc?: { present: boolean; version: string } | null } }> {
+export interface OsIpmiJob {
+  id: string;
+  record_id: string;
+  name: string;
+  host: string;
+  action: 'check' | 'install' | 'uninstall';
+  status: 'running' | 'done' | 'failed';
+  progress: number;
+  logs: string[];
+  error: string;
+  created_at: number;
+  updated_at: number;
+  finished_at: number;
+  result?: { installed: boolean; binary: string; version: string; checked_at: number; ibmc?: { present: boolean; version: string } | null };
+}
+
+export async function getOsIpmiJobApi(jobId: string): Promise<OsIpmiJob> {
   return requestClient.get(`/os-config/ipmi/jobs/${encodeURIComponent(jobId)}`, { timeout: 15_000 });
+}
+
+export async function listOsIpmiJobsApi(limit = 100): Promise<{ ok: boolean; jobs: OsIpmiJob[] }> {
+  return requestClient.get('/os-config/ipmi/jobs', { params: { limit }, timeout: 15_000 });
 }
 
 export async function getOsConfigRecordApi(recordId: string): Promise<{ record: OsConfigRecord }> {

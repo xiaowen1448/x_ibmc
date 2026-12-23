@@ -13,7 +13,6 @@ _BASE = "https://www.hiascend.com/ascendgateway/ascendservice"
 _LOCK = threading.RLock()
 _CACHE: dict[str, tuple[float, Any]] = {}
 _TTL = 600
-_PRODUCT_CANN_MAX_VERSION = {"d806": "9.2.3", "d802": "9.2.1"}
 _PRODUCT_SERIES_ORDER = ("d806", "d803", "d802", "d801", "d500", "d105")
 _PRODUCT_DEFAULT_DRIVER_ID = {"d500": "28"}
 _HARDWARE_COMPATIBILITY = {
@@ -112,11 +111,7 @@ def _cann_versions() -> list[dict[str, Any]]:
 
 
 def _cann_versions_for_hardware(versions: list[dict[str, Any]], hardware_id: str) -> list[dict[str, Any]]:
-    maximum = _PRODUCT_CANN_MAX_VERSION.get(_hardware_id(hardware_id))
-    if not maximum:
-        return versions
-    maximum_key = _version_sort_key(maximum)
-    return [item for item in versions if _version_sort_key(str(item.get("versionName") or "")) <= maximum_key]
+    return versions
 
 
 def _cann_tree(version_id: int | str) -> list[dict[str, Any]]:

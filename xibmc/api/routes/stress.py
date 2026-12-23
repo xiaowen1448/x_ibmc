@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from ... import ascend_catalog, ascend_runfile_catalog, catalog_update_jobs, config, domestic_gpu_packages, domestic_gpu_profiles, gpu_profiles, operation_logs, stress_button_scripts, stress_hosts, stress_result_templates, stress_sources, stress_tasks, stress_tools
 from ...stress_runtime import TOOL_LABELS, install_manager, linux_command, manager as runtime_manager, parameter_summary, resolve_host_tools, tool_installed_path
-from ...stress_runtime import check_host_tools, check_tool_availability, cleanup_host_run, disconnect_host, get_host_metrics, login_host, normalize_request, scan_stress_hosts, test_host_connection, uninstall_host_tool
+from ...stress_runtime import check_host_tools, check_tool_availability, cleanup_host_run, disconnect_host, get_host_metrics, login_host, normalize_request, require_host_connection, scan_stress_hosts, test_host_connection, uninstall_host_tool
 
 router = APIRouter(prefix="/stress", tags=["stress"])
 
@@ -315,7 +315,22 @@ class ButtonScriptIn(BaseModel):
 
 @router.get("/hosts")
 def list_hosts() -> dict[str, Any]:
-    return {"hosts": stress_hosts.list_hosts()}
+    hosts = stress_hosts.list_hosts()
+    running_install = {
+        job.get("host_id")
+        for job in install_manager.list() + stress_button_scripts.manager.list()
+        if job.get("status") == "running"
+    }
+    running_gpu = {
+        job.get("host_id")
+        for job in gpu_profiles.manager.list()
+        if job.get("status") == "running"
+    }
+    for host in hosts:
+        if host.get("task_status") == "安装工具中" and host.get("id") not in (running_install | running_gpu):
+            stress_hosts.update_task_status(host["id"], "已就绪")
+            host["task_status"] = "已就绪"
+    return {"hosts": hosts}
 
 
 @router.get("/hosts/{host_id}/credential")
@@ -392,6 +407,7 @@ def login(host_id: str) -> dict[str, Any]:
 @router.post("/hosts/{host_id}/install-tools")
 def install_tools(host_id: str, tool_id: str = "", source_id: str = "") -> dict[str, Any]:
     try:
+        require_host_connection(host_id)
         if tool_id:
             return {"ok": True, "job_id": install_manager.start(host_id, tool_id, source_id)}
         if stress_button_scripts.get_config("install")["enabled"]:
@@ -494,10 +510,20 @@ def reset_button_script(action: str) -> dict[str, Any]:
 
 @router.post("/hosts/{host_id}/button-scripts/{action}")
 def run_host_button_script(host_id: str, action: str) -> dict[str, Any]:
-    if action not in {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia", "install_ascend", "uninstall_ascend", "check_ascend"}:
+    if action not in {
+        "install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia",
+        "install_ascend", "uninstall_ascend", "check_ascend", "ascend_fetch_packages",
+        "ascend_configure_user", "ascend_install_driver",
+        "ascend_install_dependencies", "ascend_install_cann", "ascend_verify_cann",
+        "ascend_uninstall_cann", "ascend_uninstall_driver", "ascend_verify_uninstall",
+    }:
         raise HTTPException(status_code=400, detail="不支持该按钮功能动作")
     try:
+        if action.startswith("install_"):
+            require_host_connection(host_id)
         return {"ok": True, "job_id": stress_button_scripts.manager.start(host_id, action)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="主机不存在") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -662,10 +688,13 @@ def stop_gpu_download(job_id: str) -> dict[str, Any]:
 @router.post("/hosts/{host_id}/gpu-install")
 def install_host_gpu(host_id: str, body: GpuInstallIn) -> dict[str, Any]:
     try:
+        require_host_connection(host_id)
         return {"ok": True, "job_id": gpu_profiles.manager.start(
             host_id, body.profile_id, body.driver_id, body.cuda_id,
             body.components, reboot_after=body.reboot_after,
         )}
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail="主机不存在") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -673,8 +702,10 @@ def install_host_gpu(host_id: str, body: GpuInstallIn) -> dict[str, Any]:
 @router.post("/hosts/{host_id}/gpu-auto-install")
 def auto_install_host_gpu(host_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
+        require_host_connection(host_id)
         components = (body or {}).get("components") or ["driver", "cuda"]
-        return {"ok": True, "job_id": gpu_profiles.manager.start_auto(host_id, components)}
+        profile_id = str((body or {}).get("profile_id") or "")
+        return {"ok": True, "job_id": gpu_profiles.manager.start_auto(host_id, components, profile_id)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -869,9 +900,9 @@ def start_host_task(host_id: str, body: HostStartIn | None = None) -> dict[str, 
 
 
 @router.post("/hosts/{host_id}/test-connection")
-def test_connection(host_id: str) -> dict[str, Any]:
+def test_connection(host_id: str, quiet: bool = False) -> dict[str, Any]:
     try:
-        return test_host_connection(host_id)
+        return test_host_connection(host_id, record_log=not quiet)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:

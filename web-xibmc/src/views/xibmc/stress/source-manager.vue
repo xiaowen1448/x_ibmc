@@ -198,6 +198,14 @@ function selectedUploadCount() {
   return form.value.type === 'files' ? files.value.length : folderFiles.value.length;
 }
 
+function uploadErrorMessage(error: any) {
+  const detail = error?.response?.data?.detail ?? error?.data?.detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => `${item?.loc?.filter((part: unknown) => part !== 'body').join('.') || '请求'}：${item?.msg || '参数错误'}`).join('；');
+  }
+  return detail || error?.message || '测试工具保存失败，请检查上传文件格式';
+}
+
 function selectFiles(value: FileList | null, target: 'files' | 'folder') {
   const selected = Array.from(value || []);
   if (target === 'files') files.value = selected;
@@ -295,7 +303,7 @@ async function importSource() {
     modalOpen.value = false;
     emit('refresh');
   } catch (error: any) {
-    message.error(error?.response?.data?.detail || error?.data?.detail || error?.message || '测试工具保存失败，请检查上传文件格式');
+    message.error(uploadErrorMessage(error));
   } finally {
     importing.value = false;
   }

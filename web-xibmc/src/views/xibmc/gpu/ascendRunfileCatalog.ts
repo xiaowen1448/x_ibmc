@@ -58,21 +58,6 @@ export interface CannRunfileCatalog { product_series: CannProduct[] }
 export const bundledFirmwareCatalog = firmwareData as FirmwareRunfileCatalog;
 export const bundledCannCatalog = cannData as CannRunfileCatalog;
 const preferredDrivers: Record<string, string> = { d500: '28' };
-const maximumCann: Record<string, string> = { d806: '9.2.3', d802: '9.2.1' };
-
-function versionKey(value: string) {
-  return value.split('.').map((part) => Number.parseInt(part, 10) || 0);
-}
-
-function isVersionAtMost(value: string, maximum: string) {
-  const left = versionKey(value);
-  const right = versionKey(maximum);
-  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-    const difference = (left[index] || 0) - (right[index] || 0);
-    if (difference !== 0) return difference < 0;
-  }
-  return true;
-}
 
 export function getRunfileHardwareOptions(firmwareCatalog: FirmwareRunfileCatalog = bundledFirmwareCatalog) {
   return firmwareCatalog.product_series.map((item) => ({ label: item.name, value: item.id }));
@@ -83,9 +68,7 @@ export function getRunfileProduct(hardwareId: string, firmwareCatalog: FirmwareR
 }
 
 export function getRunfileCannVersions(hardwareId: string, firmwareCatalog: FirmwareRunfileCatalog = bundledFirmwareCatalog) {
-  const product = getRunfileProduct(hardwareId, firmwareCatalog);
-  const maximum = maximumCann[hardwareId];
-  return (product?.cann_versions || []).filter((item) => !maximum || isVersionAtMost(item.name, maximum));
+  return getRunfileProduct(hardwareId, firmwareCatalog)?.cann_versions || [];
 }
 
 export function getRunfileDrivers(hardwareId: string, cannVersionId: string, firmwareCatalog: FirmwareRunfileCatalog = bundledFirmwareCatalog) {
@@ -97,8 +80,13 @@ export function getDefaultRunfileDriver(hardwareId: string, cannVersionId: strin
   return drivers.find((item) => item.id === preferredDrivers[hardwareId]) || drivers[0];
 }
 
+export function getCannToolkitVersions(hardwareId: string, cannCatalog: CannRunfileCatalog = bundledCannCatalog) {
+  return (cannCatalog.product_series.find((item) => item.id === hardwareId)?.versions || []).filter((item) => item.architectures.length);
+}
+
 export function resolveRunfileTexts(
   hardwareId: string,
+  firmwareCannVersionId: string,
   cannVersionId: string,
   driverId: string,
   arch: string,
@@ -106,13 +94,12 @@ export function resolveRunfileTexts(
   cannCatalog: CannRunfileCatalog = bundledCannCatalog,
 ) {
   const product = getRunfileProduct(hardwareId, firmwareCatalog);
-  const cannVersion = getRunfileCannVersions(hardwareId, firmwareCatalog).find((item) => item.id === cannVersionId);
-  const driver = cannVersion?.drivers.find((item) => item.id === driverId);
+  const firmwareCannVersion = getRunfileCannVersions(hardwareId, firmwareCatalog).find((item) => item.id === firmwareCannVersionId);
+  const cannVersion = getCannToolkitVersions(hardwareId, cannCatalog).find((item) => item.id === cannVersionId);
+  const driver = firmwareCannVersion?.drivers.find((item) => item.id === driverId);
   const architecture = driver?.architectures.find((item) => item.name.toLowerCase() === arch.toLowerCase());
-  const cannProduct = cannCatalog.product_series.find((item) => item.id === hardwareId);
-  const toolkitVersion = cannProduct?.versions.find((item) => item.name === cannVersion?.name);
-  const toolkitArchitecture = toolkitVersion?.architectures.find((item) => item.name.toLowerCase() === arch.toLowerCase());
-  if (!product || !cannVersion || !driver || !architecture || !toolkitArchitecture) {
+  const toolkitArchitecture = cannVersion?.architectures.find((item) => item.name.toLowerCase() === arch.toLowerCase());
+  if (!product || !firmwareCannVersion || !cannVersion || !driver || !architecture || !toolkitArchitecture) {
     throw new Error('本地 Runfile 目录中没有该产品系列、CANN 版本、驱动和 CPU 架构的组合');
   }
   const cannLinks = [toolkitArchitecture.toolkit_runfile, toolkitArchitecture.ops_runfile].filter(Boolean);
@@ -121,6 +108,9 @@ export function resolveRunfileTexts(
     hardware_name: product.name,
     driver_id: driver.id,
     driver_version: driver.name,
+    firmware_cann_version_id: firmwareCannVersion.id,
+    firmware_cann_version: firmwareCannVersion.name,
+    cann_version_id: cannVersion.id,
     cann_version: cannVersion.name,
     firmware_url: architecture.firmware_runfile,
     driver_url: architecture.driver_runfile,

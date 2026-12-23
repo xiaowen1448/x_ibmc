@@ -284,6 +284,59 @@ class SshTransport(Transport):
         return CommandResult(command=command, exit_code=int(code or 0),
                              stdout=decode_text(out), stderr=decode_text(err))
 
+    def run_privileged_stream(self, command: str, timeout: float = 0,
+                              on_output: Any = None) -> CommandResult:
+        """执行 root 命令并实时输出；非 root 时通过 sudo -S 提权。"""
+        if self.os_family == "windows":
+            return self.run_stream(command, timeout, on_output)
+        if self._client is None:
+            raise TransportError("SSH 尚未连接")
+        if self.run("id -u", timeout=30).stdout.strip() == "0":
+            return self.run_stream(command, timeout, on_output)
+
+        script = command.replace("'", "'\"'\"'")
+        wait = float(timeout or self.timeout)
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
+        stream_errors: list[Exception] = []
+
+        def read_stream(stream: Any, lines: list[str]) -> None:
+            try:
+                while True:
+                    raw = stream.readline()
+                    if not raw:
+                        break
+                    text = (raw if isinstance(raw, str) else decode_text(raw)).rstrip("\r\n")
+                    lines.append(text)
+                    if on_output:
+                        on_output(text)
+            except Exception as exc:
+                stream_errors.append(exc)
+
+        try:
+            stdin, stdout, stderr = self._client.exec_command(
+                f"sudo -S -p '' sh -c '{script}'", timeout=wait)
+            if self.sudo_password:
+                stdin.write(self.sudo_password + "\n")
+                stdin.flush()
+            stdout_thread = threading.Thread(target=read_stream, args=(stdout, stdout_lines), daemon=True)
+            stderr_thread = threading.Thread(target=read_stream, args=(stderr, stderr_lines), daemon=True)
+            stdout_thread.start()
+            stderr_thread.start()
+            code = stdout.channel.recv_exit_status()
+            stdout_thread.join()
+            stderr_thread.join()
+            if stream_errors:
+                raise TransportError(f"SSH 特权命令流式输出读取失败：{stream_errors[0]}")
+        except Exception as exc:
+            raise TransportError(f"SSH 特权命令执行失败：{exc.__class__.__name__}: {exc}") from exc
+        return CommandResult(
+            command=command,
+            exit_code=int(code or 0),
+            stdout="\n".join(stdout_lines),
+            stderr="\n".join(stderr_lines),
+        )
+
     # ---- 文件 ----
 
     def list_matching(self, root: str, patterns: Iterable[str], recursive: bool,
@@ -341,10 +394,10 @@ class SshTransport(Transport):
         with self._sftp.open(remote_path, "r") as handle:
             return decode_text(handle.read())
 
-    def put_file(self, remote_path: str, local_path: str) -> None:
+    def put_file(self, remote_path: str, local_path: str, callback: Any = None) -> None:
         if self._sftp is None:
             raise TransportError("SSH 尚未连接")
-        self._sftp.put(local_path, remote_path)
+        self._sftp.put(local_path, remote_path, callback=callback)
 
     def put_dir(self, remote_dir: str, local_dir: str, log: Any = None) -> None:
         if self._sftp is None:

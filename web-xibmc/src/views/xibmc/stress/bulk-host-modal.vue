@@ -80,11 +80,16 @@ const accountOptions = computed(() => [
     value: item.id,
   })),
 ]);
+const parameterOptions = computed(() => [
+  { label: '不关联测试参数', value: '' },
+  ...props.parameters.map((item) => ({ label: item.name, value: item.id })),
+]);
 const columns = [
   { title: '任务名称', dataIndex: 'name', key: 'name', width: 120 },
   { title: 'IP 地址', dataIndex: 'host', key: 'host', width: 130 },
   { title: '连接类型', dataIndex: 'transport', key: 'transport', width: 90 },
   { title: '端口', dataIndex: 'port', key: 'port', width: 130 },
+  { title: '测试参数', dataIndex: 'parameterId', key: 'parameterId', width: 180 },
   { title: '用户名', dataIndex: 'username', key: 'username', width: 110 },
   { title: '密码', dataIndex: 'password', key: 'password', width: 220 },
   { title: '操作', dataIndex: 'action', key: 'action', width: 60 },
@@ -160,11 +165,16 @@ async function scan() {
       password: '',
       parameterId: parameterId.value,
     }));
-    rows.value = [...rows.value, ...scannedRows];
+    const emptyIndex = rows.value.findIndex((row) => !row.host.trim());
+    if (emptyIndex >= 0 && scannedRows.length) {
+      rows.value.splice(emptyIndex, 1, ...scannedRows);
+    } else {
+      rows.value.push(...scannedRows);
+    }
     if (fillAccountId.value) {
       for (const row of scannedRows) await fillAccount(row, fillAccountId.value);
     }
-    selectedRowKeys.value = [];
+    selectedRowKeys.value = scannedRows.map((row) => row.key);
     message.success(`扫描完成，新增 ${scannedRows.length} 台，保留已有 ${rows.value.length - scannedRows.length} 台主机`);
   } catch (error: any) {
     message.error(error?.message ?? '扫描失败');
@@ -195,8 +205,8 @@ async function fillAllAccounts(row: HostRow) {
 
 async function saveRows(replaceExisting: boolean) {
   if (!selectedRows.value.length) return message.warning('请先扫描并勾选要添加的主机');
-  if (selectedRows.value.some((row) => !props.parameters.some((item) => item.id === row.parameterId))) {
-    return message.warning('请为每台主机选择压力测试配置');
+  if (selectedRows.value.some((row) => row.parameterId && !props.parameters.some((item) => item.id === row.parameterId))) {
+    return message.warning('所选压力测试配置不存在，请重新选择');
   }
   if (selectedRows.value.some((row) => !row.username.trim() || !row.password)) {
     return message.warning('请填写所有主机的用户名和密码');
@@ -207,7 +217,7 @@ async function saveRows(replaceExisting: boolean) {
   try {
     const existingHosts = replaceExisting ? (await listStressHostsApi()).hosts : [];
     for (const row of selectedRows.value) {
-      const parameter = props.parameters.find((item) => item.id === row.parameterId)!;
+      const parameter = props.parameters.find((item) => item.id === row.parameterId);
       const payload = {
         name: row.name.trim() || row.host,
         host: row.host,
@@ -218,14 +228,14 @@ async function saveRows(replaceExisting: boolean) {
         os: row.transport === 'winrm' ? 'windows' as const : 'linux' as const,
         system_type: row.systemType,
         distro: row.distro,
-        kinds: parameter.kinds,
-        duration_min: parameter.duration_min,
-        percent: parameter.percent,
-        workers: parameter.workers ?? 0,
-        cpu_method: parameter.cpu_method ?? 'all',
-        gpu_index: parameter.gpu_index ?? 0,
-        tool: parameter.tool,
-        parameter_id: parameter.id,
+        kinds: parameter?.kinds ?? ['x86cpu', 'memory', 'nvidia_gpu'],
+        duration_min: parameter?.duration_min ?? 10,
+        percent: parameter?.percent ?? 99,
+        workers: parameter?.workers ?? 0,
+        cpu_method: parameter?.cpu_method ?? 'all',
+        gpu_index: parameter?.gpu_index ?? 0,
+        tool: parameter?.tool ?? 'auto',
+        parameter_id: parameter?.id ?? '',
       };
       const existing = replaceExisting
         ? existingHosts.find((item) => item.host === row.host)
@@ -269,7 +279,7 @@ async function saveAll() {
 
 watch(open, async (value) => {
   if (!value) return;
-  parameterId.value ||= props.parameters[0]?.id ?? '';
+  parameterId.value = '';
   fillAccountId.value = props.accounts.find((item) => item.scope === 'os')?.id ?? '';
   targets.value = [];
   batchScan.value = false;
@@ -322,7 +332,7 @@ watch(open, async (value) => {
       <template #extra>
         <Button v-if="!batchScan" size="small" title="添加一行" @click="addManualRow">添加主机</Button>
       </template>
-      <Table :columns="columns" :data-source="rows" :pagination="false" row-key="key" size="small" :scroll="{ x: 860 }" :row-selection="batchScan ? { selectedRowKeys, onChange: onSelectionChange } : undefined">
+      <Table :columns="columns" :data-source="rows" :pagination="false" row-key="key" size="small" :scroll="{ x: 1040 }" :row-selection="batchScan ? { selectedRowKeys, onChange: onSelectionChange } : undefined">
         <template #bodyCell="{ column, record }">
           <template v-if="column.dataIndex === 'name'">
             <Popover :open="namePopoverKey === record.key" trigger="click" placement="bottomLeft" @update:open="namePopoverKey = $event ? record.key : ''">
@@ -341,6 +351,9 @@ watch(open, async (value) => {
           <template v-else-if="column.dataIndex === 'port'">
             <div v-if="record.openPorts.length" class="mb-1"><Tag v-for="port in record.openPorts" :key="port" color="green">{{ port }}</Tag></div>
             <InputNumber v-model:value="record.port" :min="1" :max="65535" class="!w-full" />
+          </template>
+          <template v-else-if="column.dataIndex === 'parameterId'">
+            <Select v-model:value="record.parameterId" :options="parameterOptions" class="!w-full" />
           </template>
           <template v-else-if="column.dataIndex === 'username'">
             <Popover :open="credentialPopoverKey === `${record.key}:username`" trigger="click" placement="bottomLeft" @update:open="credentialPopoverKey = $event ? `${record.key}:username` : ''">
@@ -363,7 +376,7 @@ watch(open, async (value) => {
                   <div class="flex gap-2"><Button size="small" type="primary" @click="fillCurrentAccount(record as HostRow); credentialPopoverKey = ''">当前填充</Button><Button size="small" @click="fillAllAccounts(record as HostRow); credentialPopoverKey = ''">所有填充</Button></div>
                 </div>
               </template>
-              <Input.Password v-model:value="record.password" placeholder="点击选择账户密码" />
+                <Input.Password v-model:value="record.password" placeholder="点击选择账户密码" />
             </Popover>
           </template>
           <template v-else-if="column.dataIndex === 'action'"><Button danger size="small" type="link" @click="rows = rows.filter((item) => item.key !== record.key)">删除</Button></template>

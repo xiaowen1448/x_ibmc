@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 
 import {
   Alert,
@@ -46,8 +47,10 @@ import {
 } from '#/api';
 
 import { usePolling } from '#/composables/usePolling';
+import ToolAction from '../shared/ToolAction.vue';
 
 defineOptions({ name: 'XibmcStressTools' });
+const router = useRouter();
 const emit = defineEmits<{ apply: [preset: StressToolPreset] }>();
 const props = withDefaults(defineProps<{ hostId?: string; hostKinds?: StressKind[] }>(), {
   hostId: '',
@@ -285,7 +288,7 @@ const formHardwareOptions = computed(() => {
   return selectedGpuProfile.value.gpu_models.map((value) => ({ label: value, value }));
 });
 const selectedHost = computed(() => hosts.value.find((item) => item.id === selectedHostId.value));
-const currentInstallJob = computed(() => installJobs.value.find((job) => job.host_id === selectedHostId.value && job.status === 'running'));
+const currentInstallJob = computed(() => installJobs.value.find((job) => job.host_id === selectedHostId.value));
 watch(
   () => currentInstallJob.value?.logs.length ?? 0,
   async () => {
@@ -656,6 +659,7 @@ onMounted(load);
 <template>
   <div class="flex flex-col gap-4">
   <Card v-if="currentInstallJob" size="small" :title="`工具安装任务 · ${selectedHost?.name ?? currentInstallJob.host_id}`">
+    <template #extra><ToolAction icon="info" label="查看完整安装日志" icon-only @click="router.push('/xibmc/execution')" /></template>
     <Progress :percent="currentInstallJob.progress" size="small" />
     <div class="mt-1 text-xs text-gray-500">任务 ID：{{ currentInstallJob.id }} · 详细日志请在“任务和日志”菜单查看。</div>
     <pre ref="installLogPre" class="mt-2 max-h-40 overflow-auto rounded bg-[#1e1e1e] p-2 font-mono text-xs leading-5 text-[#d4d4d4]"><span v-for="(line, index) in currentInstallJob.logs.slice(-6)" :key="index" class="block whitespace-pre-wrap">{{ displayInstallLog(line) }}</span></pre>

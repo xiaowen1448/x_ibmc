@@ -16,6 +16,7 @@ def isolate_gpu_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(gpu_profiles, "_setting", lambda name, default: store.get(name, default))
     monkeypatch.setattr(gpu_profiles, "_save_setting", lambda name, value: store.__setitem__(name, value))
     gpu_profiles.manager._jobs = {}
+    gpu_profiles.manager._active_downloads = set()
     gpu_profiles.manager._restored = False
 
 
@@ -148,6 +149,7 @@ def test_gpu_routes_validate_host_and_selection(client):
     })
     assert missing.status_code == 400
     host = stress_hosts.save_host({"host": "10.0.0.10", "username": "root"})
+    stress_hosts.update_status(host["id"], "connected", "已连接")
     missing_package = client.post(f"/api/stress/hosts/{host['id']}/gpu-install", json={
         "profile_id": "nvidia-570-cuda128", "components": ["driver"], "driver_id": "missing",
     })
@@ -173,6 +175,105 @@ def test_auto_install_selects_system_profile(client, monkeypatch):
     assert job["auto_download"] is True
 
 
+def test_ascend_install_adds_driver_and_orders_components(client, monkeypatch):
+    host = stress_hosts.save_host({
+        "host": "10.0.0.12", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+    job_id = gpu_profiles.manager.start_ascend(host["id"], "ascend-910b-cann7-ubuntu-x86", ["firmware"])
+    job = gpu_profiles.manager.get(job_id)
+    assert job["components"] == ["driver", "firmware"]
+    assert [step["key"] for step in job["steps"]] == [
+        "fetch_packages", "configure_user", "install_driver", "verify_driver",
+    ]
+
+
+def test_ascend_driver_install_always_includes_firmware(client, monkeypatch):
+    host = stress_hosts.save_host({
+        "host": "10.0.0.15", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+    job_id = gpu_profiles.manager.start_ascend(host["id"], "ascend-910b-cann7-ubuntu-x86", ["driver"])
+    job = gpu_profiles.manager.get(job_id)
+    assert job["components"] == ["driver", "firmware"]
+
+
+def test_ascend_cann_install_does_not_chain_driver(client, monkeypatch):
+    from xibmc import stress_button_scripts
+
+    host = stress_hosts.save_host({
+        "host": "10.0.0.16", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+    job_id = gpu_profiles.manager.start_ascend(host["id"], "ascend-910b-cann7-ubuntu-x86", ["cann"])
+    job = gpu_profiles.manager.get(job_id)
+    assert job["components"] == ["cann"]
+    assert [step["key"] for step in job["steps"]] == [
+        "install_dependencies", "install_cann", "verify_cann",
+    ]
+    calls = []
+
+    def fake_execute(action, host, extra=None, use_default=False):
+        calls.append(action)
+        return {"ok": True, "exit_code": 0, "output": f"{action} ok", "action": action}
+
+    monkeypatch.setattr(stress_button_scripts, "execute", fake_execute)
+    gpu_profiles.manager._run_ascend_script(job, "install_ascend")
+    assert calls == ["ascend_install_dependencies", "ascend_install_cann", "ascend_verify_cann"]
+    assert all(step["status"] == "done" for step in job["steps"])
+
+
+def test_ascend_install_executes_stage_scripts_in_order(client, monkeypatch):
+    from xibmc import stress_button_scripts
+
+    host = stress_hosts.save_host({
+        "host": "10.0.0.13", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+    job_id = gpu_profiles.manager.start_ascend(host["id"], "ascend-910b-cann7-ubuntu-x86", ["driver", "firmware", "cann"])
+    job = gpu_profiles.manager.get(job_id)
+    calls = []
+
+    def fake_execute(action, host, extra=None, use_default=False):
+        calls.append((action, extra or {}))
+        return {"ok": True, "exit_code": 0, "output": f"{action} ok", "action": action}
+
+    monkeypatch.setattr(stress_button_scripts, "execute", fake_execute)
+    gpu_profiles.manager._run_ascend_script(job, "install_ascend")
+    assert [action for action, _ in calls] == [
+        "ascend_fetch_packages", "ascend_configure_user", "ascend_install_driver",
+        "check_ascend_driver", "ascend_install_dependencies", "ascend_install_cann", "ascend_verify_cann",
+    ]
+    assert job["status"] == "done"
+    assert job["progress"] == 100
+    assert all(step["status"] == "done" for step in job["steps"])
+    assert calls[0][1]["components"] == "driver,firmware,cann"
+
+
+def test_ascend_uninstall_executes_stage_scripts_in_order(client, monkeypatch):
+    from xibmc import stress_button_scripts
+
+    host = stress_hosts.save_host({
+        "host": "10.0.0.14", "username": "root", "transport": "ssh", "system_type": "linux",
+    })
+    monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
+    job_id = gpu_profiles.manager.start_uninstall_ascend(host["id"], ["cann", "driver", "firmware"])
+    job = gpu_profiles.manager.get(job_id)
+    calls = []
+
+    def fake_execute(action, host, extra=None, use_default=False):
+        calls.append(action)
+        return {"ok": True, "exit_code": 0, "output": f"{action} ok", "action": action}
+
+    monkeypatch.setattr(stress_button_scripts, "execute", fake_execute)
+    gpu_profiles.manager._run_ascend_script(job, "uninstall_ascend")
+    assert calls == [
+        "ascend_uninstall_cann", "ascend_uninstall_driver", "ascend_verify_uninstall",
+    ]
+    assert job["status"] == "done"
+    assert all(step["status"] == "done" for step in job["steps"])
+
+
 def test_combined_download_creates_two_component_job(client, monkeypatch):
     monkeypatch.setattr(gpu_profiles.threading, "Thread", lambda **kwargs: type("Thread", (), {"start": lambda self: None})())
     job_id = gpu_profiles.manager.download_combined("nvidia-570-cuda128", "ubuntu2204")
@@ -192,8 +293,8 @@ def test_component_downloads_create_independent_jobs(client, monkeypatch):
     assert cuda_job["components"] == ["cuda"]
     assert driver_job["name"] == "NVIDIA 570.148.08"
     assert cuda_job["name"] == "CUDA 12.8"
-    with pytest.raises(ValueError, match="已有下载任务"):
-        gpu_profiles.manager.download("nvidia-570-cuda128", "driver", "ubuntu2204")
+    gpu_profiles.manager._active_downloads.add(driver_id)
+    assert gpu_profiles.manager.download("nvidia-570-cuda128", "driver", "ubuntu2204") == driver_id
 
 
 def test_clean_component_download_keeps_other_component_files(client, monkeypatch):
@@ -326,3 +427,48 @@ def test_job_records_survive_manager_restore(client, monkeypatch):
     restored.restore()
     assert restored.get(job["id"])["status"] == "paused"
     assert "服务重启" in restored.get(job["id"])["error"]
+
+
+def test_restore_marks_running_install_step_as_paused(client, monkeypatch):
+    job = gpu_profiles.manager._new_job("install", profile={"name": "Ascend"}, components=["cann"], vendor="ascend")
+    job["status"] = "running"
+    job["current_step"] = "install_cann"
+    job["steps"] = [
+        {"key": "install_dependencies", "title": "安装依赖", "status": "done"},
+        {"key": "install_cann", "title": "安装 Toolkit+算子包", "status": "running"},
+    ]
+    monkeypatch.setattr(gpu_profiles, "_save_setting", lambda name, value: storage.set_setting(
+        f"stress.gpu.{name}", json.dumps(value, ensure_ascii=False),
+    ))
+    gpu_profiles.manager._persist(job)
+    monkeypatch.setattr(gpu_profiles, "_setting", lambda name, default: json.loads(
+        storage.get_setting(f"stress.gpu.{name}", json.dumps(default)),
+    ))
+    restored = gpu_profiles.GpuJobManager()
+    restored.restore()
+    restored_job = restored.get(job["id"])
+    assert restored_job["status"] == "paused"
+    assert restored_job["steps"][1]["status"] == "paused"
+
+
+def test_install_reuses_downloaded_package_without_downloading(monkeypatch):
+    package = {"id": "driver-local", "kind": "driver", "version": "580.196.11", "path": "driver.run", "valid": True}
+    job = {"id": "install-local", "profile": {"id": "profile-1", "driver_version": "580.196.11", "cuda_version": "12.9"}, "logs": []}
+    monkeypatch.setattr(gpu_profiles, "list_packages", lambda: [package])
+    monkeypatch.setattr(gpu_profiles.manager, "download", lambda *args, **kwargs: pytest.fail("已下载安装包不应重复下载"))
+    gpu_profiles.manager._ensure_package_with_download_job(job, "driver")
+    assert "本地已就绪" in job["logs"][-1]
+
+
+@pytest.mark.parametrize(("vendor", "components", "expected"), [
+    ("nvidia", ["driver"], "安装：NVIDIA 驱动 580.196.11"),
+    ("nvidia", ["cuda"], "安装：CUDA 12.9"),
+    ("nvidia", ["driver", "cuda"], "安装：NVIDIA 驱动 580.196.11 + CUDA 12.9"),
+    ("ascend", ["cann"], "安装：昇腾 CANN 9.2.1"),
+    ("ascend", ["driver"], "安装：昇腾驱动（含固件）"),
+    ("ascend", ["firmware", "driver", "cann"], "安装：昇腾驱动（含固件） + 昇腾 CANN 9.2.1"),
+])
+def test_gpu_install_names_distinguish_vendors_and_components(vendor, components, expected):
+    profile = {"driver_version": "580.196.11", "cuda_version": "12.9", "cann_version": "9.2.1"}
+    job = gpu_profiles.manager._new_job("install", profile=profile, components=components, vendor=vendor)
+    assert job["name"] == expected

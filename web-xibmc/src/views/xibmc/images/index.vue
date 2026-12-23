@@ -617,6 +617,9 @@ onUnmounted(stopStatusPolling);
         <template #bodyCell="{ column, record }">
           <template v-if="column.dataIndex === 'name'">
             <div class="truncate font-medium" :title="record.name">{{ record.name }}</div>
+            <div v-if="record.local_path" class="truncate text-xs text-gray-400" :title="record.local_path">
+              本地路径：{{ record.local_path }}
+            </div>
             <div class="text-xs text-gray-400">
               {{ record.source === 'manual' ? '手动配置' : record.filename || '本地文件' }}
               <span v-if="record.size"> · {{ humanSize(record.size) }}</span>

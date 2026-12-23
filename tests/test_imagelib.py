@@ -100,6 +100,8 @@ def test_import_folder_recognizes_iso_and_supports_rename_note(client, image_dir
     assert not (image_dir / iso.name).exists()
     listed = client.get("/api/image-lib/entries").json()["items"]
     assert any(entry["iso_id"] == item["id"] and entry["note"] == "验收镜像" for entry in listed)
+    entry = next(entry for entry in listed if entry.get("iso_id") == item["id"])
+    assert entry["local_path"] == str((image_dir / "openEuler-24.03-LTS-x86_64-dvd-imported.iso").resolve())
 
 
 def test_analyze_folder_and_register_confirmed_metadata(client, image_dir, tmp_path):
@@ -176,6 +178,7 @@ def test_reference_iso_does_not_copy_or_delete_source(client, image_dir, tmp_pat
     entry = next(entry for entry in listed if entry.get("iso_id") == item["id"])
     assert entry["storage_mode"] == "reference"
     assert entry["source_path"] == str(source.resolve())
+    assert entry["local_path"] == str(source.resolve())
     served = client.get(f"/media/iso/{item['filename']}")
     assert served.status_code == 200 and served.content == b"reference-data"
     deleted = client.delete(f"/api/image-lib/isos/{item['id']}", params={"delete_file": True})

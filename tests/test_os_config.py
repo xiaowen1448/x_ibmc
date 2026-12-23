@@ -34,6 +34,37 @@ def test_scan_expands_and_probes(tmp_path, monkeypatch):
     assert [item["host"] for item in result] == ["192.0.2.1", "192.0.2.2"]
 
 
+def test_scan_supports_multiple_ports_and_reports_open_ports(monkeypatch):
+    calls = []
+
+    class FakeSocket:
+        def __init__(self, banner=b"SSH-2.0-OpenSSH_9.0"):
+            self.banner = banner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def settimeout(self, timeout):
+            pass
+
+        def recv(self, size):
+            return self.banner
+
+    def connect(address, timeout):
+        calls.append(address)
+        if address[1] == 22:
+            return FakeSocket()
+        raise OSError("closed")
+
+    monkeypatch.setattr(os_config.socket, "create_connection", connect)
+    result = os_config.scan_hosts([{"mode": "range", "start": "192.0.2.1", "end": "192.0.2.1"}], timeout=0.1, ports=[22, 2222])
+    assert result == [{"host": "192.0.2.1", "port": 22, "transport": "ssh", "open": True, "open_ports": [22]}]
+    assert calls == [("192.0.2.1", 22), ("192.0.2.1", 2222)]
+
+
 def test_gpu_profile_matches_detected_model(monkeypatch):
     monkeypatch.setattr(gpu_profiles, "list_profiles", lambda: [
         {"id": "gpu-a100", "name": "A100", "gpu_models": ["NVIDIA A100", "NVIDIA A800"]},
@@ -104,6 +135,7 @@ def test_detect_gpu_populates_record_and_matches_profile(tmp_path, monkeypatch):
     record = {
         "id": "record-1", "name": "gpu-node", "host": "192.0.2.50", "port": 22,
         "username": "root", "password_enc": crypto.encrypt("secret"),
+        "connection_status": "connected",
         "system": {"pretty_name": "openEuler 22.03 LTS", "distro": "openeuler", "version_id": "22.03", "arch": "x86_64"},
     }
     os_config._save(os_config._RECORDS_KEY, [record])
@@ -148,6 +180,85 @@ def test_detect_gpu_populates_record_and_matches_profile(tmp_path, monkeypatch):
     assert installed["job_id"] == "job-1"
     assert calls[0][1:] == (["cuda"], "gpu-h20")
     assert installed["gpu_info"]["cuda_version"] == "13.4"
+    assert installed["gpu_info"]["stress_host_id"]
+
+
+def test_gpu_driver_install_does_not_require_stress_profile_match(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-gpu-install.db")
+    storage.init_db()
+    record = {
+        "id": "record-1",
+        "name": "gpu-node",
+        "host": "192.0.2.51",
+        "port": 22,
+        "username": "root",
+        "password_enc": crypto.encrypt("secret"),
+        "connection_status": "connected",
+        "system": {"distro": "ubuntu", "version_id": "24.04", "arch": "x86_64"},
+        "gpu_info": {"models": ["NVIDIA H20"], "profile_id": "manual-profile"},
+    }
+    os_config._save(os_config._RECORDS_KEY, [record])
+    profile = {
+        "id": "manual-profile",
+        "name": "手动驱动组合",
+        "vendor": "nvidia",
+        "driver_version": "620.85.02",
+        "cuda_version": "13.4",
+        "systems": ["rhel9"],
+        "arch": "aarch64",
+    }
+    monkeypatch.setattr(os_config, "compatible_gpu_profiles", lambda *args, **kwargs: [])
+    monkeypatch.setattr(os_config, "_get_gpu_profile", lambda profile_id: profile)
+    monkeypatch.setattr(os_config, "_ensure_gpu_host", lambda record: {"id": "host-1"})
+    monkeypatch.setattr(gpu_profiles.manager, "start_auto", lambda host_id, components, profile_id="": "job-1")
+
+    installed = os_config.install_gpu("record-1", "manual-profile", ["driver"])
+    assert installed["job_id"] == "job-1"
+    assert installed["gpu_info"]["profile_id"] == "manual-profile"
+    selected = os_config.select_gpu_profile("record-1", "manual-profile")
+    assert selected["gpu_info"]["profile_id"] == "manual-profile"
+
+
+def test_ascend_install_accepts_profile_without_cuda_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-ascend.db")
+    storage.init_db()
+    os_config._save(os_config._RECORDS_KEY, [{
+        "id": "record-ascend", "name": "ascend-node", "host": "192.0.2.52",
+        "port": 22, "username": "root", "password_enc": crypto.encrypt("secret"),
+        "connection_status": "connected",
+    }])
+    profile = {
+        "id": "domestic-a2", "name": "Ascend A2", "driver_version": "25.0.RC1",
+        "cann_version": "8.2.RC1", "firmware_url": "https://example.test/npu-firmware_7.7.0.2.220.run",
+    }
+    monkeypatch.setattr(os_config, "_get_gpu_profile", lambda profile_id: profile)
+    monkeypatch.setattr(os_config, "_ensure_gpu_host", lambda record: {"id": "host-ascend"})
+    monkeypatch.setattr(gpu_profiles.manager, "start_ascend", lambda host_id, profile_id, components: "ascend-job")
+
+    installed = os_config.install_gpu("record-ascend", profile["id"], ["cann"])
+    assert installed["job_id"] == "ascend-job"
+    assert installed["gpu_info"]["vendor"] == "ascend"
+    assert installed["gpu_info"]["cann_version"] == "8.2.RC1"
+    assert installed["gpu_info"]["ascend_cann_version"] == "8.2.RC1"
+    assert installed["gpu_info"]["cuda_version"] == ""
+    assert installed["gpu_info"]["nvidia_cuda_version"] == ""
+    selected = os_config.select_gpu_profile("record-ascend", profile["id"])
+    assert selected["gpu_info"]["vendor"] == "ascend"
+    assert selected["gpu_info"]["ascend_firmware_version"] == "7.7.0.2.220"
+
+
+def test_gpu_install_ignores_stale_disconnected_status(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-disconnected.db")
+    storage.init_db()
+    os_config._save(os_config._RECORDS_KEY, [{
+        "id": "record-disconnected", "name": "node", "host": "192.0.2.53",
+        "port": 22, "username": "root", "password_enc": crypto.encrypt("secret"),
+        "connection_status": "disconnected",
+    }])
+    monkeypatch.setattr(os_config, "_ensure_gpu_host", lambda record: {"id": "host-disconnected"})
+    monkeypatch.setattr(gpu_profiles.manager, "start_auto", lambda *args, **kwargs: "job-disconnected")
+    installed = os_config.install_gpu("record-disconnected", "nvidia-570-cuda128", ["driver"])
+    assert installed["job_id"] == "job-disconnected"
 
 
 def test_scan_rejects_open_non_ssh_ports(tmp_path, monkeypatch):
@@ -431,6 +542,49 @@ def test_ipmi_client_check_install_uninstall_and_record_update(tmp_path, monkeyp
         assert "未开启" in str(exc)
     else:
         raise AssertionError("disabled IPMI should reject client operations")
+
+
+def test_ipmi_job_history_is_listed_and_persisted(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-ipmi-jobs.db")
+    storage.init_db()
+    monkeypatch.setattr(os_config, "_IPMI_JOBS", {})
+    monkeypatch.setattr(os_config, "_IPMI_JOBS_LOADED", False)
+    record = {
+        "id": "record-1",
+        "name": "node-1",
+        "host": "192.0.2.50",
+        "port": 22,
+        "username": "root",
+        "ipmi_enabled": True,
+        "created_at": time.time(),
+        "updated_at": time.time(),
+    }
+    os_config._save(os_config._RECORDS_KEY, [record])
+
+    def fake_manage(payload, action, log=None, progress=None):
+        if log:
+            log("SSH 连接成功")
+            log("ipmitool 安装完成")
+        if progress:
+            progress(100)
+        return {"ok": True, "installed": True, "binary": "/usr/bin/ipmitool", "version": "ipmitool 1.8.19", "checked_at": time.time(), "ibmc": None}
+
+    monkeypatch.setattr(os_config, "manage_ipmitool", fake_manage)
+    started = os_config.start_ipmi_job({"record_id": record["id"], "password": "pw"}, "install")
+    for _ in range(100):
+        job = os_config.get_ipmi_job(started["job_id"])
+        if job["status"] != "running":
+            break
+        time.sleep(0.01)
+
+    assert job["status"] == "done"
+    assert job["record_id"] == record["id"]
+    assert job["host"] == record["host"]
+    assert job["logs"] == ["SSH 连接成功", "ipmitool 安装完成"]
+    assert os_config.list_ipmi_jobs()[0]["id"] == started["job_id"]
+    persisted = json.loads(storage.get_setting(os_config._IPMI_JOBS_KEY, "[]"))
+    assert persisted[0]["id"] == started["job_id"]
+    assert persisted[0]["status"] == "done"
 
 
 def test_collect_users_lists_all_accounts_without_password_hashes(monkeypatch):

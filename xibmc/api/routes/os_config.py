@@ -16,6 +16,7 @@ router = APIRouter(prefix="/os-config", tags=["servers"])
 class ScanIn(BaseModel):
     targets: list[dict[str, Any]] = []
     port: int = 22
+    ports: list[int] = []
     timeout: float = 1.0
 
 
@@ -46,7 +47,7 @@ def list_records() -> dict[str, Any]:
 @router.post("/scan")
 def scan(payload: ScanIn) -> dict[str, Any]:
     try:
-        hosts = os_config.scan_hosts(payload.targets, payload.port, payload.timeout)
+        hosts = os_config.scan_hosts(payload.targets, payload.port, payload.timeout, payload.ports)
         return {"ok": True, "hosts": hosts, "count": len(hosts)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -127,6 +128,11 @@ def start_ipmi_job(action: str, payload: InstallIpmiIn) -> dict[str, Any]:
         return os_config.start_ipmi_job(payload.model_dump(), action)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/ipmi/jobs")
+def list_ipmi_jobs(limit: int = 100) -> dict[str, Any]:
+    return {"ok": True, "jobs": os_config.list_ipmi_jobs(limit)}
 
 
 @router.get("/ipmi/jobs/{job_id}")

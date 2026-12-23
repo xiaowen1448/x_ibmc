@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from . import operation_logs, storage, stress_hosts
 
@@ -286,6 +286,10 @@ CANN_URL={cann_url}
 FIRMWARE_LOCAL={firmware_local_path}
 DRIVER_LOCAL={driver_local_path}
 CANN_LOCAL={cann_local_path}
+CANN_OPS_URL={cann_ops_url}
+CANN_OPS_LOCAL={cann_ops_local_path}
+ASCEND_USER={ascend_user}
+ASCEND_GROUP={ascend_group}
 COMPONENTS={components}
 
 install_packages() {
@@ -303,7 +307,7 @@ install_packages() {
   fi
 }
 
-install_packages curl wget tar gzip bash
+install_packages curl wget tar gzip bash python3
 mkdir -p /tmp/xibmc-ascend
 fetch_run() {
   local url="$1" local_path="$2" target="$3"
@@ -316,18 +320,57 @@ fetch_run() {
   chmod +x "$target"
 }
 
+ensure_ascend_user() {
+  if ! getent group "$ASCEND_GROUP" >/dev/null 2>&1; then
+    groupadd "$ASCEND_GROUP"
+  fi
+  if ! id "$ASCEND_USER" >/dev/null 2>&1; then
+    useradd -g "$ASCEND_GROUP" -d "/home/$ASCEND_USER" -m "$ASCEND_USER" -s /bin/bash
+  fi
+  log "Ascend user ready: $ASCEND_USER:$ASCEND_GROUP"
+}
+
+verify_driver() {
+  command -v npu-smi >/dev/null 2>&1 || { log "npu-smi is missing"; exit 3; }
+  npu-smi info
+}
+
+install_cann_ops() {
+  local index url local_path filename target
+  local -a ops_urls ops_locals
+  mapfile -t ops_urls <<< "$CANN_OPS_URL"
+  mapfile -t ops_locals <<< "$CANN_OPS_LOCAL"
+  for index in "${!ops_urls[@]}"; do
+    url="${ops_urls[$index]}"
+    local_path="${ops_locals[$index]:-}"
+    [ -n "$url" ] || continue
+    [ "$url" = "$CANN_URL" ] && continue
+    filename="${url##*/}"
+    target="/tmp/xibmc-ascend/$filename"
+    log "installing Ascend CANN operator package: $filename"
+    fetch_run "$url" "$local_path" "$target"
+    "$target" --install
+  done
+}
+
 case ",$COMPONENTS," in
-  *,firmware,*)
-    log "installing Ascend firmware"
-    fetch_run "$FIRMWARE_URL" "$FIRMWARE_LOCAL" /tmp/xibmc-ascend/firmware.run
-    /tmp/xibmc-ascend/firmware.run --full
-    ;;
+  *,driver,*|*,firmware,*) ensure_ascend_user ;;
 esac
+
 case ",$COMPONENTS," in
   *,driver,*)
     log "installing Ascend driver"
     fetch_run "$DRIVER_URL" "$DRIVER_LOCAL" /tmp/xibmc-ascend/driver.run
     /tmp/xibmc-ascend/driver.run --full
+    verify_driver
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,firmware,*)
+    log "installing Ascend firmware"
+    fetch_run "$FIRMWARE_URL" "$FIRMWARE_LOCAL" /tmp/xibmc-ascend/firmware.run
+    /tmp/xibmc-ascend/firmware.run --full
+    verify_driver
     ;;
 esac
 case ",$COMPONENTS," in
@@ -335,23 +378,232 @@ case ",$COMPONENTS," in
     log "installing Ascend CANN Toolkit and operators"
     fetch_run "$CANN_URL" "$CANN_LOCAL" /tmp/xibmc-ascend/cann.run
     /tmp/xibmc-ascend/cann.run --install
+    install_cann_ops
     ;;
 esac
 
 cat >/etc/profile.d/xibmc-ascend.sh <<'EOF'
+if [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
+  . /usr/local/Ascend/ascend-toolkit/set_env.sh
+elif [ -f /usr/local/Ascend/cann/set_env.sh ]; then
+  . /usr/local/Ascend/cann/set_env.sh
+fi
+export PATH=/usr/local/Ascend/ascend-toolkit/latest/bin:/usr/local/Ascend/cann/latest/bin${PATH:+:$PATH}
+export LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64:/usr/local/Ascend/cann/latest/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+EOF
+chmod 0644 /etc/profile.d/xibmc-ascend.sh
+ldconfig || true
+
+case ",$COMPONENTS," in
+  *,driver,*|*,firmware,*) verify_driver ;;
+esac
+case ",$COMPONENTS," in
+  *,cann,*)
+    [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ] && . /usr/local/Ascend/ascend-toolkit/set_env.sh 2>/dev/null || true
+    [ -f /usr/local/Ascend/cann/set_env.sh ] && . /usr/local/Ascend/cann/set_env.sh 2>/dev/null || true
+    CECC="$(command -v ccec 2>/dev/null || true)"
+    [ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ] && CECC=/usr/local/Ascend/ascend-toolkit/latest/bin/ccec
+    [ -n "$CECC" ] || { log "CANN compiler is missing"; exit 4; }
+    "$CECC" --version
+    python3 -c "import acl; print('ACL_SOC_NAME=' + acl.get_soc_name())"
+    ;;
+esac
+rm -rf /tmp/xibmc-ascend
+log "Ascend components installed: $COMPONENTS"
+"""
+
+ASCEND_COMMON_SCRIPT = r"""set -euo pipefail
+log() { printf '[xibmc-ascend] %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+
+FIRMWARE_URL={firmware_url}
+DRIVER_URL={driver_url}
+CANN_URL={cann_url}
+FIRMWARE_LOCAL={firmware_local_path}
+DRIVER_LOCAL={driver_local_path}
+CANN_LOCAL={cann_local_path}
+CANN_OPS_URL={cann_ops_url}
+CANN_OPS_LOCAL={cann_ops_local_path}
+ASCEND_USER={ascend_user}
+ASCEND_GROUP={ascend_group}
+COMPONENTS={components}
+
+install_packages() {
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y "$@"
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y "$@"
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y "$@"
+  else
+    log "no supported package manager"
+    exit 2
+  fi
+}
+
+fetch_run() {
+  local url="$1" local_path="$2" target="$3"
+  if [ -n "$local_path" ] && [ -f "$local_path" ]; then
+    cp "$local_path" "$target"
+  else
+    [ -n "$url" ] || { log "missing runfile url"; return 1; }
+    curl -fL --retry 3 "$url" -o "$target"
+  fi
+  chmod +x "$target"
+}
+
+ensure_ascend_user() {
+  if ! getent group "$ASCEND_GROUP" >/dev/null 2>&1; then
+    groupadd "$ASCEND_GROUP"
+  fi
+  if ! id "$ASCEND_USER" >/dev/null 2>&1; then
+    useradd -g "$ASCEND_GROUP" -d "/home/$ASCEND_USER" -m "$ASCEND_USER" -s /bin/bash
+  fi
+  log "Ascend user ready: $ASCEND_USER:$ASCEND_GROUP"
+}
+
+verify_driver() {
+  command -v npu-smi >/dev/null 2>&1 || { log "npu-smi is missing"; exit 3; }
+  npu-smi info
+}
+
+install_cann_ops() {
+  local index url local_path filename target
+  local -a ops_urls ops_locals
+  mapfile -t ops_urls <<< "$CANN_OPS_URL"
+  mapfile -t ops_locals <<< "$CANN_OPS_LOCAL"
+  for index in "${!ops_urls[@]}"; do
+    url="${ops_urls[$index]}"
+    local_path="${ops_locals[$index]:-}"
+    [ -n "$url" ] || continue
+    [ "$url" = "$CANN_URL" ] && continue
+    filename="${url##*/}"
+    target="/tmp/xibmc-ascend/$filename"
+    log "installing Ascend CANN operator package: $filename"
+    fetch_run "$url" "$local_path" "$target"
+    "$target" --install
+  done
+}
+"""
+
+ASCEND_FETCH_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+mkdir -p /tmp/xibmc-ascend
+case ",$COMPONENTS," in
+  *,driver,*)
+    log "fetching Ascend driver"
+    fetch_run "$DRIVER_URL" "$DRIVER_LOCAL" /tmp/xibmc-ascend/driver.run
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,firmware,*)
+    log "fetching Ascend firmware"
+    fetch_run "$FIRMWARE_URL" "$FIRMWARE_LOCAL" /tmp/xibmc-ascend/firmware.run
+    ;;
+esac
+log "Ascend driver and firmware packages ready"
+"""
+
+ASCEND_CONFIGURE_USER_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+ensure_ascend_user
+"""
+
+ASCEND_INSTALL_DRIVER_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+ensure_ascend_user
+mkdir -p /tmp/xibmc-ascend
+[ -f /tmp/xibmc-ascend/driver.run ] || fetch_run "$DRIVER_URL" "$DRIVER_LOCAL" /tmp/xibmc-ascend/driver.run
+[ -f /tmp/xibmc-ascend/firmware.run ] || fetch_run "$FIRMWARE_URL" "$FIRMWARE_LOCAL" /tmp/xibmc-ascend/firmware.run
+log "installing Ascend driver"
+/tmp/xibmc-ascend/driver.run --full
+verify_driver
+log "installing Ascend firmware"
+/tmp/xibmc-ascend/firmware.run --full
+verify_driver
+"""
+
+ASCEND_INSTALL_DEPENDENCIES_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+log "installing Ascend CANN dependencies"
+install_packages curl wget tar gzip bash python3 python3-pip
+"""
+
+ASCEND_INSTALL_CANN_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+mkdir -p /tmp/xibmc-ascend
+log "installing Ascend CANN Toolkit and operators"
+fetch_run "$CANN_URL" "$CANN_LOCAL" /tmp/xibmc-ascend/cann.run
+/tmp/xibmc-ascend/cann.run --install
+install_cann_ops
+"""
+
+ASCEND_VERIFY_CANN_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+[ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ] && . /usr/local/Ascend/ascend-toolkit/set_env.sh 2>/dev/null || true
+[ -f /usr/local/Ascend/cann/set_env.sh ] && . /usr/local/Ascend/cann/set_env.sh 2>/dev/null || true
+CECC="$(command -v ccec 2>/dev/null || true)"
+[ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ] && CECC=/usr/local/Ascend/ascend-toolkit/latest/bin/ccec
+[ -n "$CECC" ] || { log "CANN compiler is missing"; exit 4; }
+"$CECC" --version
+python3 -c "import acl; print('ACL_SOC_NAME=' + acl.get_soc_name())"
+log "Ascend CANN verified"
+"""
+
+INSTALL_ASCEND_ORCHESTRATOR_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+log "phase: fetch driver and firmware"
+mkdir -p /tmp/xibmc-ascend
+case ",$COMPONENTS," in
+  *,driver,*) fetch_run "$DRIVER_URL" "$DRIVER_LOCAL" /tmp/xibmc-ascend/driver.run ;;
+esac
+case ",$COMPONENTS," in
+  *,firmware,*) fetch_run "$FIRMWARE_URL" "$FIRMWARE_LOCAL" /tmp/xibmc-ascend/firmware.run ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*|*,firmware,*) ensure_ascend_user ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*)
+    log "phase: install driver"
+    /tmp/xibmc-ascend/driver.run --full
+    verify_driver
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,firmware,*)
+    log "phase: install firmware"
+    /tmp/xibmc-ascend/firmware.run --full
+    verify_driver
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*|*,firmware,*) verify_driver ;;
+esac
+case ",$COMPONENTS," in
+  *,cann,*)
+    log "phase: install CANN dependencies"
+    install_packages curl wget tar gzip bash python3 python3-pip
+    log "phase: install CANN Toolkit and operators"
+    fetch_run "$CANN_URL" "$CANN_LOCAL" /tmp/xibmc-ascend/cann.run
+    /tmp/xibmc-ascend/cann.run --install
+    install_cann_ops
+    [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ] && . /usr/local/Ascend/ascend-toolkit/set_env.sh 2>/dev/null || true
+    [ -f /usr/local/Ascend/cann/set_env.sh ] && . /usr/local/Ascend/cann/set_env.sh 2>/dev/null || true
+    CECC="$(command -v ccec 2>/dev/null || true)"
+    [ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ] && CECC=/usr/local/Ascend/ascend-toolkit/latest/bin/ccec
+    [ -n "$CECC" ] || { log "CANN compiler is missing"; exit 4; }
+    "$CECC" --version
+    python3 -c "import acl; print('ACL_SOC_NAME=' + acl.get_soc_name())"
+    ;;
+esac
+cat >/etc/profile.d/xibmc-ascend.sh <<'EOF'
+if [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
+  . /usr/local/Ascend/ascend-toolkit/set_env.sh
+elif [ -f /usr/local/Ascend/cann/set_env.sh ]; then
+  . /usr/local/Ascend/cann/set_env.sh
+fi
 export PATH=/usr/local/Ascend/ascend-toolkit/latest/bin:/usr/local/Ascend/cann/latest/bin${PATH:+:$PATH}
 export LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64:/usr/local/Ascend/cann/latest/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 EOF
 chmod 0644 /etc/profile.d/xibmc-ascend.sh
 ldconfig || true
 rm -rf /tmp/xibmc-ascend
-
-case ",$COMPONENTS," in
-  *,driver,*) command -v npu-smi >/dev/null 2>&1 || { log "npu-smi is missing"; exit 3; } ;;
-esac
-case ",$COMPONENTS," in
-  *,cann,*) { command -v ccec >/dev/null 2>&1 || [ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ]; } || { log "CANN compiler is missing"; exit 4; } ;;
-esac
 log "Ascend components installed: $COMPONENTS"
 """
 
@@ -385,6 +637,105 @@ esac
 rm -f /etc/profile.d/xibmc-ascend.sh
 ldconfig || true
 log "Ascend components removed: $COMPONENTS"
+"""
+
+ASCEND_UNINSTALL_CANN_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+for uninstaller in /usr/local/Ascend/ascend-toolkit/latest/bin/ascend-toolkit-uninstall /usr/local/Ascend/cann/latest/bin/ascend-toolkit-uninstall; do
+  [ -x "$uninstaller" ] && "$uninstaller" --silent || true
+done
+rm -rf /usr/local/Ascend/ascend-toolkit /usr/local/Ascend/cann
+log "Ascend CANN removed"
+"""
+
+ASCEND_UNINSTALL_DRIVER_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+[ -x /usr/local/Ascend/driver/uninstall.sh ] && /usr/local/Ascend/driver/uninstall.sh --silent || true
+rm -rf /usr/local/Ascend/driver
+log "Ascend driver removed"
+for uninstaller in /usr/local/Ascend/firmware/uninstall.sh /usr/local/Ascend/npu-firmware/uninstall.sh; do
+  [ -x "$uninstaller" ] && "$uninstaller" --silent || true
+done
+rm -rf /usr/local/Ascend/firmware /usr/local/Ascend/npu-firmware
+log "Ascend firmware removed"
+"""
+
+ASCEND_VERIFY_UNINSTALL_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+case ",$COMPONENTS," in
+  *,cann,*)
+    if command -v ccec >/dev/null 2>&1 || [ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ]; then
+      log "CANN compiler is still present"
+      exit 1
+    fi
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*|*,firmware,*)
+    if command -v npu-smi >/dev/null 2>&1; then
+      log "npu-smi is still present"
+      exit 1
+    fi
+    ;;
+esac
+rm -f /etc/profile.d/xibmc-ascend.sh
+ldconfig || true
+log "Ascend selected components removed"
+"""
+
+INSTALL_ASCEND_SCRIPT = INSTALL_ASCEND_ORCHESTRATOR_SCRIPT
+
+UNINSTALL_ASCEND_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+case ",$COMPONENTS," in
+  *,cann,*)
+    for uninstaller in /usr/local/Ascend/ascend-toolkit/latest/bin/ascend-toolkit-uninstall /usr/local/Ascend/cann/latest/bin/ascend-toolkit-uninstall; do
+      [ -x "$uninstaller" ] && "$uninstaller" --silent || true
+    done
+    rm -rf /usr/local/Ascend/ascend-toolkit /usr/local/Ascend/cann
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*)
+    [ -x /usr/local/Ascend/driver/uninstall.sh ] && /usr/local/Ascend/driver/uninstall.sh --silent || true
+    rm -rf /usr/local/Ascend/driver
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,firmware,*)
+    for uninstaller in /usr/local/Ascend/firmware/uninstall.sh /usr/local/Ascend/npu-firmware/uninstall.sh; do
+      [ -x "$uninstaller" ] && "$uninstaller" --silent || true
+    done
+    rm -rf /usr/local/Ascend/firmware /usr/local/Ascend/npu-firmware
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,cann,*)
+    if command -v ccec >/dev/null 2>&1 || [ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ]; then
+      log "CANN compiler is still present"
+      exit 1
+    fi
+    ;;
+esac
+case ",$COMPONENTS," in
+  *,driver,*|*,firmware,*)
+    if command -v npu-smi >/dev/null 2>&1; then
+      log "npu-smi is still present"
+      exit 1
+    fi
+    ;;
+esac
+rm -f /etc/profile.d/xibmc-ascend.sh
+ldconfig || true
+log "Ascend components removed: $COMPONENTS"
+"""
+
+CHECK_ASCEND_SCRIPT = ASCEND_COMMON_SCRIPT + r"""
+verify_driver
+[ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ] && . /usr/local/Ascend/ascend-toolkit/set_env.sh 2>/dev/null || true
+[ -f /usr/local/Ascend/cann/set_env.sh ] && . /usr/local/Ascend/cann/set_env.sh 2>/dev/null || true
+CECC="$(command -v ccec 2>/dev/null || true)"
+[ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ] && CECC=/usr/local/Ascend/ascend-toolkit/latest/bin/ccec
+[ -n "$CECC" ] || { log "CANN compiler is missing"; exit 4; }
+"$CECC" --version
+python3 -c "import acl; print('ACL_SOC_NAME=' + acl.get_soc_name())"
+log "Ascend driver, firmware and CANN verified"
 """
 
 CHECK_ASCEND_SCRIPT = r"""set -euo pipefail
@@ -439,6 +790,8 @@ CHECK_ASCEND_DRIVER_SCRIPT = r"""set -euo pipefail
 log() { printf '[xibmc-ascend-driver-check] %s\n' "$*"; }
 command -v npu-smi >/dev/null 2>&1 || { log "npu-smi missing"; exit 1; }
 npu-smi info
+version="$(npu-smi info 2>/dev/null | sed -n '1s/.*Version:[[:space:]]*\([^[:space:]]*\).*/\1/p')"
+[ -n "$version" ] && log "ASCEND_DRIVER_VERSION=$version" || true
 """
 
 CHECK_ASCEND_CANN_SCRIPT = r"""set -euo pipefail
@@ -448,6 +801,7 @@ CECC="$(command -v ccec 2>/dev/null || true)"
 [ -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec ] && CECC=/usr/local/Ascend/ascend-toolkit/latest/bin/ccec
 [ -n "$CECC" ] || { log "ccec missing"; exit 1; }
 "$CECC" --version
+python3 -c "import acl; print('ACL_SOC_NAME=' + acl.get_soc_name())"
 """
 
 LEGACY_SCRIPTS = {
@@ -457,127 +811,205 @@ LEGACY_SCRIPTS = {
 
 ACTIONS = {
     "install": {
-        "label": "安装", "target": "源码工具 / 运行环境",
+        "label": "安装测试工具", "target": "压力测试 / 测试主机 / 工具配置 / 安装工具",
         "mode": "替换内置安装流程",
         "description": "启用后替代内置源码编译安装；脚本需自行完成编译、安装和权限设置。",
         "placeholders": "{host} {port} {username} {tool} {tool_id} {source_id} {source_dir} {source_url}",
         "default_script": INSTALL_SCRIPT,
     },
     "uninstall": {
-        "label": "卸载", "target": "已安装工具文件",
+        "label": "卸载测试工具", "target": "压力测试 / 测试主机 / 工具配置 / 卸载工具",
         "mode": "替换内置卸载流程",
         "description": "启用后替代默认文件删除流程；脚本需返回非零以表示卸载失败。",
         "placeholders": "{host} {port} {username} {tool} {tool_id} {source_id} {paths}",
         "default_script": UNINSTALL_SCRIPT,
     },
     "check": {
-        "label": "检测", "target": "工具 / GPU / 依赖可用性",
+        "label": "检测测试工具", "target": "压力测试 / 测试主机 / 工具配置 / 检测工具",
         "mode": "替换内置检测流程",
         "description": "退出码 0 表示可用，非零表示不可用；标准输出作为检测详情。",
         "placeholders": "{host} {port} {username} {tool} {tool_id}",
         "default_script": "set -euo pipefail\ncommand -v {tool}\n",
     },
     "stop_install": {
-        "label": "停止", "target": "正在执行的安装任务",
+        "label": "停止工具安装", "target": "压力测试 / 测试主机 / 工具配置 / 停止安装",
         "mode": "内置停止前的清理脚本",
         "description": "先执行清理脚本，再终止安装进程；脚本失败会阻止停止操作。",
         "placeholders": "{host} {port} {username} {tool} {tool_id} {job_id}",
         "default_script": "set -euo pipefail\n# 示例：清理自定义安装进程和临时目录\npkill -f '[x]ibmc-custom-install' || true\nrm -rf /tmp/xibmc-custom-install\n",
     },
     "start": {
-        "label": "启动任务", "target": "压力测试启动前检查",
+        "label": "任务启动前检查", "target": "压力测试 / 测试主机 / 压力测试任务 / 启动前检查",
         "mode": "内置启动前钩子",
         "description": "在内置可用性检测和任务启动前执行；失败时不会启动压力测试。",
         "placeholders": "{host} {port} {username} {tool} {tool_id} {run_id}",
         "default_script": "set -euo pipefail\n# 示例：启动前检查磁盘空间\ntest \"$(df -P / | awk 'NR==2 {print $4}')\" -gt 1024\n",
     },
     "stop": {
-        "label": "停止任务", "target": "压力测试进程清理",
+        "label": "任务停止清理", "target": "压力测试 / 测试主机 / 压力测试任务 / 停止清理",
         "mode": "内置停止前清理钩子",
         "description": "在停止内置压力测试进程前执行，用于清理脚本启动的附属进程。",
         "placeholders": "{host} {port} {username} {tool} {tool_id} {run_id}",
         "default_script": "set -euo pipefail\n# 示例：清理脚本关联的临时进程\npkill -f '[x]ibmc-stress-helper' || true\n",
     },
     "install_gpu_burn": {
-        "label": "安装 gpu-burn", "target": "远端 Linux GPU 测试主机",
+        "label": "安装 gpu-burn", "target": "压力测试 / 测试主机 / GPU 驱动 / gpu-burn",
         "mode": "自动安装 gpu-burn 源码工具",
         "description": "安装编译依赖、克隆 gpu-burn、编译并安装到 /usr/local/bin。",
         "placeholders": "{host} {port} {username} {gpu_burn_url}",
         "default_script": INSTALL_GPU_BURN_SCRIPT,
     },
     "uninstall_gpu_burn": {
-        "label": "卸载 gpu-burn", "target": "远端 Linux GPU 测试主机",
+        "label": "卸载 gpu-burn", "target": "压力测试 / 测试主机 / GPU 驱动 / gpu-burn",
         "mode": "卸载 gpu-burn 工具与源码目录",
         "description": "删除 gpu_burn 可执行文件和临时源码目录。",
         "placeholders": "{host} {port} {username}",
         "default_script": UNINSTALL_GPU_BURN_SCRIPT,
     },
     "install_nvidia": {
-        "label": "安装 NVIDIA 驱动 / CUDA", "target": "远端 Linux GPU 测试主机",
+        "label": "安装 NVIDIA 驱动 / CUDA", "target": "操作系统配置 / 主机列表 / GPU 驱动 / NVIDIA 驱动",
         "mode": "自动安装 NVIDIA 驱动与 CUDA Toolkit",
         "description": "根据主机关联的 GPU 版本配置下载并静默安装驱动和 CUDA。",
         "placeholders": "{host} {port} {username} {gpu_profile_id} {driver_version} {cuda_version} {driver_url} {cuda_url} {driver_local_path} {cuda_local_path}",
         "default_script": INSTALL_NVIDIA_SCRIPT,
     },
     "uninstall_nvidia": {
-        "label": "卸载 NVIDIA 驱动 / CUDA", "target": "远端 Linux GPU 测试主机",
+        "label": "卸载 NVIDIA 驱动 / CUDA", "target": "操作系统配置 / 主机列表 / GPU 驱动 / NVIDIA 驱动",
         "mode": "卸载 NVIDIA 驱动与 CUDA Toolkit",
         "description": "调用 NVIDIA/CUDA 官方卸载器并清理包管理器和 profile 配置。",
         "placeholders": "{host} {port} {username}",
         "default_script": UNINSTALL_NVIDIA_SCRIPT,
     },
     "install_ascend": {
-        "label": "一键安装昇腾驱动 / 固件 / CANN", "target": "远端 Linux 昇腾测试主机",
-        "mode": "自动安装昇腾固件、驱动和 CANN",
-        "description": "按固件、驱动、CANN 顺序安装，可上传本地 Runfile 或从官方地址下载。",
-        "placeholders": "{host} {port} {username} {ascend_profile_id} {driver_version} {cann_version} {firmware_url} {driver_url} {cann_url} {firmware_local_path} {driver_local_path} {cann_local_path} {components}",
+        "label": "一键安装昇腾驱动 / CANN", "target": "远端 Linux 昇腾测试主机",
+        "hidden": True,
+        "mode": "自动创建昇腾用户并安装驱动、固件和 CANN",
+        "description": "驱动安装已包含固件，随后安装 CANN；可上传本地 Runfile 或从官方地址下载。",
+        "placeholders": "{host} {port} {username} {ascend_profile_id} {driver_version} {cann_version} {firmware_url} {driver_url} {cann_url} {cann_ops_url} {firmware_local_path} {driver_local_path} {cann_local_path} {cann_ops_local_path} {ascend_user} {ascend_group} {components}",
         "default_script": INSTALL_ASCEND_SCRIPT,
     },
+    "ascend_fetch_packages": {
+        "label": "获取昇腾固件与驱动", "target": "远端 Linux 昇腾测试主机",
+        "hidden": True,
+        "mode": "下载或复制昇腾驱动 / 固件 Runfile",
+        "description": "按配置获取驱动和固件 Runfile，并暂存到 /tmp/xibmc-ascend。",
+        "placeholders": "{host} {port} {username} {ascend_profile_id} {firmware_url} {driver_url} {firmware_local_path} {driver_local_path} {components}",
+        "default_script": ASCEND_FETCH_SCRIPT,
+    },
+    "ascend_configure_user": {
+        "label": "配置昇腾用户属组", "target": "远端 Linux 昇腾测试主机",
+        "hidden": True,
+        "mode": "创建昇腾运行用户和用户属组",
+        "description": "按官方要求创建或复用昇腾用户属组，默认 HwHiAiUser。",
+        "placeholders": "{host} {port} {username} {ascend_user} {ascend_group}",
+        "default_script": ASCEND_CONFIGURE_USER_SCRIPT,
+    },
+    "ascend_install_driver": {
+        "label": "安装昇腾驱动（含固件）", "target": "压力测试 / 测试主机 / GPU 驱动 / 昇腾驱动",
+        "mode": "安装昇腾驱动和固件并验证",
+        "description": "自动配置用户属组，安装驱动和固件 Runfile，并调用 npu-smi 验证。",
+        "placeholders": "{host} {port} {username} {ascend_profile_id} {firmware_url} {driver_url} {firmware_local_path} {driver_local_path} {ascend_user} {ascend_group} {components}",
+        "default_script": ASCEND_INSTALL_DRIVER_SCRIPT,
+    },
+    "ascend_install_dependencies": {
+        "label": "安装昇腾 CANN 依赖", "target": "远端 Linux 昇腾测试主机",
+        "hidden": True,
+        "mode": "安装 CANN 系统依赖",
+        "description": "安装 curl、wget、Python 3 等 CANN 离线安装依赖。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": ASCEND_INSTALL_DEPENDENCIES_SCRIPT,
+    },
+    "ascend_install_cann": {
+        "label": "安装昇腾 CANN", "target": "压力测试 / 测试主机 / GPU 驱动 / 昇腾 CANN",
+        "mode": "安装 CANN Toolkit 与算子包",
+        "description": "获取并安装 CANN Toolkit 和对应算子包 Runfile。",
+        "placeholders": "{host} {port} {username} {ascend_profile_id} {cann_url} {cann_ops_url} {cann_local_path} {cann_ops_local_path} {components}",
+        "default_script": ASCEND_INSTALL_CANN_SCRIPT,
+    },
+    "ascend_verify_cann": {
+        "label": "验证昇腾 CANN", "target": "远端 Linux 昇腾测试主机",
+        "hidden": True,
+        "mode": "验证 CANN Toolkit 与算子包",
+        "description": "加载昇腾环境，调用 ccec 和 Python acl 模块验证 CANN。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": ASCEND_VERIFY_CANN_SCRIPT,
+    },
     "uninstall_ascend": {
-        "label": "一键卸载昇腾驱动 / 固件 / CANN", "target": "远端 Linux 昇腾测试主机",
+        "label": "一键卸载昇腾驱动 / CANN", "target": "远端 Linux 昇腾测试主机",
+        "hidden": True,
         "mode": "卸载昇腾组件",
         "description": "调用昇腾官方卸载器并清理安装目录和环境变量。",
         "placeholders": "{host} {port} {username} {components}",
         "default_script": UNINSTALL_ASCEND_SCRIPT,
     },
+    "ascend_uninstall_cann": {
+        "label": "卸载昇腾 CANN", "target": "压力测试 / 测试主机 / GPU 驱动 / 昇腾 CANN",
+        "mode": "卸载 CANN Toolkit 与算子包",
+        "description": "调用昇腾官方卸载器并清理 CANN 安装目录。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": ASCEND_UNINSTALL_CANN_SCRIPT,
+    },
+    "ascend_uninstall_driver": {
+        "label": "卸载昇腾驱动（含固件）", "target": "压力测试 / 测试主机 / GPU 驱动 / 昇腾驱动",
+        "mode": "卸载昇腾驱动和固件",
+        "description": "调用昇腾驱动和固件官方卸载器并清理对应目录。",
+        "placeholders": "{host} {port} {username}",
+        "default_script": ASCEND_UNINSTALL_DRIVER_SCRIPT,
+    },
+    "ascend_verify_uninstall": {
+        "label": "验证昇腾卸载结果", "target": "远端 Linux 昇腾测试主机",
+        "hidden": True,
+        "mode": "验证所选昇腾组件已卸载",
+        "description": "检查 npu-smi、ccec 和昇腾环境配置是否已清理。",
+        "placeholders": "{host} {port} {username} {components}",
+        "default_script": ASCEND_VERIFY_UNINSTALL_SCRIPT,
+    },
     "check_ascend": {
-        "label": "检测昇腾驱动 / 固件 / CANN", "target": "远端 Linux 昇腾测试主机",
+        "label": "检测昇腾环境", "target": "压力测试 / 测试主机 / GPU 驱动 / 昇腾环境检测",
         "mode": "检测昇腾环境",
         "description": "检测 npu-smi 和 CANN 编译器是否可用。",
         "placeholders": "{host} {port} {username}",
         "default_script": CHECK_ASCEND_SCRIPT,
     },
     "check_nvidia_driver": {
-        "label": "检测 NVIDIA 驱动", "target": "远端 Linux NVIDIA GPU 主机",
+        "label": "检测 NVIDIA 驱动", "target": "操作系统配置 / 主机列表 / GPU 驱动 / NVIDIA 驱动",
         "mode": "检测 NVIDIA 驱动、NVLink 与版本",
         "description": "调用 nvidia-smi 检测驱动、GPU 型号、驱动版本、NVLink 拓扑/状态/计数器及 NVIDIA 内核模组。",
         "placeholders": "{host} {port} {username}",
         "default_script": CHECK_NVIDIA_DRIVER_SCRIPT,
     },
     "check_nvidia_cuda": {
-        "label": "检测 CUDA Toolkit", "target": "远端 Linux NVIDIA GPU 主机",
+        "label": "检测 CUDA Toolkit", "target": "操作系统配置 / 主机列表 / GPU 驱动 / CUDA",
         "mode": "检测 CUDA Toolkit 与版本",
         "description": "调用 nvcc 检测 CUDA Toolkit 可用性和版本。",
         "placeholders": "{host} {port} {username}",
         "default_script": CHECK_CUDA_SCRIPT,
     },
     "check_ascend_driver": {
-        "label": "检测昇腾驱动 / 固件", "target": "远端 Linux 昇腾 GPU 主机",
+        "label": "检测昇腾驱动", "target": "远端 Linux 昇腾 GPU 主机",
+        "hidden": True,
         "mode": "检测昇腾驱动与固件",
-        "description": "调用 npu-smi info 检测昇腾驱动、固件和设备信息。",
+        "description": "调用 npu-smi info 同时检测昇腾驱动、固件和设备信息。",
         "placeholders": "{host} {port} {username}",
         "default_script": CHECK_ASCEND_DRIVER_SCRIPT,
     },
     "check_ascend_cann": {
         "label": "检测昇腾 CANN", "target": "远端 Linux 昇腾 GPU 主机",
+        "hidden": True,
         "mode": "检测昇腾 CANN 编译器",
-        "description": "加载昇腾环境并调用 ccec 检测 CANN Toolkit 可用性。",
+        "description": "加载昇腾环境，调用 ccec 和 Python acl 模块检测 CANN Toolkit 与算子包可用性。",
         "placeholders": "{host} {port} {username}",
         "default_script": CHECK_ASCEND_CANN_SCRIPT,
     },
 }
 
-_DEFAULT_ENABLED_ACTIONS = {"install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia", "install_ascend", "uninstall_ascend", "check_ascend", "check_nvidia_driver", "check_nvidia_cuda", "check_ascend_driver", "check_ascend_cann"}
+_DEFAULT_ENABLED_ACTIONS = {
+    "install_gpu_burn", "uninstall_gpu_burn", "install_nvidia", "uninstall_nvidia",
+    "install_ascend", "uninstall_ascend", "check_ascend", "check_nvidia_driver", "check_nvidia_cuda",
+    "check_ascend_driver", "check_ascend_cann", "ascend_fetch_packages", "ascend_configure_user",
+    "ascend_install_driver", "ascend_install_dependencies", "ascend_install_cann", "ascend_verify_cann",
+    "ascend_uninstall_cann", "ascend_uninstall_driver", "ascend_verify_uninstall",
+}
 
 
 def _load() -> dict[str, Any]:
@@ -588,10 +1020,12 @@ def _load() -> dict[str, Any]:
     return items if isinstance(items, dict) else {}
 
 
-def list_configs() -> list[dict[str, Any]]:
+def list_configs(include_hidden: bool = False) -> list[dict[str, Any]]:
     items = _load()
     configs = []
     for action, definition in ACTIONS.items():
+        if definition.get("hidden") and not include_hidden:
+            continue
         saved = items.get(action, {})
         script = saved.get("script", definition["default_script"])
         legacy = LEGACY_SCRIPTS.get(action)
@@ -613,13 +1047,17 @@ def definition_timeout(action: str) -> int:
         "install_gpu_burn": 1800, "uninstall_gpu_burn": 300,
         "install_nvidia": 7200, "uninstall_nvidia": 1800,
         "install_ascend": 7200, "uninstall_ascend": 1800, "check_ascend": 120,
+        "ascend_fetch_packages": 3600, "ascend_configure_user": 120,
+        "ascend_install_driver": 5400,
+        "ascend_install_dependencies": 1800, "ascend_install_cann": 7200, "ascend_verify_cann": 120,
+        "ascend_uninstall_cann": 1800, "ascend_uninstall_driver": 3600, "ascend_verify_uninstall": 120,
         "check_nvidia_driver": 120, "check_nvidia_cuda": 120,
         "check_ascend_driver": 120, "check_ascend_cann": 120,
     }[action]
 
 
 def get_config(action: str) -> dict[str, Any]:
-    config = next((item for item in list_configs() if item["action"] == action), None)
+    config = next((item for item in list_configs(include_hidden=True) if item["action"] == action), None)
     if not config:
         raise ValueError("按钮功能不存在")
     return config
@@ -674,15 +1112,20 @@ def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> di
         "gpu_profile_id": host.get("gpu_profile_id") or "",
         "driver_version": "",
         "cuda_version": "",
+        "cann_version": "",
         "driver_url": "",
         "cuda_url": "",
+        "cann_url": "",
         "driver_local_path": "",
         "cuda_local_path": "",
         "ascend_profile_id": "",
         "firmware_url": "",
         "firmware_local_path": "",
-        "driver_local_path": "",
         "cann_local_path": "",
+        "cann_ops_url": "",
+        "cann_ops_local_path": "",
+        "ascend_user": "HwHiAiUser",
+        "ascend_group": "HwHiAiUser",
         "components": "driver,firmware,cann",
     }
     if not values["gpu_profile_id"] and host.get("tool"):
@@ -712,8 +1155,11 @@ def context_for(host: dict[str, Any], extra: dict[str, Any] | None = None) -> di
             "firmware_url": ascend_profile.get("firmware_url") or "",
             "driver_url": ascend_profile.get("driver_url") or "",
             "cann_url": ascend_profile.get("cann_url") or "",
+            "cann_ops_url": ascend_profile.get("cann_ops_url") or "",
             "driver_version": ascend_profile.get("driver_version") or "",
             "cann_version": ascend_profile.get("cann_version") or "",
+            "ascend_user": ascend_profile.get("ascend_user") or "HwHiAiUser",
+            "ascend_group": ascend_profile.get("ascend_group") or "HwHiAiUser",
         })
     values.update(extra or {})
     if source_id:
@@ -761,13 +1207,31 @@ def _upload_local_ascend_packages(transport: Any, host: dict[str, Any], extra: d
     uploaded: dict[str, str] = {}
     for component, kind in (("firmware", "ascend_firmware"), ("driver", "ascend_driver"), ("cann", "ascend_cann")):
         url = values.get(f"{component}_url") or ""
-        filename = Path(urlparse(url).path).name if url else ""
+        filename = unquote(Path(urlparse(url).path).name) if url else ""
         package = next((item for item in packages if item.get("kind") == kind and item.get("name") == filename and item.get("valid")), None)
         if not package:
             continue
         remote = f"{remote_root}/{Path(package['path']).name}"
         transport.put_file(remote, package["path"])
         uploaded[f"{component}_local_path"] = remote
+    ops_locals: list[str] = []
+    for url in values.get("cann_ops_url", "").splitlines():
+        url = url.strip()
+        if not url:
+            ops_locals.append("")
+            continue
+        if url == values.get("cann_url"):
+            ops_locals.append(uploaded.get("cann_local_path", ""))
+            continue
+        filename = unquote(Path(urlparse(url).path).name)
+        package = next((item for item in packages if item.get("kind") == "ascend_cann" and item.get("name") == filename and item.get("valid")), None)
+        if not package:
+            ops_locals.append("")
+            continue
+        remote = f"{remote_root}/{Path(package['path']).name}"
+        transport.put_file(remote, package["path"])
+        ops_locals.append(remote)
+    uploaded["cann_ops_local_path"] = "\n".join(ops_locals)
     return uploaded
 
 
@@ -787,7 +1251,7 @@ def execute(action: str, host: dict[str, Any], extra: dict[str, Any] | None = No
         script_extra = dict(extra or {})
         if action == "install_nvidia":
             script_extra.update(_upload_local_gpu_packages(transport, host, script_extra))
-        if action == "install_ascend":
+        if action in {"install_ascend", "ascend_fetch_packages", "ascend_install_driver", "ascend_install_cann"}:
             script_extra.update(_upload_local_ascend_packages(transport, host, script_extra))
             script_extra.setdefault("components", "driver,firmware,cann")
         script, timeout = render_script(action, host, script_extra, use_default=use_default)
@@ -908,6 +1372,16 @@ class ButtonInstallManager:
             elif action == "uninstall_ascend":
                 tools["ascend_driver"] = False
                 tools["ascend_firmware"] = False
+                tools["ascend_cann"] = False
+            elif action == "ascend_install_driver":
+                tools["ascend_driver"] = True
+                tools["ascend_firmware"] = True
+            elif action == "ascend_uninstall_driver":
+                tools["ascend_driver"] = False
+                tools["ascend_firmware"] = False
+            elif action == "ascend_install_cann":
+                tools["ascend_cann"] = True
+            elif action == "ascend_uninstall_cann":
                 tools["ascend_cann"] = False
             stress_hosts.update_status(job["host_id"], "connected", "按钮功能安装脚本执行完成", tools)
             stress_hosts.update_task_status(job["host_id"], "已就绪")

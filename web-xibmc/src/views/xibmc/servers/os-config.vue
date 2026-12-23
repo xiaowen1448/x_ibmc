@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 
@@ -15,17 +16,19 @@ import { getOsConfigRecordCredentialApi, saveDefaultOsConfigTemplateApi, setDefa
 import { getOsConfigRecordApi } from '#/api';
 import { listOperationLogsApi, recordStressOperationApi, type OperationLog } from '#/api';
 import { deleteOsConfigTemplateApi } from '#/api';
-import { listDomesticGpuProfilesApi, listGpuJobsApi, listGpuProfilesApi, pauseGpuJobApi, resumeGpuJobApi, type DomesticGpuProfile, type GpuProfile } from '#/api';
+import { listDomesticGpuProfilesApi, listGpuJobsApi, listGpuProfilesApi, type DomesticGpuProfile, type GpuProfile } from '#/api';
 import ToolAction from '../shared/ToolAction.vue';
 import HardwareInfoTabs from './hardware-info-tabs.vue';
 
 defineOptions({ name: 'XibmcServersOsConfig' });
+const router = useRouter();
 
 interface HostRow {
   key: string;
   name: string;
   host: string;
   port: number;
+  openPorts: number[];
   username: string;
   password: string;
   accountId: string;
@@ -48,6 +51,9 @@ const loading = ref(false);
 const modalOpen = ref(false);
 const batchScan = ref(false);
 const scanning = ref(false);
+const portsText = ref('22');
+const timeout = ref(1);
+const scanLogs = ref<string[]>([]);
 const collecting = ref(false);
 const dataViewOpen = ref(false);
 const ipmiRunning = ref('');
@@ -298,11 +304,21 @@ async function restoreGpuJobs() {
   restoringGpuJobs = true;
   try {
     await Promise.all(records.value.map(async (record) => {
-      const hostId = record.gpu_info?.stress_host_id;
+      let hostId = record.gpu_info?.stress_host_id;
+      if (!hostId && record.gpu_info?.last_job_id) {
+        try {
+          const allJobs = await listGpuJobsApi();
+          hostId = allJobs.jobs?.find((job) => job.id === record.gpu_info?.last_job_id)?.host_id || '';
+        } catch {
+          hostId = '';
+        }
+      }
       if (!hostId) return;
       try {
         const result = await listGpuJobsApi(hostId);
-        const job = result.jobs?.[0];
+        const jobs = result.jobs || [];
+        const job = jobs.find((item) => ['running', 'paused'].includes(item.status))
+          || jobs[0];
         if (job) gpuJobs.value[record.id] = job;
       } catch {
         /* 保留已有任务状态 */
@@ -316,6 +332,7 @@ async function restoreGpuJobs() {
 function gpuJobFor(record: OsConfigRecord, component: { key: string; vendor: string }) {
   const job = gpuJobs.value[record.id];
   if (!job) return null;
+  if (record.connection_status !== 'connected' && ['running', 'paused'].includes(job.status)) return null;
   const components = job.components || [];
   const jobVendor = job.vendor || job.profile?.vendor
     || (components.some((key: string) => ['firmware', 'cann'].includes(key)) ? 'ascend' : 'nvidia');
@@ -365,12 +382,15 @@ async function refreshConnectionStates() {
 
 function addHostRow(host = '') {
   const key = `host-${Date.now()}-${rows.value.length}`;
-  rows.value.push({ key, name: host, host, port: 22, username: 'root', password: '', accountId: '' });
+  rows.value.push({ key, name: host, host, port: 22, openPorts: [], username: 'root', password: '', accountId: '' });
   selectedRowKeys.value.push(key);
 }
 
 function openAddModal() {
   batchScan.value = false;
+  portsText.value = '22';
+  timeout.value = 1;
+  scanLogs.value = [];
   targets.value = [];
   addTarget();
   rows.value = [];
@@ -420,10 +440,18 @@ async function scan() {
     ? { mode: 'cidr' as const, cidr: item.cidr.trim() }
     : { mode: 'range' as const, start: item.start.trim(), end: item.end.trim() });
   if (!payload.length) return message.warning('请至少填写一个网段或 IP 范围');
+  const ports = portsText.value.split(/[,，\s]+/).filter(Boolean).map(Number);
+  if (!ports.length || ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) {
+    return message.warning('扫描端口格式不正确');
+  }
   scanning.value = true;
+  scanLogs.value = [];
+  const log = (text: string) => scanLogs.value.push(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${text}`);
+  log(`开始扫描，目标 ${payload.length} 个，端口 ${ports.join(',')}，超时 ${timeout.value}s`);
   try {
-    const result = await scanOsConfigHostsApi({ targets: payload, port: 22, timeout: 1 });
+    const result = await scanOsConfigHostsApi({ targets: payload, ports, timeout: timeout.value });
     const scanned = result.hosts ?? [];
+    log(`扫描完成，发现 ${scanned.length} 台 SSH 主机`);
     const existing = new Set(rows.value.map((row) => row.host.trim()).filter(Boolean));
     let added = 0;
     for (const item of scanned) {
@@ -432,13 +460,21 @@ async function scan() {
       if (blank) {
         blank.host = item.host;
         blank.name ||= item.host;
+        blank.port = item.port;
+        blank.openPorts = item.open_ports ?? [];
       } else {
         addHostRow(item.host);
+        rows.value.at(-1)!.port = item.port;
+        rows.value.at(-1)!.openPorts = item.open_ports ?? [];
       }
+      log(`${item.host} 可用端口：${(item.open_ports ?? [item.port]).join(',')}`);
       existing.add(item.host);
       added += 1;
     }
     message.success(`扫描完成，填充 ${added} 台主机`);
+  } catch (error: any) {
+    log(`扫描失败：${error?.message ?? '未知错误'}`);
+    message.error(error?.message ?? '扫描失败');
   } finally {
     scanning.value = false;
   }
@@ -709,7 +745,8 @@ async function installComponent(record: OsConfigRecord, component: 'driver' | 'c
     openGpuSettings(record, vendor);
     return;
   }
-  await runGpuAction(record, 'install', component, vendor, [component], profile.id);
+  const components: ('driver' | 'firmware' | 'cuda' | 'cann')[] = vendor === 'ascend' && component === 'driver' ? ['driver', 'firmware'] : [component];
+  await runGpuAction(record, 'install', component, vendor, components, profile.id);
 }
 
 function openGpuSettings(record: OsConfigRecord, vendor = '') {
@@ -755,14 +792,10 @@ function gpuComponents(record: OsConfigRecord) {
   const matchesArch = (profile: GpuProfile | DomesticGpuProfile) => !arch || !profile.arch || normalizeArch(profile.arch.toLowerCase()) === arch;
   const nvidiaProfile = selectedProfile?.vendor === 'nvidia' ? selectedProfile : gpuProfiles.value.find((item) => item.vendor === 'nvidia' && matchesArch(item));
   const ascendProfile = selectedProfile?.vendor === 'ascend' ? selectedProfile : gpuProfiles.value.find((item) => item.vendor === 'ascend' && matchesArch(item));
-  const ascendFirmwareVersion = ascendProfile && 'firmware_url' in ascendProfile
-    ? ascendProfile.firmware_url?.match(/npu-firmware[_-]([0-9][0-9._-]+?)\.run/i)?.[1] || ''
-    : '';
   return [
     { key: 'driver' as const, label: 'NVIDIA 驱动', vendor: 'nvidia', installed: Boolean(record.gpu_info?.driver_installed), version: record.gpu_info?.nvidia_driver_version || (selectedProfile?.vendor === 'nvidia' ? record.gpu_info?.driver_version : '') || nvidiaProfile?.driver_version || '' },
     { key: 'cuda' as const, label: 'CUDA', vendor: 'nvidia', installed: Boolean(record.gpu_info?.cuda_installed), version: record.gpu_info?.nvidia_cuda_version || (selectedProfile?.vendor === 'nvidia' ? record.gpu_info?.cuda_version : '') || (nvidiaProfile && 'cuda_version' in nvidiaProfile ? nvidiaProfile.cuda_version : '') || '' },
-    { key: 'firmware' as const, label: '昇腾固件', vendor: 'ascend', installed: Boolean(record.gpu_info?.firmware_installed), version: record.gpu_info?.ascend_firmware_version || (selectedProfile?.vendor === 'ascend' ? record.gpu_info?.firmware_version : '') || ascendFirmwareVersion },
-    { key: 'driver' as const, label: '昇腾驱动', vendor: 'ascend', installed: Boolean(record.gpu_info?.ascend_driver_installed), version: record.gpu_info?.ascend_driver_version || (selectedProfile?.vendor === 'ascend' ? record.gpu_info?.driver_version : '') || ascendProfile?.driver_version || '' },
+    { key: 'driver' as const, label: '昇腾驱动', vendor: 'ascend', installed: Boolean(record.gpu_info?.ascend_driver_installed && record.gpu_info?.firmware_installed), version: record.gpu_info?.ascend_driver_version || (selectedProfile?.vendor === 'ascend' ? record.gpu_info?.driver_version : '') || ascendProfile?.driver_version || '' },
     { key: 'cann' as const, label: '昇腾 CANN', vendor: 'ascend', installed: Boolean(record.gpu_info?.ascend_cann_installed), version: record.gpu_info?.ascend_cann_version || (selectedProfile?.vendor === 'ascend' ? record.gpu_info?.cann_version : '') || (ascendProfile && 'cann_version' in ascendProfile ? ascendProfile.cann_version : '') || '' },
   ];
 }
@@ -783,6 +816,22 @@ async function detectGpu(record: OsConfigRecord, component: 'driver' | 'cuda' | 
   }
 }
 
+async function detectAscendEnvironment(record: OsConfigRecord) {
+  gpuRunning.value = `${record.id}:ascend:detect`;
+  try {
+    const result = await detectOsConfigGpuApi(record.id);
+    updateGpuRecord(result.record);
+    gpuDetectionTitle.value = '昇腾环境检测结果';
+    gpuDetectionText.value = result.gpu_info.environment_error || result.detection?.detail || '检测完成';
+    gpuDetectionOk.value = Boolean(result.gpu_info.ascend_driver_installed && result.gpu_info.firmware_installed && result.gpu_info.ascend_cann_installed);
+    gpuDetectionOpen.value = true;
+  } catch (error: any) {
+    message.error(error?.message ?? 'GPU 检测失败');
+  } finally {
+    gpuRunning.value = '';
+  }
+}
+
 async function runGpuAction(
   record: OsConfigRecord,
   action: 'install' | 'uninstall',
@@ -791,7 +840,10 @@ async function runGpuAction(
   components?: ('driver' | 'cuda' | 'firmware' | 'cann')[],
   profileId?: string,
 ) {
-  const selectedComponents = components || [component];
+  const selectedComponents = [...(components || [component])];
+  if (vendor === 'ascend' && selectedComponents.includes('driver') && !selectedComponents.includes('firmware')) {
+    selectedComponents.push('firmware');
+  }
   const selectedProfileId = profileId || record.gpu_info?.profile_id || '';
   gpuRunning.value = `${record.id}:${vendor}:${selectedComponents.join(',')}:${action}`;
   gpuJobs.value[record.id] = { id: '', kind: action, action, vendor, components: selectedComponents, status: 'running', progress: 0, logs: [], error: '' };
@@ -820,20 +872,6 @@ async function runGpuAction(
   } finally {
     gpuRunning.value = '';
   }
-}
-
-async function pauseGpuJob(record: OsConfigRecord) {
-  const job = gpuJobs.value[record.id];
-  if (!job?.id) return;
-  await pauseGpuJobApi(job.id);
-  message.success('已请求暂停 GPU 安装');
-}
-
-async function resumeGpuJob(record: OsConfigRecord) {
-  const job = gpuJobs.value[record.id];
-  if (!job?.id) return;
-  await resumeGpuJobApi(job.id);
-  message.success('GPU 安装已继续');
 }
 
 async function retryGpuJob(record: OsConfigRecord, component: 'driver' | 'cuda' | 'firmware' | 'cann', vendor: string) {
@@ -1035,7 +1073,11 @@ onMounted(async () => {
   collectionJobTimer = setInterval(() => void refreshCollectionJobs(), 3000);
   connectionTimer = setInterval(() => void refreshConnectionStates(), 60_000);
   gpuJobTimer = setInterval(() => {
-    if (Object.values(gpuJobs.value).some((job) => ['running', 'paused'].includes(job.status))) {
+    const hasConnectedActiveJob = Object.entries(gpuJobs.value).some(([recordId, job]) => {
+      const record = records.value.find((item) => item.id === recordId);
+      return record?.connection_status === 'connected' && ['running', 'paused'].includes(job.status);
+    });
+    if (hasConnectedActiveJob) {
       void restoreGpuJobs();
     }
   }, 3000);
@@ -1081,39 +1123,40 @@ onMounted(async () => {
           <template v-else-if="column.dataIndex === 'gpu'">
             <div class="text-xs">
               <div class="flex flex-wrap items-start gap-0">
-                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.label" class="flex min-w-0 flex-1 basis-[220px] flex-nowrap items-center gap-1 whitespace-nowrap px-1 py-0.5">
-                  <ToolAction v-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'running' && gpuJobFor(record as OsConfigRecord, component)?.kind !== 'uninstall'" icon="stop" :label="`暂停${component.label}任务`" icon-only @click="pauseGpuJob(record as OsConfigRecord)" />
-                  <ToolAction v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'paused'" icon="install" :label="`继续${component.label}任务`" icon-only @click="resumeGpuJob(record as OsConfigRecord)" />
-                  <button
-                    v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'failed'"
-                    type="button"
-                    class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-600 hover:bg-red-50"
-                    :title="`重试${component.label}任务`"
-                    @click="retryGpuJob(record as OsConfigRecord, component.key, component.vendor)"
-                  >
-                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                      <path d="M20 11a8 8 0 0 0-14-5L3 9m0-5v5h5M4 13a8 8 0 0 0 14 5l3-3m0 5v-5h-5" />
+                <div v-for="component in gpuComponents(record as OsConfigRecord)" :key="component.label" class="flex min-w-0 flex-1 basis-[220px] flex-col whitespace-nowrap px-1 py-0.5">
+                  <div class="flex w-full min-w-0 flex-nowrap items-center gap-1">
+                    <svg v-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" opacity="0.25" /><path d="M21 12a9 9 0 0 0-9-9" />
                     </svg>
-                  </button>
-                  <svg v-else-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
-                  <ToolAction v-else icon="install" :label="`安装${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:install`" @click="installComponent(record as OsConfigRecord, component.key, component.vendor)" />
-                  <ToolAction icon="detect" :label="`检测${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:detect`" @click="detectGpu(record as OsConfigRecord, component.key, component.vendor)" />
-                  <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key, component.vendor)" />
-                  <ToolAction icon="config" :label="`选择${component.vendor === 'ascend' ? '昇腾驱动 / CANN' : 'NVIDIA 驱动 / CUDA'}版本`" icon-only @click="openGpuSettings(record as OsConfigRecord, component.vendor)" />
-                  <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300" :title="component.label">{{ component.label }}</span>
-                  <span class="shrink-0" :class="component.installed ? 'text-green-600' : 'text-orange-500'">{{ component.installed ? '已安装' : '未安装' }}</span>
-                  <span v-if="!gpuProfileMismatch(record as OsConfigRecord)" class="min-w-0 flex-1 truncate text-left font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
+                    <svg v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'paused'" class="h-4 w-4 shrink-0 text-orange-500" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" />
+                    </svg>
+                    <button
+                      v-else-if="gpuJobFor(record as OsConfigRecord, component)?.status === 'failed'"
+                      type="button"
+                      class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-600 hover:bg-red-50"
+                      :title="`重试${component.label}任务`"
+                      @click="retryGpuJob(record as OsConfigRecord, component.key, component.vendor)"
+                    >
+                      <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M20 11a8 8 0 0 0-14-5L3 9m0-5v5h5M4 13a8 8 0 0 0 14 5l3-3m0 5v-5h-5" />
+                      </svg>
+                    </button>
+                    <svg v-else-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
+                    <ToolAction v-else icon="install" :label="`安装${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:install`" @click="installComponent(record as OsConfigRecord, component.key, component.vendor)" />
+                    <ToolAction v-if="component.vendor !== 'ascend' || component.key === 'driver'" icon="detect" :label="component.vendor === 'ascend' ? '检测昇腾环境' : `检测${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:detect`" @click="component.vendor === 'ascend' ? detectAscendEnvironment(record as OsConfigRecord) : detectGpu(record as OsConfigRecord, component.key, component.vendor)" />
+                    <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key, component.vendor)" />
+                    <ToolAction icon="config" :label="`选择${component.vendor === 'ascend' ? '昇腾驱动 / CANN' : 'NVIDIA 驱动 / CUDA'}版本`" icon-only @click="openGpuSettings(record as OsConfigRecord, component.vendor)" />
+                    <ToolAction v-if="gpuJobFor(record as OsConfigRecord, component)" icon="info" label="查看安装日志" icon-only @click="router.push('/xibmc/execution')" />
+                    <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300" :title="component.label">{{ component.label }}</span>
+                    <span class="shrink-0" :class="component.installed ? 'text-green-600' : 'text-orange-500'">{{ component.installed ? '已安装' : '未安装' }}</span>
+                    <span v-if="!gpuProfileMismatch(record as OsConfigRecord)" class="min-w-0 flex-1 truncate text-left font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
+                  </div>
+                  <div v-if="record.connection_status === 'connected' && ['running', 'paused'].includes(gpuJobFor(record as OsConfigRecord, component)?.status)" class="mt-1 flex w-32 max-w-full items-center gap-2 pl-5">
+                    <Progress class="min-w-0 flex-1" :percent="gpuJobFor(record as OsConfigRecord, component)?.progress || 0" size="small" :show-info="false" />
+                    <span class="shrink-0 text-xs" :class="gpuJobFor(record as OsConfigRecord, component)?.status === 'paused' ? 'text-orange-600' : 'text-blue-600'">{{ gpuJobFor(record as OsConfigRecord, component)?.progress || 0 }}%</span>
+                  </div>
                 </div>
-              </div>
-              <div v-if="gpuJobs[record.id]?.status === 'running'" class="mt-1 flex w-16 max-w-full items-center gap-2">
-                <Progress class="min-w-0 flex-1" :percent="gpuJobs[record.id].progress || 0" size="small" :show-info="false" />
-                <span class="shrink-0 text-xs text-blue-600">{{ gpuJobs[record.id].progress || 0 }}%</span>
-                <Button size="small" type="link" @click="pauseGpuJob(record as OsConfigRecord)">暂停</Button>
-              </div>
-              <div v-else-if="gpuJobs[record.id]?.status === 'paused'" class="mt-1 flex w-64 max-w-full items-center gap-2">
-                <Progress class="min-w-0 flex-1" :percent="gpuJobs[record.id].progress || 0" size="small" :show-info="false" />
-                <span class="shrink-0 text-xs text-orange-600">{{ gpuJobs[record.id].progress || 0 }}%</span>
-                <Button size="small" type="link" @click="resumeGpuJob(record as OsConfigRecord)">继续</Button>
               </div>
             </div>
           </template>
@@ -1142,7 +1185,7 @@ onMounted(async () => {
               </div>
               </template>
               <template v-if="ipmiJobs[record.id]">
-                <div v-if="ipmiJobs[record.id].status === 'running'" class="mt-1 flex w-16 max-w-full items-center gap-2">
+                <div v-if="ipmiJobs[record.id].status === 'running' && ipmiJobs[record.id].action !== 'check'" class="mt-1 flex w-16 max-w-full items-center gap-2">
                   <Progress class="min-w-0 flex-1" :percent="ipmiJobs[record.id].progress || 0" size="small" :show-info="false" />
                   <span class="shrink-0 text-xs text-blue-600">{{ ipmiJobs[record.id].progress || 0 }}%</span>
                 </div>
@@ -1241,9 +1284,12 @@ onMounted(async () => {
           <Button size="small" @click="addTarget">＋ 添加目标</Button>
         </div>
         <div class="flex flex-wrap items-end gap-4">
-          <Select :options="nics.map((item) => ({ label: `${item.name} · ${item.ip} · ${item.cidr}${item.virtual ? '（虚拟网卡）' : ''}`, value: item.name }))" class="!w-80" placeholder="选择网卡自动填网段" @change="(value: any) => applyNic(String(value))" />
+          <Form.Item label="本机网卡" class="!mb-0"><Select :options="nics.map((item) => ({ label: `${item.name} · ${item.ip} · ${item.cidr}${item.virtual ? '（虚拟网卡）' : ''}`, value: item.name }))" class="!w-80" placeholder="选择网卡自动填网段" @change="(value: any) => applyNic(String(value))" /></Form.Item>
+          <Form.Item label="扫描端口" class="!mb-0"><Input v-model:value="portsText" class="!w-48" placeholder="22,5985" /></Form.Item>
+          <Form.Item label="超时（秒）" class="!mb-0"><InputNumber v-model:value="timeout" :min="0.2" :max="10" :step="0.5" class="!w-28" /></Form.Item>
           <Button :loading="scanning" type="primary" @click="scan">开始扫描</Button>
         </div>
+        <pre v-if="scanLogs.length" class="mt-3 max-h-48 overflow-auto rounded bg-[#1e1e1e] p-3 font-mono text-xs leading-5 text-[#d4d4d4]"><span v-for="(line, index) in scanLogs" :key="index" class="block whitespace-pre-wrap">{{ line }}</span></pre>
       </Card>
       <Card size="small" title="主机列表">
         <template #extra><Button size="small" @click="addHostRow()">添加主机</Button></template>
@@ -1251,7 +1297,10 @@ onMounted(async () => {
           <template #bodyCell="{ column, record }">
             <template v-if="column.dataIndex === 'name'"><Input v-model:value="record.name" placeholder="主机名称" /></template>
             <template v-else-if="column.dataIndex === 'host'"><Input v-model:value="record.host" placeholder="IP / 主机名" /></template>
-            <template v-else-if="column.dataIndex === 'port'"><InputNumber v-model:value="record.port" :min="1" :max="65535" class="!w-24" /></template>
+            <template v-else-if="column.dataIndex === 'port'">
+              <div v-if="record.openPorts.length" class="mb-1"><Tag v-for="port in record.openPorts" :key="port" color="green">{{ port }}</Tag></div>
+              <InputNumber v-model:value="record.port" :min="1" :max="65535" class="!w-24" />
+            </template>
             <template v-else-if="column.dataIndex === 'username'">
               <Popover :open="credentialPopoverKey === `${record.key}:username`" trigger="click" placement="bottomLeft" @update:open="credentialPopoverKey = $event ? `${record.key}:username` : ''">
                 <template #content><div class="w-72"><div class="mb-2 text-sm font-medium">选择账户密码</div><Select v-model:value="record.accountId" :options="accountOptions" class="mb-3 !w-full" @change="(value: any) => fillAccount(record as HostRow, String(value))" /><div class="flex gap-2"><Button size="small" type="primary" @click="fillCurrentAccount(record as HostRow)">当前填充</Button><Button size="small" @click="fillAllAccounts(record as HostRow)">所有填充</Button></div></div></template>
