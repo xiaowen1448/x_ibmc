@@ -70,7 +70,11 @@ async def get_iso_upload(upload_id: str) -> dict[str, Any]:
 async def append_iso_upload(upload_id: str, request: Request) -> dict[str, Any]:
     try:
         offset = int(request.headers.get("upload-offset") or request.headers.get("Upload-Offset") or 0)
-        return {"ok": True, **iso_upload.append_chunk(upload_id, offset, await request.body())}
+        import time
+        read_started = time.perf_counter()
+        data = await request.body()
+        read_seconds = time.perf_counter() - read_started
+        return {"ok": True, **iso_upload.append_chunk(upload_id, offset, data, read_seconds)}
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FileNotFoundError as exc:

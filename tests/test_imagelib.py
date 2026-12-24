@@ -199,11 +199,27 @@ def test_resumable_iso_upload(client, image_dir):
     )
     assert first.status_code == 200, first.text
     assert first.json()["offset"] == 512
+    assert first.json()["kind"] == "local-upload"
+    assert first.json()["read_seconds"] >= 0
+    assert first.json()["write_seconds"] > 0
+    assert first.json()["speed"] > 0
+    assert first.json()["eta_seconds"] >= 0
+    listed = client.get("/api/image-lib/entries").json()["items"]
+    entry = next(item for item in listed if item.get("iso_id") == task["iso_id"])
+    assert entry["upload"]["kind"] == "local-upload"
+    assert entry["upload"]["speed"] > 0
+    assert entry["upload"]["eta_seconds"] >= 0
     wrong = client.put(
         f"/media/iso/uploads/{task['id']}", content=payload[512:],
         headers={"Upload-Offset": "0", "Content-Type": "application/octet-stream"},
     )
-    assert wrong.status_code == 400
+    assert wrong.status_code == 200
+    assert wrong.json()["offset"] == 512
+    future = client.put(
+        f"/media/iso/uploads/{task['id']}", content=payload[512:],
+        headers={"Upload-Offset": "1024", "Content-Type": "application/octet-stream"},
+    )
+    assert future.status_code == 400
     second = client.put(
         f"/media/iso/uploads/{task['id']}", content=payload[512:],
         headers={"Upload-Offset": "512", "Content-Type": "application/octet-stream"},
@@ -441,7 +457,19 @@ def test_download_resumes_from_local_part(image_dir):
         server.shutdown()
 
 
-def test_download_speed_excludes_resumed_bytes(monkeypatch):
+def test_list_recovers_paused_download_progress_from_part(image_dir):
+    from xibmc.imaging.iso_catalog import ISOCatalog
+
+    record = ISOCatalog().register_pending("paused.iso", 4096)
+    (image_dir / "paused.iso.part").write_bytes(b"x" * 1024)
+    imagelib.set_iso_metadata(record.id, {"source_url": "https://example.test/paused.iso"})
+    entry = next(item for item in imagelib.list_dir_files() if item.get("iso_id") == record.id)
+    assert entry["upload"]["status"] == "paused"
+    assert entry["upload"]["received"] == 1024
+    assert entry["upload"]["percent"] == 25
+
+
+def test_download_speed_excludes_resumed_bytes(monkeypatch, temp_db):
     manager = imagelib.DownloadManager()
     resumed_bytes = 64 * 1024 * 1024
     manager._state.update({

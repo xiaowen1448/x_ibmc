@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
-import { pauseIsoUpload, resumeIsoUpload, uploadIsoResumable } from '#/api/upload';
+import { loadPendingIsoFile, pauseIsoUpload, removePendingIsoFile, resumeIsoUpload, savePendingIsoFile, uploadIsoResumable } from '#/api/upload';
 
 import {
   Button,
@@ -59,6 +59,10 @@ const importForm = ref({
   note: '',
 });
 const activeFiles = new Map<number, File>();
+const uploadingIsoIds = new Set<number>();
+const uploadControllers = new Map<number, AbortController>();
+const pausingUploadIds = ref(new Set<string>());
+const resumingUploadIds = ref(new Set<string>());
 const fileInput = ref<HTMLInputElement>();
 const folderInput = ref<HTMLInputElement>();
 const form = ref({
@@ -143,6 +147,12 @@ function formatSpeed(bytesPerSecond?: number) {
 }
 
 function formatEta(upload?: ImageListEntry['upload']) {
+  if (upload?.eta_seconds && upload.eta_seconds > 0) {
+    const seconds = Math.ceil(upload.eta_seconds);
+    if (seconds < 60) return `${seconds} 秒`;
+    if (seconds < 3600) return `${Math.ceil(seconds / 60)} 分钟`;
+    return `${(seconds / 3600).toFixed(1)} 小时`;
+  }
   const total = upload?.total || upload?.size || 0;
   const received = upload?.received ?? upload?.offset ?? 0;
   const speed = upload?.speed || 0;
@@ -289,7 +299,7 @@ function validateImportUrl() {
   }
 }
 
-function startImport() {
+async function startImport() {
   if (importType.value === 'url') {
     if (!importUrl.value.trim()) {
       message.warning('请输入 ISO URL 地址');
@@ -302,7 +312,7 @@ function startImport() {
     const url = importUrl.value.trim();
     modalOpen.value = false;
     message.success('已开始后台导入');
-    void importFromUrl(url, { ...importForm.value });
+    await importFromUrl(url, { ...importForm.value });
     return;
   }
   const files = importType.value === 'folder' ? [...selectedFolderFiles.value] : [...selectedFiles.value];
@@ -312,7 +322,11 @@ function startImport() {
   }
   modalOpen.value = false;
   message.success(`已开始后台导入 ${files.length} 个 ISO`);
-  void importFiles(files, { ...importForm.value });
+  try {
+    await importFiles(files, { ...importForm.value });
+  } catch (error: any) {
+    message.error(error?.message || '导入任务启动失败');
+  }
 }
 
 async function createPendingRecord(file: File, metadata?: typeof importForm.value, filename = file.name) {
@@ -335,22 +349,31 @@ async function createPendingRecord(file: File, metadata?: typeof importForm.valu
 }
 
 async function uploadAndAnalyze(file: File, isoId: number, manual?: typeof importForm.value) {
-  const uploaded = await uploadIsoResumable(file, undefined, isoId);
-  if (uploaded.status === 'paused') return false;
-  const result = await analyzeIsosApi({ paths: [uploaded.path || ''] });
-  const metadata = result.items[0];
-  if (!metadata) throw new Error('上传完成但未读取到 ISO 元数据');
-  const version = manual?.version || metadata.version || '';
-  const arch = manual?.arch || metadata.arch || 'x86_64';
-  const osFamily = familyValue(manual?.os_family || metadata.os_family);
-  await updateIsoApi(String(isoId), {
-    os_family: osFamily,
-    version,
-    arch,
-    display_name: manual?.name || buildName(osFamily, version, arch),
-  });
-  if (manual?.note) await updateIsoApi(String(isoId), { note: manual.note });
-  return true;
+  if (uploadingIsoIds.has(isoId)) return false;
+  uploadingIsoIds.add(isoId);
+  const controller = new AbortController();
+  uploadControllers.set(isoId, controller);
+  try {
+    const uploaded = await uploadIsoResumable(file, undefined, isoId, controller.signal);
+    if (uploaded.status === 'paused') return false;
+    const result = await analyzeIsosApi({ paths: [uploaded.path || ''] });
+    const metadata = result.items[0];
+    if (!metadata) throw new Error('上传完成但未读取到 ISO 元数据');
+    const version = manual?.version || metadata.version || '';
+    const arch = manual?.arch || metadata.arch || 'x86_64';
+    const osFamily = familyValue(manual?.os_family || metadata.os_family);
+    await updateIsoApi(String(isoId), {
+      os_family: osFamily,
+      version,
+      arch,
+      display_name: manual?.name || buildName(osFamily, version, arch),
+    });
+    if (manual?.note) await updateIsoApi(String(isoId), { note: manual.note });
+    return true;
+  } finally {
+    uploadingIsoIds.delete(isoId);
+    uploadControllers.delete(isoId);
+  }
 }
 
 async function importFiles(files: File[], sharedForm: typeof importForm.value) {
@@ -373,13 +396,17 @@ async function importFiles(files: File[], sharedForm: typeof importForm.value) {
       message.error(`${file.name}：${error?.message || '创建导入记录失败'}`);
     }
   }
-  await load();
+  await load().catch(() => undefined);
   for (const item of pending) {
     const { file, record, manual } = item;
     activeFiles.set(record.id, file);
+    await savePendingIsoFile(record.id, file).catch(() => undefined);
     try {
       const completed = await uploadAndAnalyze(file, record.id, manual);
-      if (completed) activeFiles.delete(record.id);
+      if (completed) {
+        activeFiles.delete(record.id);
+        await removePendingIsoFile(record.id).catch(() => undefined);
+      }
     } catch (error: any) {
       message.error(`${file.name}：${error?.message || '导入失败，可重新选择同一文件续传'}`);
     } finally {
@@ -390,40 +417,67 @@ async function importFiles(files: File[], sharedForm: typeof importForm.value) {
 
 async function pauseUpload(record: ImageListEntry) {
   if (!record.upload?.id) return;
-  if (record.upload.id === 'download') await pauseImageDownloadApi();
-  else await pauseIsoUpload(record.upload.id);
-  message.success('导入已暂停');
-  await load();
+  if (pausingUploadIds.value.has(record.upload.id)) return;
+  pausingUploadIds.value = new Set([...pausingUploadIds.value, record.upload.id]);
+  try {
+    if (record.upload.id === 'download') await pauseImageDownloadApi();
+    else {
+      const paused = await pauseIsoUpload(record.upload.id);
+      if (record.iso_id) uploadControllers.get(record.iso_id)?.abort();
+      record.upload = { ...record.upload, ...paused, status: 'paused' };
+    }
+    if (record.upload) record.upload.status = 'paused';
+  } catch (error: any) {
+    message.error(error?.message || '暂停失败');
+  } finally {
+    pausingUploadIds.value = new Set([...pausingUploadIds.value].filter((item) => item !== record.upload?.id));
+    await load();
+  }
 }
 
 async function continueUpload(record: ImageListEntry) {
   if (!record.iso_id || !record.upload?.id) return;
+  if (resumingUploadIds.value.has(record.upload.id)) return;
+  resumingUploadIds.value = new Set([...resumingUploadIds.value, record.upload.id]);
   if (record.upload.id === 'download') {
     try {
-      await resumeImageDownloadApi();
+      const resumed = await resumeImageDownloadApi();
+      record.upload = { ...record.upload, ...resumed, status: 'uploading' };
     } catch {
       if (!record.source_url) {
         message.error('下载任务已失效，请重新选择原 URL');
+        resumingUploadIds.value = new Set([...resumingUploadIds.value].filter((item) => item !== record.upload?.id));
         return;
       }
       await startQueuedUpload(record);
+      resumingUploadIds.value = new Set([...resumingUploadIds.value].filter((item) => item !== record.upload?.id));
       return;
     }
     await load();
+    resumingUploadIds.value = new Set([...resumingUploadIds.value].filter((item) => item !== record.upload?.id));
     return;
   }
-  const file = activeFiles.get(record.iso_id);
+  const file = activeFiles.get(record.iso_id) || await loadPendingIsoFile(record.iso_id).catch(() => undefined);
   if (!file) {
     message.warning('请重新选择原 ISO 文件以继续上传');
+    resumingUploadIds.value = new Set([...resumingUploadIds.value].filter((item) => item !== record.upload?.id));
     return;
   }
-  await resumeIsoUpload(record.upload.id);
+  activeFiles.set(record.iso_id, file);
   try {
-    await uploadAndAnalyze(file, record.iso_id);
-    activeFiles.delete(record.iso_id);
+    const resumed = await resumeIsoUpload(record.upload.id);
+    record.upload = { ...record.upload, ...resumed, status: 'uploading' };
+    record.upload.status = 'uploading';
+    resumingUploadIds.value = new Set([...resumingUploadIds.value].filter((item) => item !== record.upload?.id));
+    const completed = await uploadAndAnalyze(file, record.iso_id);
+    if (completed) {
+      activeFiles.delete(record.iso_id);
+      await removePendingIsoFile(record.iso_id).catch(() => undefined);
+    }
   } catch (error: any) {
     message.error(error?.message || '继续导入失败');
   } finally {
+    resumingUploadIds.value = new Set([...resumingUploadIds.value].filter((item) => item !== record.upload?.id));
     await load();
   }
 }
@@ -437,7 +491,7 @@ async function startQueuedUpload(record: ImageListEntry) {
         filename: record.filename,
         iso_id: record.iso_id,
       });
-      message.success('已从原始 URL 继续导入');
+      if (record.upload) record.upload.status = 'uploading';
     } catch (error: any) {
       message.error(error?.message || '继续导入失败');
     } finally {
@@ -445,14 +499,17 @@ async function startQueuedUpload(record: ImageListEntry) {
     }
     return;
   }
-  const file = activeFiles.get(record.iso_id);
+  const file = activeFiles.get(record.iso_id) || await loadPendingIsoFile(record.iso_id).catch(() => undefined);
   if (!file) {
     message.warning('请重新选择原 ISO 文件以开始上传');
     return;
   }
   try {
     const completed = await uploadAndAnalyze(file, record.iso_id);
-    if (completed) activeFiles.delete(record.iso_id);
+    if (completed) {
+      activeFiles.delete(record.iso_id);
+      await removePendingIsoFile(record.iso_id).catch(() => undefined);
+    }
   } catch (error: any) {
     message.error(error?.message || '上传失败');
   } finally {
@@ -645,29 +702,45 @@ onUnmounted(stopStatusPolling);
             </template>
             <template v-else-if="record.upload?.status === 'paused'">
               <div class="flex items-center gap-1 text-orange-600">
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-                </svg>
                 <span class="text-xs">已暂停</span>
-                <Button size="small" type="link" title="继续导入" @click="continueUpload(record as ImageListEntry)">
-                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 11 7-11 7V5Z" /></svg>
-                </Button>
+                <button
+                  type="button"
+                  class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-orange-500 hover:bg-orange-50 hover:text-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="resumingUploadIds.has(record.upload.id)"
+                  title="启动导入"
+                  aria-label="启动导入"
+                  @click="continueUpload(record as ImageListEntry)"
+                >
+                  <svg v-if="resumingUploadIds.has(record.upload.id)" class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" opacity="0.25" /><path d="M21 12a9 9 0 0 0-9-9" />
+                  </svg>
+                  <svg v-else class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+                </button>
               </div>
               <Progress :percent="record.upload?.percent ?? 0" size="small" class="mt-1 !w-1/2" />
             </template>
             <template v-else-if="record.upload?.status === 'uploading'">
               <div class="flex items-center gap-1 text-blue-600">
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-                </svg>
                 <span class="text-xs">导入中</span>
-                <Button size="small" type="link" title="暂停导入" @click="pauseUpload(record as ImageListEntry)">
-                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6V5Zm8 0h4v14h-4V5Z" /></svg>
-                </Button>
+                <button
+                  type="button"
+                  class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-blue-600 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="pausingUploadIds.has(record.upload.id)"
+                  title="暂停导入"
+                  aria-label="暂停导入"
+                  @click="pauseUpload(record as ImageListEntry)"
+                >
+                  <svg v-if="pausingUploadIds.has(record.upload.id)" class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" opacity="0.25" /><path d="M21 12a9 9 0 0 0-9-9" />
+                  </svg>
+                  <svg v-else class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" />
+                  </svg>
+                </button>
               </div>
               <Progress :percent="record.upload?.percent ?? 0" size="small" class="mt-1 !w-1/2" />
               <div class="mt-1 text-xs text-gray-500">
-                网速：{{ formatSpeed(record.upload?.speed) }} · 预计完成：{{ formatEta(record.upload) }}
+                {{ record.source_url || record.upload?.kind === 'url-download' || record.upload?.id === 'download' ? '网速' : '导入速度' }}：{{ formatSpeed(record.upload?.speed) }} · 预计完成：{{ formatEta(record.upload) }}
               </div>
             </template>
             <template v-else>

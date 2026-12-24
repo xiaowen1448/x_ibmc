@@ -16,6 +16,7 @@ async function mediaRequest<T>(config: {
   data?: unknown;
   headers?: Record<string, string>;
   method: 'GET' | 'POST' | 'PUT';
+  signal?: AbortSignal;
   timeout?: number;
   url: string;
 }): Promise<T> {
@@ -77,6 +78,51 @@ export interface ResumableUploadState {
   item?: any;
 }
 
+const ISO_FILE_DB = 'xibmc-iso-files';
+const ISO_FILE_STORE = 'pending-uploads';
+
+function openIsoFileDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(ISO_FILE_DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(ISO_FILE_STORE);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export async function savePendingIsoFile(isoId: number, file: File): Promise<void> {
+  const db = await openIsoFileDb();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(ISO_FILE_STORE, 'readwrite');
+    transaction.objectStore(ISO_FILE_STORE).put(file, String(isoId));
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+  db.close();
+}
+
+export async function loadPendingIsoFile(isoId: number): Promise<File | undefined> {
+  const db = await openIsoFileDb();
+  const file = await new Promise<File | undefined>((resolve, reject) => {
+    const request = db.transaction(ISO_FILE_STORE, 'readonly').objectStore(ISO_FILE_STORE).get(String(isoId));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  db.close();
+  return file;
+}
+
+export async function removePendingIsoFile(isoId: number): Promise<void> {
+  const db = await openIsoFileDb();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(ISO_FILE_STORE, 'readwrite');
+    transaction.objectStore(ISO_FILE_STORE).delete(String(isoId));
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+  db.close();
+}
+
 export async function pauseIsoUpload(uploadId: string): Promise<ResumableUploadState> {
   return mediaRequest<ResumableUploadState>({
     method: 'POST',
@@ -97,8 +143,9 @@ export async function uploadIsoResumable(
   file: File,
   onProgress?: (percent: number) => void,
   isoId?: number,
+  signal?: AbortSignal,
 ): Promise<ResumableUploadState> {
-  const key = `xibmc-iso-upload:${file.name}:${file.size}:${file.lastModified}`;
+  const key = `xibmc-iso-upload:${isoId || 0}:${file.name}:${file.size}:${file.lastModified}`;
   let upload = null as ResumableUploadState | null;
   const savedId = localStorage.getItem(key);
   if (savedId) {
@@ -107,6 +154,10 @@ export async function uploadIsoResumable(
         method: 'GET',
         url: `/media/iso/uploads/${savedId}`,
       });
+      if (isoId && upload.iso_id !== isoId) {
+        localStorage.removeItem(key);
+        upload = null;
+      }
     } catch {
       localStorage.removeItem(key);
     }
@@ -150,6 +201,7 @@ export async function uploadIsoResumable(
             'Upload-Offset': String(offset),
           },
           timeout: 120_000,
+          signal,
         });
         offset = state.offset;
         upload = state;

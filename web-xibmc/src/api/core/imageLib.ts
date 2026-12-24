@@ -63,6 +63,8 @@ export interface ImageListEntry {
     total?: number;
     percent: number;
     speed?: number;
+    eta_seconds?: number;
+    kind?: string;
     status: string;
   };
 }

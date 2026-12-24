@@ -74,6 +74,7 @@ def create_upload(filename: str, size: int, iso_id: int = 0) -> dict[str, Any]:
         "id": upload_id, "iso_id": record.id, "filename": record.filename,
         "size": int(size), "offset": 0, "chunk_size": _CHUNK_SIZE,
         "status": "uploading", "error": "", "created_at": time.time(),
+        "kind": "local-upload", "read_seconds": 0.0, "write_seconds": 0.0,
     }
     tasks[upload_id] = task
     _save(tasks)
@@ -84,9 +85,18 @@ def create_upload(filename: str, size: int, iso_id: int = 0) -> dict[str, Any]:
 
 
 def _public(task: dict[str, Any]) -> dict[str, Any]:
+    offset = int(task.get("offset") or 0)
+    size = int(task.get("size") or 0)
+    io_seconds = float(task.get("read_seconds") or 0) + float(task.get("write_seconds") or 0)
+    if io_seconds <= 0 and offset > 0:
+        io_seconds = max(0.001, time.time() - float(task.get("created_at") or time.time()))
+    speed = int(offset / io_seconds) if io_seconds > 0 else 0
     return {
         **{key: value for key, value in task.items() if key != "part_path"},
-        "percent": round(int(task.get("offset") or 0) * 100 / int(task.get("size") or 1), 2),
+        "kind": task.get("kind") or "local-upload",
+        "percent": round(offset * 100 / max(size, 1), 2),
+        "speed": speed,
+        "eta_seconds": int((size - offset) / speed) if speed > 0 and size > offset else 0,
     }
 
 
@@ -97,7 +107,7 @@ def get_upload(upload_id: str) -> dict[str, Any]:
     return _public(task)
 
 
-def append_chunk(upload_id: str, offset: int, data: bytes) -> dict[str, Any]:
+def append_chunk(upload_id: str, offset: int, data: bytes, read_seconds: float = 0.0) -> dict[str, Any]:
     with _LOCK:
         tasks = _tasks()
         task = tasks.get(upload_id)
@@ -107,16 +117,22 @@ def append_chunk(upload_id: str, offset: int, data: bytes) -> dict[str, Any]:
             raise ValueError("上传任务已暂停或结束")
         current = int(task.get("offset") or 0)
         if int(offset) != current:
+            if 0 <= int(offset) < current and int(offset) + len(data) <= current:
+                return _public(task)
             raise ValueError(f"上传偏移量不匹配，当前应为 {current}")
         if current + len(data) > int(task["size"]):
             raise ValueError("上传数据超过文件声明大小")
         part = _part_path(upload_id)
+        write_started = time.perf_counter()
         with part.open("r+b") as handle:
             handle.seek(current)
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        write_seconds = time.perf_counter() - write_started
         task["offset"] = current + len(data)
+        task["read_seconds"] = float(task.get("read_seconds") or 0) + max(0.0, read_seconds)
+        task["write_seconds"] = float(task.get("write_seconds") or 0) + write_seconds
         _save(tasks)
         return _public(task)
 

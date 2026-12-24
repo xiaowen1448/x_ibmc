@@ -162,10 +162,8 @@ def list_dir_files() -> list[dict[str, Any]]:
     metadata_map = _iso_metadata_map()
     upload_tasks: dict[int, dict[str, Any]] = {}
     for task in iso_upload._tasks().values():
-        task_size = int(task.get("size") or 0)
         upload_tasks[int(task.get("iso_id") or 0)] = {
-            **task,
-            "percent": round(int(task.get("offset") or 0) * 100 / task_size, 2) if task_size else 0,
+            **iso_upload._public(task),
         }
     download = download_manager().state()
     if download.get("iso_id"):
@@ -175,6 +173,7 @@ def list_dir_files() -> list[dict[str, Any]]:
             "size": int(download.get("total") or 0),
             "percent": int(download.get("percent") or 0),
             "speed": int(download.get("speed") or 0),
+            "kind": "url-download",
             "status": "uploading" if download_status == "downloading" else download_status,
             "error": download.get("error") or "",
         }
@@ -193,6 +192,27 @@ def list_dir_files() -> list[dict[str, Any]]:
         meta = metadata_map.get(str(rec.id), {}) if rec else {}
         upload = upload_tasks.get(rec.id) if rec else None
         source_path = str(meta.get("source_path") or "")
+        source_url = str(meta.get("source_url") or "")
+        if rec and not upload and source_url:
+            part = directory / f"{name}{_PART_SUFFIX}"
+            if part.is_file():
+                received = part.stat().st_size
+                total = int(meta.get("download_total") or rec.size_bytes or 0)
+                if not total:
+                    try:
+                        request = urllib.request.Request(source_url, method="HEAD")
+                        with urllib.request.urlopen(request, timeout=5) as response:
+                            total = int(response.headers.get("Content-Length") or 0)
+                    except Exception:
+                        total = 0
+                    if total:
+                        set_iso_metadata(rec.id, {"download_total": total})
+                upload = {
+                    "id": "download", "kind": "url-download", "status": "paused",
+                    "offset": received, "received": received, "size": total, "total": total,
+                    "percent": int(received * 100 / total) if total else 0,
+                    "speed": 0, "eta_seconds": 0, "error": "",
+                }
         source_stat = Path(source_path).stat() if source_path and Path(source_path).is_file() else None
         validation = meta.get("validation") or "unknown"
         validation_message = meta.get("message") or ""
@@ -216,7 +236,7 @@ def list_dir_files() -> list[dict[str, Any]]:
             "boot_strategy": rec.boot_strategy if rec else "",
             "storage_mode": meta.get("storage_mode") or ("reference" if rec and rec.source == "reference" else "copy"),
             "source_path": source_path,
-            "source_url": str(meta.get("source_url") or ""),
+            "source_url": source_url,
             "validation": validation,
             "valid": meta.get("valid"),
             "bootable": meta.get("bootable"),
@@ -573,12 +593,31 @@ def delete_image_entry(entry_id: str) -> bool:
 class DownloadManager:
     """进程内单任务下载：进度 / 速度 / 取消。"""
 
+    _STATE_KEY = "imagelib.download_state"
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._pause = threading.Event()
         self._thread: threading.Thread | None = None
-        self._state: dict[str, Any] = self._idle()
+        self._state: dict[str, Any] = self._load_state()
+        self._last_persist = 0.0
+
+    def _load_state(self) -> dict[str, Any]:
+        from . import storage
+        try:
+            state = json.loads(storage.get_setting(self._STATE_KEY, "{}"))
+        except (TypeError, ValueError):
+            state = {}
+        if not isinstance(state, dict) or not state.get("iso_id"):
+            return self._idle()
+        if state.get("status") == "downloading":
+            state.update(status="paused", speed=0)
+        return {**self._idle(), **state}
+
+    def _persist(self) -> None:
+        from . import storage
+        storage.set_setting(self._STATE_KEY, json.dumps(self._state, ensure_ascii=False))
 
     @staticmethod
     def _idle() -> dict[str, Any]:
@@ -645,16 +684,26 @@ class DownloadManager:
             self._pause.set()
             self._state["status"] = "paused"
             self._state["speed"] = 0
+            self._persist()
             return dict(self._state)
 
     def resume(self) -> dict[str, Any]:
         with self._lock:
             if not self._state.get("busy") or self._state.get("status") != "paused":
                 raise RuntimeError("当前没有可继续的下载任务")
-            self._pause.clear()
-            self._state["status"] = "downloading"
-            self._state["speed"] = 0
-            return dict(self._state)
+            if not self._thread or not self._thread.is_alive():
+                url = self._state.get("url") or ""
+                filename = self._state.get("filename") or ""
+                iso_id = int(self._state.get("iso_id") or 0)
+                self._state = self._idle()
+                self._persist()
+            else:
+                self._pause.clear()
+                self._state["status"] = "downloading"
+                self._state["speed"] = 0
+                self._persist()
+                return dict(self._state)
+        return self.start(url, filename, iso_id)
 
     # ---------- 内部 ----------
 
@@ -721,6 +770,7 @@ class DownloadManager:
             with self._lock:
                 self._state.update({"busy": False, "status": "done", "percent": 100,
                                     "received": received, "finished_at": time.time()})
+                self._persist()
             log.info("镜像下载完成：%s（%d 字节）", target.name, received)
             # 下载回来的 ISO 就是完整的本地安装源：登记进目录即就绪
             # （内核/安装源由 eiso 按需读，无需解包），菜单随后自动带上它。
@@ -734,6 +784,7 @@ class DownloadManager:
             with self._lock:
                 self._state.update({"busy": False, "status": "error",
                                     "error": str(exc), "finished_at": time.time()})
+                self._persist()
             if iso_id:
                 from . import storage
                 storage.update_pxe_iso(iso_id, {"status": "error", "error_msg": str(exc)})
@@ -788,6 +839,10 @@ class DownloadManager:
                 self._state["total"] = total
                 self._state["percent"] = int(received * 100 / total) if total else 0
                 self._state["speed"] = speed
+                persist_now = time.time()
+                if persist_now - self._last_persist >= 2:
+                    self._last_persist = persist_now
+                    self._persist()
 
 
 _manager = DownloadManager()
