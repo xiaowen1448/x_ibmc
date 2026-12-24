@@ -209,7 +209,9 @@ def test_gpu_driver_install_does_not_require_stress_profile_match(tmp_path, monk
     }
     monkeypatch.setattr(os_config, "compatible_gpu_profiles", lambda *args, **kwargs: [])
     monkeypatch.setattr(os_config, "_get_gpu_profile", lambda profile_id: profile)
-    monkeypatch.setattr(os_config, "_ensure_gpu_host", lambda record: {"id": "host-1"})
+    monkeypatch.setattr(os_config, "_ensure_gpu_host", lambda record: {
+        "id": "host-1", "host": record["host"], "port": 22, "username": "root", "password": "secret",
+    })
     monkeypatch.setattr(gpu_profiles.manager, "start_auto", lambda host_id, components, profile_id="": "job-1")
 
     installed = os_config.install_gpu("record-1", "manual-profile", ["driver"])
@@ -217,6 +219,60 @@ def test_gpu_driver_install_does_not_require_stress_profile_match(tmp_path, monk
     assert installed["gpu_info"]["profile_id"] == "manual-profile"
     selected = os_config.select_gpu_profile("record-1", "manual-profile")
     assert selected["gpu_info"]["profile_id"] == "manual-profile"
+
+
+def test_component_detection_preserves_other_gpu_component_states(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "os-gpu-detect.db")
+    storage.init_db()
+    os_config._save(os_config._RECORDS_KEY, [{
+        "id": "record-1", "name": "gpu-node", "host": "192.0.2.53", "port": 22,
+        "username": "root", "password_enc": crypto.encrypt("secret"),
+        "gpu_info": {"driver_installed": True, "cuda_installed": False},
+    }])
+    monkeypatch.setattr(os_config, "_ensure_gpu_host", lambda record: {
+        "id": "host-1", "host": record["host"], "port": 22, "username": "root", "password": "secret",
+    })
+    monkeypatch.setattr(os_config, "compatible_gpu_profiles", lambda *args, **kwargs: [])
+    monkeypatch.setattr(os_config, "_match_gpu_profile", lambda models: None)
+    monkeypatch.setattr(os_config, "_detect_gpu_component", lambda *args: {
+        "check_name": "NVIDIA 驱动", "ok": True, "version": "580.196.11", "detail": "ok",
+    })
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def run(self, command, timeout):
+            return SimpleNamespace(exit_code=0, stdout="NVIDIA H20\n" if "nvidia-smi" in command else "", stderr="")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
+    result = os_config.detect_gpu("record-1", "nvidia", "driver")
+    assert result["gpu_info"]["driver_installed"] is True
+    assert result["gpu_info"]["cuda_installed"] is False
+    assert result["gpu_info"]["nvidia_driver_version"] == "580.196.11"
+
+
+def test_driver_detection_uses_cached_version_when_smi_fails(monkeypatch):
+    from xibmc import stress_button_scripts
+
+    monkeypatch.setattr(stress_button_scripts, "get_config", lambda action: {"enabled": True})
+    monkeypatch.setattr(stress_button_scripts, "execute", lambda *args, **kwargs: {
+        "ok": False, "output": "NVIDIA-SMI failed to communicate with the NVIDIA driver",
+    })
+    result = os_config._detect_gpu_component(
+        {"tools": {"cuda_driver_version": "580.196.11"}}, "nvidia", "driver",
+    )
+    assert result["ok"] is True
+    assert result["version"] == "580.196.11"
+    assert "最近一次成功检测" in result["detail"]
 
 
 def test_ascend_install_accepts_profile_without_cuda_version(tmp_path, monkeypatch):

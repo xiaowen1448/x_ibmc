@@ -904,6 +904,39 @@ def test_gpu_detection_checks_device_driver_and_cuda(client, monkeypatch):
     ]
 
 
+def test_gpu_detection_falls_back_to_installed_driver_path_and_module(client, monkeypatch):
+    from types import SimpleNamespace
+
+    host = stress_hosts.save_host({"host": "10.0.0.13", "username": "root"})
+
+    class FakeTransport:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def run(self, command, timeout):
+            if "command -v nvidia-smi" in command or "test -x /usr/bin/nvidia-smi" in command:
+                return SimpleNamespace(exit_code=1, stdout="", stderr="")
+            if "/usr/bin/nvidia-smi --query-gpu" in command:
+                return SimpleNamespace(exit_code=1, stdout="", stderr="unavailable")
+            if "modinfo" in command:
+                return SimpleNamespace(exit_code=0, stdout="580.196.11\n", stderr="")
+            if "lspci" in command:
+                return SimpleNamespace(exit_code=0, stdout="NVIDIA L20", stderr="")
+            return SimpleNamespace(exit_code=1, stdout="", stderr="")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("xibmc.logpull.transports.SshTransport", FakeTransport)
+    result = gpu_profiles.detect_host_gpu(host["id"])
+    driver = next(item for item in result["checks"] if item["name"] == "NVIDIA 驱动")
+    assert driver["ok"] is True
+    assert driver["detail"] == "580.196.11"
+
+
 def test_custom_profile_validation(client, monkeypatch):
     store = {}
     monkeypatch.setattr(gpu_profiles, "_setting", lambda name, default: store.get(name, default))

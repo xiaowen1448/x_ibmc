@@ -211,11 +211,17 @@ async function saveRows(replaceExisting: boolean) {
   if (selectedRows.value.some((row) => !row.username.trim() || !row.password)) {
     return message.warning('请填写所有主机的用户名和密码');
   }
+  const endpointKey = (row: Pick<HostRow, 'host' | 'port' | 'username' | 'transport'>) => [row.host.trim(), row.port, row.username.trim(), row.transport].join('|');
+  const endpoints = selectedRows.value.map(endpointKey);
+  if (new Set(endpoints).size !== endpoints.length) {
+    return message.warning('所选主机存在重复的地址、端口、用户名和连接类型，请合并后再添加');
+  }
   saving.value = true;
   let count = 0;
   let detectionFailed = 0;
   try {
-    const existingHosts = replaceExisting ? (await listStressHostsApi()).hosts : [];
+    const existingHosts = (await listStressHostsApi()).hosts;
+    const updatedIds = new Set<string>();
     for (const row of selectedRows.value) {
       const parameter = props.parameters.find((item) => item.id === row.parameterId);
       const payload = {
@@ -238,11 +244,16 @@ async function saveRows(replaceExisting: boolean) {
         parameter_id: parameter?.id ?? '',
       };
       const existing = replaceExisting
-        ? existingHosts.find((item) => item.host === row.host)
+        ? existingHosts.find((item) => [item.host, item.port, item.username.trim(), item.transport].join('|') === endpointKey(row))
         : undefined;
+      if (existing && updatedIds.has(existing.id)) {
+        message.warning(`主机 ${row.host} 在列表中重复，已跳过重复项`);
+        continue;
+      }
       const result = existing
         ? await updateStressHostApi(existing.id, payload)
         : await saveStressHostApi(payload);
+      if (existing) updatedIds.add(existing.id);
       count += 1;
       try {
         await checkStressHostToolsApi(result.host.id);
@@ -263,7 +274,8 @@ async function saveRows(replaceExisting: boolean) {
 async function saveAll() {
   if (!selectedRows.value.length) return message.warning('请先勾选要添加的主机');
   const existingHosts = (await listStressHostsApi()).hosts;
-  const duplicates = selectedRows.value.filter((row) => existingHosts.some((item) => item.host === row.host));
+  const endpointKey = (row: Pick<HostRow, 'host' | 'port' | 'username' | 'transport'>) => [row.host.trim(), row.port, row.username.trim(), row.transport].join('|');
+  const duplicates = selectedRows.value.filter((row) => existingHosts.some((item) => [item.host, item.port, item.username.trim(), item.transport].join('|') === endpointKey(row)));
   if (!duplicates.length) {
     await saveRows(false);
     return;

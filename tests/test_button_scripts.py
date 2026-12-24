@@ -36,9 +36,12 @@ def test_all_host_buttons_have_default_function_scripts(client):
     assert "remove_package" in uninstall["script"] and "/usr/local/bin" in uninstall["script"]
     checks = {item["action"]: item for item in configs if item["action"].startswith("check_")}
     assert "nvidia-smi" in checks["check_nvidia_driver"]["script"]
-    assert "nvidia-smi topo -m" in checks["check_nvidia_driver"]["script"]
-    assert "nvidia-smi nvlink -s" in checks["check_nvidia_driver"]["script"]
-    assert "nvidia-smi nvlink -c" in checks["check_nvidia_driver"]["script"]
+    assert '"$NVIDIA_SMI" topo -m' in checks["check_nvidia_driver"]["script"]
+    assert '"$NVIDIA_SMI" nvlink -s' in checks["check_nvidia_driver"]["script"]
+    assert '"$NVIDIA_SMI" nvlink -c' in checks["check_nvidia_driver"]["script"]
+    assert '--format=csv,noheader 2>/dev/null || true' in checks["check_nvidia_driver"]["script"]
+    assert 'modinfo -F version nvidia' in checks["check_nvidia_driver"]["script"]
+    assert '/proc/driver/nvidia/version' in checks["check_nvidia_driver"]["script"]
     assert "lsmod" in checks["check_nvidia_driver"]["script"]
     assert "nvcc" in checks["check_nvidia_cuda"]["script"]
     assert checks["check_nvidia_driver"]["target"] == "操作系统配置 / 主机列表 / GPU 驱动 / NVIDIA 驱动"

@@ -89,7 +89,23 @@ def get_host(host_id: str) -> dict[str, Any] | None:
         return result
 
 
-def save_host(payload: dict[str, Any], host_id: str = "", *, preserve_status: bool = False) -> dict[str, Any]:
+def host_endpoint(payload: dict[str, Any]) -> tuple[str, int, str, str]:
+    transport = str(payload.get("transport") or "ssh")
+    return (
+        str(payload.get("host") or "").strip(),
+        int(payload.get("port") or (5985 if transport == "winrm" else 22)),
+        str(payload.get("username") or "").strip(),
+        transport,
+    )
+
+
+def find_host(payload: dict[str, Any]) -> dict[str, Any] | None:
+    endpoint = host_endpoint(payload)
+    with _LOCK:
+        return next((_public(item) for item in _load() if host_endpoint(item) == endpoint), None)
+
+
+def save_host(payload: dict[str, Any], host_id: str = "", *, preserve_status: bool = False, reuse_endpoint: bool = False) -> dict[str, Any]:
     host = str(payload.get("host") or "").strip()
     username = str(payload.get("username") or "").strip()
     if not host:
@@ -102,6 +118,11 @@ def save_host(payload: dict[str, Any], host_id: str = "", *, preserve_status: bo
     with _LOCK:
         items = _load()
         item = next((entry for entry in items if entry.get("id") == host_id), None)
+        if item is None and reuse_endpoint:
+            endpoint = host_endpoint(payload)
+            item = next((entry for entry in items if host_endpoint(entry) == endpoint), None)
+            if item is not None:
+                host_id = item["id"]
         now = time.time()
         if item is None:
             item = {"id": uuid.uuid4().hex[:12], "created_at": now, "task_status": "已就绪"}

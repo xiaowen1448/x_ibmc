@@ -353,7 +353,11 @@ def scan_hosts(body: StressScanIn) -> dict[str, Any]:
 @router.post("/hosts")
 def create_host(body: StressHostIn) -> dict[str, Any]:
     try:
-        return {"ok": True, "host": stress_hosts.save_host(body.model_dump())}
+        payload = body.model_dump()
+        existing = stress_hosts.find_host(payload)
+        host = stress_hosts.save_host(payload, reuse_endpoint=True)
+        operation_logs.record("HOST_SAVE", f"host:{host['id']}", 200, 0, f"{'复用' if existing else '新增'}主机 {host['host']}:{host['port']}")
+        return {"ok": True, "host": host, "existing": bool(existing)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -372,6 +376,9 @@ def update_host(host_id: str, body: StressHostIn) -> dict[str, Any]:
     )}
     payload.update(body.model_dump(exclude_unset=True))
     try:
+        duplicate = stress_hosts.find_host(payload)
+        if duplicate and duplicate["id"] != host_id:
+            raise ValueError(f"相同地址、端口、用户名和连接类型的主机已存在：{duplicate['name']}（{duplicate['id']}）")
         connection_changed = any(
             payload.get(key) != previous.get(key)
             for key in ("host", "port", "username", "transport")
@@ -422,9 +429,9 @@ def install_tools(host_id: str, tool_id: str = "", source_id: str = "") -> dict[
 
 
 @router.post("/hosts/{host_id}/check-tools")
-def check_host_installed_tools(host_id: str, tool_id: str = "", source_id: str = "") -> dict[str, Any]:
+def check_host_installed_tools(host_id: str, tool_id: str = "", source_id: str = "", component: str = "", vendor: str = "") -> dict[str, Any]:
     try:
-        if not tool_id and stress_button_scripts.get_config("check")["enabled"]:
+        if not tool_id and not component and stress_button_scripts.get_config("check")["enabled"]:
             host = stress_hosts.get_host(host_id)
             result = stress_button_scripts.execute("check", host)
             return {
@@ -432,7 +439,7 @@ def check_host_installed_tools(host_id: str, tool_id: str = "", source_id: str =
                 "checks": [{"name": "按钮功能检测脚本", "ok": result["ok"], "required": True, "detail": result["output"] or ("检测通过" if result["ok"] else "检测失败")}],
                 "display_checks": [{"name": "按钮功能检测脚本", "ok": result["ok"], "detail": result["output"]}],
             }
-        result = check_host_tools(host_id, tool_id, source_id)
+        result = check_host_tools(host_id, tool_id, source_id, component, vendor)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -718,9 +725,10 @@ def auto_install_host_gpu(host_id: str, body: dict[str, Any] | None = None) -> d
 
 
 @router.post("/hosts/{host_id}/gpu-uninstall")
-def uninstall_host_gpu(host_id: str) -> dict[str, Any]:
+def uninstall_host_gpu(host_id: str, components: str = "") -> dict[str, Any]:
     try:
-        return {"ok": True, "job_id": gpu_profiles.manager.start_uninstall(host_id)}
+        selected = [item for item in components.split(",") if item] or None
+        return {"ok": True, "job_id": gpu_profiles.manager.start_uninstall(host_id, selected)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -62,6 +62,7 @@ import {
   stopStressHostTaskApi,
   stopStressRuntimeRunApi,
   updateStressHostApi,
+  uninstallHostGpuApi,
   type AccountItem,
   type StressHost,
   type OperationLog,
@@ -628,14 +629,14 @@ function hostGpuEnvironment(host: StressHost) {
       label: '驱动',
       vendor: 'nvidia',
       installed: Boolean(tools.cuda_driver || tools.cuda_driver_version),
-      version: profile?.driver_version || tools.cuda_driver_version || '',
+      version: tools.cuda_driver_version || (tools.gpu_environment as { driver_version?: string } | undefined)?.driver_version || (!tools.cuda_driver ? profile?.driver_version : '') || '',
     } },
     { ...{
       key: 'cuda',
       label: 'CUDA',
       vendor: 'nvidia',
       installed: Boolean(tools.cuda_toolkit || tools.cuda_toolkit_version),
-      version: profile?.cuda_version || tools.cuda_toolkit_version || '',
+      version: tools.cuda_toolkit_version || (tools.gpu_environment as { cuda_version?: string } | undefined)?.cuda_version || (!tools.cuda_toolkit ? profile?.cuda_version : '') || '',
     } },
   ];
 }
@@ -936,6 +937,22 @@ async function runGpuToolAction(host: StressHost, action: 'install_gpu_burn' | '
   }
 }
 
+async function uninstallGpuComponent(host: StressHost, component: 'driver' | 'cuda') {
+  if (runningButtonAction.value) return;
+  const label = component === 'driver' ? 'NVIDIA 驱动' : 'CUDA';
+  await recordUiOperation('uninstall_nvidia', host, `卸载${label}`);
+  runningButtonAction.value = { hostId: host.id, action: 'uninstall_nvidia' };
+  try {
+    await uninstallHostGpuApi(host.id, [component]);
+    message.success({ content: `${label}卸载任务已启动`, key: `gpu-uninstall-${host.id}-${component}`, duration: 0 });
+    await Promise.all([loadInstallJobs(), loadHosts(), loadOperationLogs()]);
+  } catch (error: any) {
+    message.error({ content: error?.message ?? `${label}卸载失败`, key: `gpu-uninstall-${host.id}-${component}` });
+  } finally {
+    runningButtonAction.value = null;
+  }
+}
+
 async function handleToolInstall(host: StressHost, tool: { label: string; toolIds: string[]; sourceId: string }) {
   if (tool.label.toLowerCase() === 'gpu-burn') {
     if (!gpuDependenciesReady(host)) {
@@ -960,7 +977,7 @@ function toolCheckKey(host: StressHost, tool: { toolIds: string[]; sourceId: str
   return `${host.id}:${tool.sourceId}:${tool.toolIds.join(',')}`;
 }
 
-async function checkInstalledTools(host: StressHost, tool?: { label: string; toolIds: string[]; sourceId: string }, notify = true) {
+async function checkInstalledTools(host: StressHost, tool?: { label: string; toolIds: string[]; sourceId: string }, notify = true, component?: { key: string; vendor: string; label: string }) {
   if (notify) await recordUiOperation('check-tools', host, tool ? `检测工具：${tool.label}` : '检测压力测试工具与 GPU 环境');
   const key = tool ? toolCheckKey(host, tool) : host.id;
   if (checkingTools.value.has(key) || queuedToolChecks.value.has(key)) return;
@@ -969,6 +986,8 @@ async function checkInstalledTools(host: StressHost, tool?: { label: string; too
     const results = [];
     if (tool) {
       for (const toolId of tool.toolIds) results.push(await checkStressHostToolsApi(host.id, toolId, tool.sourceId));
+    } else if (component) {
+      results.push(await checkStressHostToolsApi(host.id, '', '', component.key, component.vendor));
     } else {
       results.push(await checkStressHostToolsApi(host.id));
     }
@@ -985,11 +1004,13 @@ async function checkInstalledTools(host: StressHost, tool?: { label: string; too
       }
     }
     if (notify) {
-      const checkResults = result.display_checks ?? result.checks;
+      const checkResults = component
+        ? result.display_checks ?? result.checks
+        : results.flatMap((item) => item.display_checks ?? item.checks).filter((item, index, items) => items.findIndex((candidate) => candidate.name === item.name) === index);
       Modal.info({
-        title: tool ? `${tool.label} 检测结果` : '工具检测结果',
+        title: component ? `${component.label} 检测结果` : tool ? `${tool.label} 检测结果` : '工具检测结果',
         content: h('div', { class: 'space-y-2' }, checkResults.length
-          ? checkResults.map((item) => h('div', `${item.ok ? '✓' : '✗'} ${item.name}：${item.ok ? '已安装' : '未安装'}`))
+          ? checkResults.map((item) => h('div', { class: 'break-words' }, `${item.ok ? '✓' : '✗'} ${item.name}：${item.detail || (item.ok ? '已安装' : '未安装')}`))
           : '没有可检查的项目'),
       });
     }
@@ -1531,17 +1552,16 @@ onMounted(async () => {
                     <svg v-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                       <circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" />
                     </svg>
-                    <ToolAction icon="refresh" label="重新检测" icon-only :disabled="record.task_status === '运行中' || Boolean(installJobForHost(record as StressHost)) || gpuJobForComponent(record as StressHost, component)?.status === 'running'" :loading="checkingTools.has(record.id)" @click="checkInstalledTools(record as StressHost)" />
+                    <ToolAction icon="refresh" label="重新检测" icon-only :disabled="record.task_status === '运行中' || Boolean(installJobForHost(record as StressHost)) || gpuJobForComponent(record as StressHost, component)?.status === 'running'" :loading="checkingTools.has(record.id)" @click="checkInstalledTools(record as StressHost, undefined, true, component)" />
                     <ToolAction v-if="gpuJobForComponent(record as StressHost, component)" icon="info" label="查看安装日志" icon-only @click="router.push('/xibmc/execution')" />
                     <ToolAction v-if="component.vendor === 'ascend' && component.key === 'driver'" icon="detect" label="检测昇腾环境" icon-only :disabled="record.task_status === '运行中' || Boolean(installJobForHost(record as StressHost)) || gpuJobForComponent(record as StressHost, component)?.status === 'running'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'check_ascend'" @click="runGpuToolAction(record as StressHost, 'check_ascend')" />
-                    <ToolAction v-if="component.vendor === 'ascend' && component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === (component.key === 'cann' ? 'ascend_uninstall_cann' : 'ascend_uninstall_driver')" @click="runGpuToolAction(record as StressHost, component.key === 'cann' ? 'ascend_uninstall_cann' : 'ascend_uninstall_driver', component.key as 'driver' | 'cann')" />
+                    <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :disabled="record.task_status === '安装工具中' || record.task_status === '运行中' || gpuJobForComponent(record as StressHost, component)?.status === 'running'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === (component.vendor === 'ascend' ? (component.key === 'cann' ? 'ascend_uninstall_cann' : 'ascend_uninstall_driver') : 'uninstall_nvidia')" @click="component.vendor === 'ascend' ? runGpuToolAction(record as StressHost, component.key === 'cann' ? 'ascend_uninstall_cann' : 'ascend_uninstall_driver', component.key as 'driver' | 'cann') : uninstallGpuComponent(record as StressHost, component.key as 'driver' | 'cuda')" />
                     <span class="shrink-0 font-medium text-gray-600 dark:text-gray-300">{{ component.label }}</span>
                     <span class="ml-1 max-w-32 min-w-0 truncate" :class="component.installed ? 'text-green-600' : 'text-orange-500'">
                       <span v-if="component.installed">{{ component.version || '已安装' }}</span>
                       <span v-else>{{ component.version || '版本未关联' }} · 远端缺失</span>
                     </span>
                   </div>
-                  <ToolAction v-if="hostGpuEnvironment(record as StressHost).some((component) => component.installed) && hostGpuEnvironment(record as StressHost)[0]?.vendor !== 'ascend'" icon="uninstall" label="卸载 NVIDIA 驱动 / CUDA" danger :disabled="record.task_status === '安装工具中' || record.task_status === '运行中'" :loading="runningButtonAction?.hostId === record.id && runningButtonAction?.action === 'uninstall_nvidia'" @click="runGpuToolAction(record as StressHost, 'uninstall_nvidia')" />
               </div>
             </div>
           </template>

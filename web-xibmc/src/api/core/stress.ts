@@ -545,7 +545,7 @@ export async function installStressHostToolsApi(hostId: string, toolId = '', sou
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/install-tools`, {}, { params: { ...(toolId ? { tool_id: toolId } : {}), ...(sourceId ? { source_id: sourceId } : {}) } });
 }
 
-export async function checkStressHostToolsApi(hostId: string, toolId = '', sourceId = ''): Promise<{
+export async function checkStressHostToolsApi(hostId: string, toolId = '', sourceId = '', component = '', vendor = ''): Promise<{
   ok: boolean;
   available: boolean;
   checks: { name: string; ok: boolean; required?: boolean; detail: string }[];
@@ -554,7 +554,7 @@ export async function checkStressHostToolsApi(hostId: string, toolId = '', sourc
   tool_states?: Record<string, { ok: boolean; detail: string; name: string }>;
   host?: StressHost;
 }> {
-  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/check-tools`, undefined, { timeout: 120_000, params: { ...(toolId ? { tool_id: toolId } : {}), ...(sourceId ? { source_id: sourceId } : {}) } });
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/check-tools`, undefined, { timeout: 120_000, params: { ...(toolId ? { tool_id: toolId } : {}), ...(sourceId ? { source_id: sourceId } : {}), ...(component ? { component, vendor } : {}) } });
 }
 
 export async function getStressHostMetricsApi(hostId: string): Promise<StressMetric> {
@@ -786,8 +786,8 @@ export async function autoInstallHostGpuApi(hostId: string, components: ('driver
   return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-auto-install`, { components, profile_id: profileId });
 }
 
-export async function uninstallHostGpuApi(hostId: string): Promise<{ job_id: string }> {
-  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-uninstall`);
+export async function uninstallHostGpuApi(hostId: string, components: ('driver' | 'cuda')[] = ['driver', 'cuda']): Promise<{ job_id: string }> {
+  return requestClient.post(`/stress/hosts/${encodeURIComponent(hostId)}/gpu-uninstall`, undefined, { params: { components: components.join(',') } });
 }
 
 export async function detectHostGpuApi(hostId: string): Promise<any> {

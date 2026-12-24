@@ -1183,10 +1183,10 @@ onMounted(async () => {
                     </button>
                     <svg v-else-if="component.installed" class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
                     <ToolAction v-else icon="install" :label="`安装${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:install`" @click="installComponent(record as OsConfigRecord, component.key, component.vendor)" />
-                    <ToolAction v-if="component.vendor !== 'ascend' || component.key === 'driver'" icon="detect" :label="component.vendor === 'ascend' ? '检测昇腾环境' : `检测${component.label}`" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:detect`" @click="component.vendor === 'ascend' ? detectAscendEnvironment(record as OsConfigRecord) : detectGpu(record as OsConfigRecord, component.key, component.vendor)" />
+                    <ToolAction v-if="component.vendor !== 'ascend' || component.key === 'driver'" icon="refresh" label="重新检测" icon-only :loading="gpuRunning === `${record.id}:${component.vendor}:detect`" @click="component.vendor === 'ascend' ? detectAscendEnvironment(record as OsConfigRecord) : detectGpu(record as OsConfigRecord, component.key, component.vendor)" />
+                    <ToolAction v-if="gpuJobFor(record as OsConfigRecord, component)" icon="info" label="查看执行任务" icon-only @click="router.push('/xibmc/execution')" />
                     <ToolAction v-if="component.installed" icon="uninstall" :label="`卸载${component.label}`" icon-only danger :loading="gpuRunning === `${record.id}:${component.vendor}:${component.key}:uninstall`" @click="runGpuAction(record as OsConfigRecord, 'uninstall', component.key, component.vendor)" />
                     <ToolAction icon="config" :label="`选择${component.vendor === 'ascend' ? '昇腾驱动 / CANN' : 'NVIDIA 驱动 / CUDA'}版本`" icon-only @click="openGpuSettings(record as OsConfigRecord, component.vendor)" />
-                    <ToolAction v-if="gpuJobFor(record as OsConfigRecord, component)" icon="info" label="查看执行任务" icon-only @click="router.push('/xibmc/execution')" />
                     <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300" :title="component.label">{{ component.label }}</span>
                     <span class="shrink-0" :class="component.installed ? 'text-green-600' : 'text-orange-500'">{{ component.installed ? '已安装' : '未安装' }}</span>
                     <span v-if="!gpuProfileMismatch(record as OsConfigRecord)" class="min-w-0 flex-1 truncate text-left font-mono text-gray-400" :title="component.version">{{ component.version || '-' }}</span>
@@ -1207,15 +1207,15 @@ onMounted(async () => {
               <template v-else>
                 <div v-if="record.ipmi_client?.installed" class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
                   <svg class="h-4 w-4 shrink-0 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
-                  <ToolAction icon="detect" label="检测 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
                   <ToolAction icon="uninstall" label="卸载 IPMI 工具" icon-only danger :loading="ipmiRunning === `${record.id}:uninstall`" @click="runIpmiAction(record as OsConfigRecord, 'uninstall')" />
+                  <ToolAction icon="refresh" label="重新检测" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
                   <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">ipmitool</span>
                   <span class="shrink-0 text-green-600">已安装</span>
                   <span class="max-w-24 shrink-0 truncate font-mono text-gray-400" :title="record.ipmi_client.version">{{ ipmiVersionText(record.ipmi_client.version) }}</span>
                 </div>
                 <div v-else class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
                   <ToolAction icon="install" label="安装 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:install`" @click="runIpmiAction(record as OsConfigRecord, 'install')" />
-                  <ToolAction icon="detect" label="检测 IPMI 工具" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
+                  <ToolAction icon="refresh" label="重新检测" icon-only :loading="ipmiRunning === `${record.id}:check`" @click="runIpmiAction(record as OsConfigRecord, 'check')" />
                   <span class="min-w-0 truncate font-medium text-gray-600 dark:text-gray-300">ipmitool</span>
                   <span class="shrink-0 text-orange-500">未安装</span>
                 </div>

@@ -838,21 +838,37 @@ fi
 
 CHECK_NVIDIA_DRIVER_SCRIPT = r"""set -euo pipefail
 log() { printf '[xibmc-nvidia-driver-check] %s\n' "$*"; }
-command -v nvidia-smi >/dev/null 2>&1 || { log "nvidia-smi missing"; exit 1; }
-nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
-version="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader,nounits 2>/dev/null | head -1)"
+NVIDIA_SMI="$(command -v nvidia-smi || true)"
+[ -n "$NVIDIA_SMI" ] || [ ! -x /usr/bin/nvidia-smi ] || NVIDIA_SMI=/usr/bin/nvidia-smi
+[ -n "$NVIDIA_SMI" ] || [ ! -x /usr/local/bin/nvidia-smi ] || NVIDIA_SMI=/usr/local/bin/nvidia-smi
+if [ -n "$NVIDIA_SMI" ]; then
+  "$NVIDIA_SMI" --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || true
+  version="$("$NVIDIA_SMI" --query-gpu=driver_version --format=csv,noheader,nounits 2>/dev/null | head -1 || true)"
+else
+  version=""
+fi
+if [ -z "$version" ]; then
+  version="$(modinfo -F version nvidia 2>/dev/null || true)"
+fi
+if [ -z "$version" ]; then
+  version="$(sed -n 's/.*NVRM version: NVIDIA \([^ ]*\).*/\1/p' /proc/driver/nvidia/version 2>/dev/null | head -1)"
+fi
+if [ -z "$version" ] && [ -r /sys/module/nvidia/version ]; then
+  version="$(head -1 /sys/module/nvidia/version)"
+fi
+printf '%s\n' "$version" | grep -Eq '^[0-9]+([.][0-9]+)+$' || version=""
 [ -n "$version" ] || { log "NVIDIA driver version not found"; exit 2; }
 log "NVIDIA_DRIVER_VERSION=$version"
 log "=== NVIDIA kernel modules ==="
 lsmod 2>/dev/null | grep -E '^(nvidia|nvidia_uvm|nvidia_nvlink|nvidia_nvswitch)' || true
 log "=== NVLink topology ==="
-nvidia-smi topo -m 2>&1 || true
+[ -z "$NVIDIA_SMI" ] || "$NVIDIA_SMI" topo -m 2>&1 || true
 log "=== NVLink status ==="
-nvidia-smi nvlink -s 2>&1 || true
-active_links="$(nvidia-smi nvlink -s 2>/dev/null | grep -c 'Active' || true)"
+[ -z "$NVIDIA_SMI" ] || "$NVIDIA_SMI" nvlink -s 2>&1 || true
+active_links="$([ -z "$NVIDIA_SMI" ] || "$NVIDIA_SMI" nvlink -s 2>/dev/null | grep -c 'Active' || true)"
 log "NVLINK_ACTIVE_LINKS=${active_links:-0}"
 log "=== NVLink counters ==="
-nvidia-smi nvlink -c 2>&1 || true
+[ -z "$NVIDIA_SMI" ] || "$NVIDIA_SMI" nvlink -c 2>&1 || true
 if compgen -G '/dev/nvidia-nvswitch*' >/dev/null 2>&1; then
   log "NVSwitch modules detected"
   ls -l /dev/nvidia-nvswitch* 2>/dev/null || true

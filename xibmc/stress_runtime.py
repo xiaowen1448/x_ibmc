@@ -1678,7 +1678,17 @@ def _check_host_tools_detailed(host_id: str) -> dict[str, Any]:
         transport.close()
 
 
-def check_host_tools(host_id: str, tool_id: str = "", source_id: str = "") -> dict[str, Any]:
+def detected_gpu_versions(driver_detail: str, cuda_detail: str) -> tuple[str, str]:
+    driver_match = re.search(r",\s*([0-9]+(?:\.[0-9]+)+)\s*$", driver_detail)
+    if not driver_match:
+        driver_match = re.search(r"\b([0-9]+\.[0-9]+(?:\.[0-9]+)+)\b", driver_detail)
+    cuda_match = re.search(r"\b(?:cuda_|release\s+)([0-9]+\.[0-9]+)\b", cuda_detail, re.IGNORECASE)
+    if not cuda_match:
+        cuda_match = re.search(r"\b([0-9]+\.[0-9]+)\b", cuda_detail)
+    return (driver_match.group(1) if driver_match else "", cuda_match.group(1) if cuda_match else "")
+
+
+def check_host_tools(host_id: str, tool_id: str = "", source_id: str = "", component: str = "", vendor: str = "") -> dict[str, Any]:
     from .logpull.transports import SshTransport, WinrmTransport
 
     host = stress_hosts.get_host(host_id)
@@ -1693,7 +1703,38 @@ def check_host_tools(host_id: str, tool_id: str = "", source_id: str = "") -> di
     try:
         apply_detected_system(host, transport)
         host = stress_hosts.get_host(host_id) or host
-        if transport.os_family == "windows":
+        if component:
+            component_commands = {
+                ("nvidia", "driver"): ("NVIDIA 驱动", "command -v nvidia-smi >/dev/null 2>&1 || test -x /usr/bin/nvidia-smi || test -x /usr/local/bin/nvidia-smi"),
+                ("nvidia", "cuda"): ("CUDA Toolkit", "command -v nvcc || test -x /usr/local/cuda/bin/nvcc"),
+                ("ascend", "driver"): ("Ascend 驱动 / 固件", "command -v npu-smi && npu-smi info"),
+                ("ascend", "cann"): ("Ascend CANN", "command -v ccec || test -x /usr/local/Ascend/ascend-toolkit/latest/bin/ccec"),
+            }
+            name, command = component_commands.get((vendor, component), (component, ""))
+            if not command:
+                raise ValueError(f"不支持的组件检测：{vendor}/{component}")
+            result = transport.run(command, timeout=30)
+            detail = (result.stdout or result.stderr).strip() if result.exit_code == 0 else "未安装或不可用"
+            if vendor == "nvidia" and component == "driver" and result.exit_code == 0:
+                version = transport.run("nvidia-smi --query-gpu=driver_version --format=csv,noheader,nounits 2>/dev/null | head -1 || true", timeout=20).stdout.strip()
+                if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version):
+                    version = transport.run("modinfo -F version nvidia 2>/dev/null || cat /sys/module/nvidia/version 2>/dev/null || true", timeout=20).stdout.strip()
+                driver_version, _ = detected_gpu_versions(version, "")
+                if driver_version:
+                    detail = driver_version
+            elif vendor == "nvidia" and component == "cuda" and result.exit_code == 0:
+                version = transport.run("nvcc --version 2>/dev/null || /usr/local/cuda/bin/nvcc --version 2>/dev/null", timeout=20).stdout.strip()
+                _, cuda_version = detected_gpu_versions("", version)
+                if cuda_version:
+                    detail = cuda_version
+            elif vendor == "ascend" and component == "cann" and result.exit_code == 0:
+                version = transport.run("ccec --version 2>/dev/null || /usr/local/Ascend/ascend-toolkit/latest/bin/ccec --version 2>/dev/null", timeout=20).stdout.strip()
+                if version.strip():
+                    detail = version.strip().splitlines()[0]
+            checks.append({"name": name, "ok": result.exit_code == 0, "required": True, "detail": detail, "category": "dependency"})
+            candidates = []
+            dependency_text = ""
+        elif transport.os_family == "windows":
             version = transport.run("cmd /c ver", timeout=15).stdout.strip()
             checks.append({"name": "Windows 内置压测", "ok": True, "required": True, "detail": version or "已安装"})
         else:
@@ -1718,7 +1759,13 @@ def check_host_tools(host_id: str, tool_id: str = "", source_id: str = "") -> di
                 candidates = resolve_host_tools(host)
             if tool_id:
                 candidates = [candidate for candidate in candidates if candidate.get("id") == tool_id and (not source_id or candidate.get("source_id") == source_id)]
-            dependency_text = " ".join(str(tool.get("dependencies") or "") for tool in candidates).lower()
+            dependency_parts = [str(tool.get("dependencies") or "") for tool in candidates]
+            for tool in candidates:
+                for source_id_value in tool.get("source_ids") or [tool.get("source_id")]:
+                    source = stress_sources.get_source(source_id_value) if source_id_value else None
+                    if source:
+                        dependency_parts.append(str(source.get("dependencies") or ""))
+            dependency_text = " ".join(dependency_parts).lower()
             if candidates:
                 detected_paths: dict[str, str] = {}
                 for tool in candidates:
@@ -1773,13 +1820,13 @@ def check_host_tools(host_id: str, tool_id: str = "", source_id: str = "") -> di
                 else:
                     add("stress-ng", "command -v stress-ng", "disk" in (host.get("kinds") or []), "stress-ng --version")
 
-            if not tool_id:
+            if not tool_id or "python" in dependency_text:
                 add("Python 3", "command -v python3", True, "python3 --version")
-            if not tool_id and "gcc" in dependency_text:
+            if not tool_id or "gcc" in dependency_text:
                 add("gcc", "command -v gcc", False, "gcc --version")
-            if not tool_id and "make" in dependency_text:
+            if not tool_id or "make" in dependency_text:
                 add("make", "command -v make", False, "make --version")
-            if not tool_id and "cuda" in dependency_text:
+            if not tool_id or "cuda" in dependency_text:
                 add("GPU 设备", "lspci -nn 2>/dev/null | grep -iE 'vga|3d|display|nvidia'", True)
                 add("NVIDIA 驱动", "nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", True)
                 add("CUDA Toolkit", "command -v nvcc || test -x /usr/local/cuda/bin/nvcc", True, "nvcc --version 2>/dev/null || /usr/local/cuda/bin/nvcc --version")
@@ -1832,7 +1879,21 @@ def check_host_tools(host_id: str, tool_id: str = "", source_id: str = "") -> di
                 if check:
                     tools[key] = bool(check["ok"])
                     detail = str(check.get("detail") or "")
-                    tools[f"{key}_version"] = detail if check["ok"] and re.search(r"\d+\.\d+", detail) else ""
+                    driver_version, cuda_version = detected_gpu_versions(
+                        detail if key == "cuda_driver" else "",
+                        detail if key == "cuda_toolkit" else "",
+                    )
+                    version = driver_version if key == "cuda_driver" else cuda_version
+                    tools[f"{key}_version"] = version if check["ok"] else ""
+            gpu_environment = dict(tools.get("gpu_environment") or {})
+            if "cuda_driver" in tools:
+                _, cached_cuda_version = detected_gpu_versions("", str(gpu_environment.get("cuda_version") or ""))
+                gpu_environment.update({
+                    "driver_version": tools.get("cuda_driver_version") or "",
+                    "cuda_version": tools.get("cuda_toolkit_version") or cached_cuda_version,
+                    "checked_at": tools["checked_at"],
+                })
+                tools["gpu_environment"] = gpu_environment
             if not tool_id:
                 tools["available"] = available
             tools["checked_at"] = time.time()
@@ -1861,7 +1922,9 @@ def check_host_tools(host_id: str, tool_id: str = "", source_id: str = "") -> di
         }
         display_checks = [
             {"name": item.get("display_name") or item["name"], "ok": item["ok"], "detail": item["detail"]}
-            for item in checks if (tool_id and item.get("category") == "parameter") or (not tool_id and item.get("category") != "parameter")
+            for item in checks if (component and item.get("category") == "dependency")
+            or (tool_id and item.get("category") == "parameter")
+            or (not tool_id and not component and item.get("category") != "parameter")
         ]
         return {"ok": True, "available": available, "checks": checks, "tools": tool_checks, "tool_states": tool_states, "display_checks": display_checks}
     finally:

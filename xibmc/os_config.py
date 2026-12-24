@@ -1184,6 +1184,8 @@ def _ensure_gpu_host(record: dict[str, Any]) -> dict[str, Any]:
 
     gpu_info = dict(record.get("gpu_info") or {})
     host_id = str(gpu_info.get("stress_host_id") or "")
+    if not stress_hosts.get_host(host_id):
+        host_id = ""
     system = record.get("system") or {}
     credential = get_record_credential(record["id"])
     payload = {
@@ -1207,7 +1209,7 @@ def _ensure_gpu_host(record: dict[str, Any]) -> dict[str, Any]:
         "gpu_vendor": str(gpu_info.get("vendor") or ""),
         "note": f"操作系统配置记录 {record['id']}",
     }
-    saved = stress_hosts.save_host(payload, host_id, preserve_status=True)
+    saved = stress_hosts.save_host(payload, host_id, preserve_status=True, reuse_endpoint=True)
     host = stress_hosts.get_host(saved["id"]) or saved
     gpu_info["stress_host_id"] = host["id"]
     record["gpu_info"] = gpu_info
@@ -1360,7 +1362,7 @@ def _detect_gpu_component(host: dict[str, Any], vendor: str, component: str) -> 
     output = str(result.get("output") or "").strip()
     version = ""
     patterns = {
-        "check_nvidia_driver": r"NVIDIA_DRIVER_VERSION=([^\s]+)",
+        "check_nvidia_driver": r"NVIDIA_DRIVER_VERSION=([0-9]+(?:\.[0-9]+)+)",
         "check_nvidia_cuda": r"CUDA_VERSION=([^\s]+)",
         "check_ascend_driver": r"(?:Version|version)\s*[:=]\s*([0-9][0-9A-Za-z._-]*)",
         "check_ascend_cann": r"(?:Version|version)\s*[:=]\s*([0-9][0-9A-Za-z._-]*)",
@@ -1368,6 +1370,14 @@ def _detect_gpu_component(host: dict[str, Any], vendor: str, component: str) -> 
     match = re.search(patterns[action], output)
     if match:
         version = match.group(1)
+    if action == "check_nvidia_driver" and not version and not result.get("ok"):
+        tools = host.get("tools") or {}
+        environment = tools.get("gpu_environment") or {}
+        cached_version = str(tools.get("cuda_driver_version") or environment.get("driver_version") or "")
+        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", cached_version):
+            version = cached_version
+            output = f"使用最近一次成功检测的 NVIDIA 驱动版本：{version}\n{output}"
+            result = {**result, "ok": True}
     check_name = {
         "check_nvidia_driver": "NVIDIA 驱动",
         "check_nvidia_cuda": "CUDA Toolkit",
@@ -1453,21 +1463,28 @@ def detect_gpu(record_id: str, vendor: str = "", component: str = "") -> dict[st
         "firmware_version": ((profile or {}).get("firmware_url") or "").split("npu-firmware_")[-1].split(".run")[0] if "npu-firmware_" in ((profile or {}).get("firmware_url") or "") else "",
         "profiles": matching_profiles,
         "profile_mismatch": bool(gpu_info.get("profile_id") and not any(item.get("id") == gpu_info.get("profile_id") for item in matching_profiles)),
-        "driver_installed": bool((checks.get("NVIDIA 驱动") or {}).get("ok")),
-        "cuda_installed": bool((checks.get("CUDA Toolkit") or {}).get("ok")),
-        "firmware_installed": bool((checks.get("Ascend 驱动 / 固件") or {}).get("ok")),
-        "ascend_driver_installed": bool((checks.get("Ascend 驱动 / 固件") or {}).get("ok")),
-        "ascend_cann_installed": bool((checks.get("Ascend CANN") or {}).get("ok")),
         "vendor": (profile or {}).get("vendor") or ("ascend" if any("Ascend" in model or "Atlas" in model for model in models) else "nvidia"),
-        "nvidia_driver_version": (profile or {}).get("driver_version") or "" if (profile or {}).get("vendor") == "nvidia" else "",
-        "nvidia_cuda_version": (profile or {}).get("cuda_version") or "" if (profile or {}).get("vendor") == "nvidia" else "",
-        "ascend_driver_version": (profile or {}).get("driver_version") or "" if (profile or {}).get("vendor") == "ascend" else "",
-        "ascend_cann_version": (profile or {}).get("cann_version") or "" if (profile or {}).get("vendor") == "ascend" else "",
-        "ascend_firmware_version": ((profile or {}).get("firmware_url") or "").split("npu-firmware_")[-1].split(".run")[0] if (profile or {}).get("vendor") == "ascend" and "npu-firmware_" in ((profile or {}).get("firmware_url") or "") else "",
         "checked_at": time.time(),
         "stress_host_id": host["id"],
         "environment_error": environment_error,
     })
+    check_fields = {
+        "NVIDIA 驱动": ("driver_installed", "nvidia_driver_version"),
+        "CUDA Toolkit": ("cuda_installed", "nvidia_cuda_version"),
+        "Ascend 驱动 / 固件": ("firmware_installed", "ascend_driver_version"),
+        "Ascend CANN": ("ascend_cann_installed", "ascend_cann_version"),
+    }
+    for check_name, check in checks.items():
+        if check_name not in check_fields:
+            continue
+        installed_field, version_field = check_fields[check_name]
+        gpu_info[installed_field] = bool(check.get("ok"))
+        if check_name == "NVIDIA 驱动" and check.get("ok"):
+            match = re.search(r",\s*([0-9]+(?:\.[0-9]+)+)\s*$", str(check.get("detail") or ""))
+            if match:
+                gpu_info[version_field] = match.group(1)
+        if check_name == "Ascend 驱动 / 固件":
+            gpu_info["ascend_driver_installed"] = bool(check.get("ok"))
     if detection:
         field_map = {
             "NVIDIA 驱动": ("driver_installed", "nvidia_driver_version"),

@@ -668,7 +668,7 @@ def detect_host_gpu(host_id: str) -> dict[str, Any]:
     try:
         commands = [
             ("GPU 设备", "lspci -nn 2>/dev/null | grep -iE 'vga|3d|display|nvidia'", True),
-            ("NVIDIA 驱动", "nvidia-smi --query-gpu=name,driver_version --format=csv,noheader", True),
+            ("NVIDIA 驱动", "command -v nvidia-smi || test -x /usr/bin/nvidia-smi || test -x /usr/local/bin/nvidia-smi", True),
             ("CUDA Toolkit", "command -v nvcc", True),
             ("CUDA 运行库", "find /usr/local -path '*/lib64/libcuda.so.1' -print -quit 2>/dev/null", False),
             ("Ascend 驱动 / 固件", "command -v npu-smi && npu-smi info", False),
@@ -678,6 +678,23 @@ def detect_host_gpu(host_id: str) -> dict[str, Any]:
         for name, command, required in commands:
             result = transport.run(command, timeout=30)
             detail = (result.stdout or result.stderr).strip()
+            if name == "NVIDIA 驱动":
+                driver_version = ""
+                if result.exit_code == 0:
+                    nvidia_smi = "nvidia-smi"
+                    if transport.run("command -v nvidia-smi", timeout=15).exit_code != 0:
+                        nvidia_smi = "/usr/bin/nvidia-smi" if transport.run("test -x /usr/bin/nvidia-smi", timeout=15).exit_code == 0 else "/usr/local/bin/nvidia-smi"
+                    version_result = transport.run(f"{nvidia_smi} --query-gpu=name,driver_version --format=csv,noheader", timeout=30)
+                    if version_result.exit_code == 0 and version_result.stdout.strip():
+                        detail = version_result.stdout.strip()
+                        match = re.search(r",\s*([0-9]+(?:\.[0-9]+)+)\s*$", detail)
+                        driver_version = match.group(1) if match else ""
+                if not driver_version:
+                    module_result = transport.run("modinfo -F version nvidia 2>/dev/null || sed -n 's/.*NVRM version: NVIDIA \\([^ ]*\\).*/\\1/p' /proc/driver/nvidia/version", timeout=20)
+                    driver_version = module_result.stdout.strip() if module_result.exit_code == 0 else ""
+                    if driver_version:
+                        detail = driver_version
+                result.exit_code = 0 if driver_version else 1
             if name == "CUDA Toolkit" and result.exit_code == 0:
                 version = transport.run("nvcc --version", timeout=20)
                 if version.stdout.strip():

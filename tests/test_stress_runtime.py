@@ -120,6 +120,119 @@ def test_host_api_lifecycle(client):
     assert client.delete(f"/api/stress/hosts/{host['id']}").json()["ok"] is True
 
 
+def test_create_host_reuses_same_endpoint(client):
+    payload = {"name": "node", "host": "10.0.0.14", "username": "root", "password": "pw"}
+    first = client.post("/api/stress/hosts", json=payload).json()["host"]
+    second_response = client.post("/api/stress/hosts", json=payload)
+    assert second_response.status_code == 200
+    assert second_response.json()["existing"] is True
+    assert second_response.json()["host"]["id"] == first["id"]
+    assert len(client.get("/api/stress/hosts").json()["hosts"]) == 1
+
+
+def test_update_host_rejects_duplicate_endpoint(client):
+    first = client.post("/api/stress/hosts", json={"host": "10.0.0.14", "username": "root"}).json()["host"]
+    second = client.post("/api/stress/hosts", json={"host": "10.0.0.15", "username": "root"}).json()["host"]
+    response = client.put(f"/api/stress/hosts/{second['id']}", json={"host": first["host"]})
+    assert response.status_code == 400
+    assert "已存在" in response.json()["detail"]
+    assert len(client.get("/api/stress/hosts").json()["hosts"]) == 2
+
+
+def test_host_endpoint_allows_different_users_and_ports(client):
+    for payload in (
+        {"host": "10.0.0.14", "username": "root", "port": 22},
+        {"host": "10.0.0.14", "username": "admin", "port": 22},
+        {"host": "10.0.0.14", "username": "root", "port": 2222},
+    ):
+        assert client.post("/api/stress/hosts", json=payload).status_code == 200
+    assert len(client.get("/api/stress/hosts").json()["hosts"]) == 3
+
+
+def test_reuse_endpoint_is_atomic_under_concurrent_creation(client):
+    from concurrent.futures import ThreadPoolExecutor
+
+    payload = {"host": "10.0.0.16", "username": "root", "password": "pw"}
+
+    def create_host(_index):
+        return client.post("/api/stress/hosts", json=payload).json()["host"]["id"]
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        host_ids = list(executor.map(create_host, range(4)))
+    assert len(set(host_ids)) == 1
+    assert len(client.get("/api/stress/hosts").json()["hosts"]) == 1
+
+
+def test_detected_gpu_versions_normalize_command_output():
+    from xibmc.stress_runtime import detected_gpu_versions
+
+    assert detected_gpu_versions(
+        "NVIDIA H20-3e, 580.196.11",
+        "Build cuda_12.9.r12.9/compiler.36037853_0",
+    ) == ("580.196.11", "12.9")
+    assert detected_gpu_versions("580.196.11", "release 13.4, V13.4.0") == ("580.196.11", "13.4")
+    assert detected_gpu_versions("", "12.9") == ("", "12.9")
+    assert detected_gpu_versions("", "version unknown") == ("", "")
+
+
+def test_component_detection_only_returns_requested_component(client, monkeypatch):
+    from xibmc.logpull import transports
+
+    class Result:
+        def __init__(self, stdout="", exit_code=0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exit_code = exit_code
+
+    class FakeTransport:
+        os_family = "linux"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def run(self, command, timeout=0):
+            if command == "cat /etc/os-release":
+                return Result('ID=ubuntu\nVERSION_ID="24.04"\nPRETTY_NAME="Ubuntu 24.04 LTS"\n')
+            if "nvcc --version" in command:
+                return Result("release 12.9")
+            if "driver_version" in command:
+                return Result("580.196.11\n")
+            if "nvidia-smi" in command:
+                return Result("/usr/bin/nvidia-smi")
+            if "nvcc" in command:
+                return Result("/usr/local/cuda/bin/nvcc")
+            return Result("", 1)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(transports, "SshTransport", FakeTransport)
+    host = client.post("/api/stress/hosts", json={"host": "192.0.2.136", "username": "root"}).json()["host"]
+    cuda = client.post(f"/api/stress/hosts/{host['id']}/check-tools", params={"component": "cuda", "vendor": "nvidia"})
+    assert cuda.status_code == 200
+    assert [item["name"] for item in cuda.json()["display_checks"]] == ["CUDA Toolkit"]
+    assert cuda.json()["display_checks"][0]["detail"] == "12.9"
+    driver = client.post(f"/api/stress/hosts/{host['id']}/check-tools", params={"component": "driver", "vendor": "nvidia"})
+    assert driver.status_code == 200
+    assert [item["name"] for item in driver.json()["display_checks"]] == ["NVIDIA 驱动"]
+    assert driver.json()["display_checks"][0]["detail"] == "580.196.11"
+
+
+def test_gpu_uninstall_accepts_single_component(client, monkeypatch):
+    from xibmc import gpu_profiles
+
+    calls = []
+    monkeypatch.setattr(gpu_profiles.manager, "start_uninstall", lambda host_id, components=None: calls.append(components) or "job-1")
+    host = client.post("/api/stress/hosts", json={"host": "192.0.2.137", "username": "root"}).json()["host"]
+    response = client.post(f"/api/stress/hosts/{host['id']}/gpu-uninstall", params={"components": "cuda"})
+    assert response.status_code == 200
+    assert response.json()["job_id"] == "job-1"
+    assert calls == [["cuda"]]
+
+
 def test_runtime_local_run_records_metrics_and_logs(client, monkeypatch):
     def fake_local(run):
         run.metrics.append({"timestamp": time.time(), "cpu_percent": 99, "memory_total_bytes": 100, "memory_used_bytes": 99, "memory_available_bytes": 1, "gpus": []})
